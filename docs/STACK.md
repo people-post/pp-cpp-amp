@@ -262,6 +262,14 @@ Listen: one UDP socket per host (`Endpoint` demuxes many associations). Dial: cr
   else that takes the io lock (`WithIoLock`, the link manager's calls, timers) still waits for the
   turn: such a thread must not call it. One wake per wait: a post and a change made under the lock
   share it.
+- **Two guards a host can turn on** for the lane's two rules (pp-browser #816). *The lane stays short*:
+  `SetSlowTurnReporter(threshold, report)` tells the host, after the lock is let go, about any turn
+  that ran longer than `threshold` (wall clock), with its slowest part (`posted task`, `deferred task`,
+  `timer`, `io tick`, `datagrams`, `link walk`) and, for a callable, its type as C++ names it (a
+  lambda's names the function it was written in). Unset, nothing is timed. *Nobody waits for the
+  lane where the host forbids it*: `IoLaneMutex::SetLockProbe(forbidden, report)` (process-wide) asks
+  `forbidden()` at every lock and calls `report()` first when it says yes; pp-browser forbids the
+  lock inside SDL's event watches, where waiting for it deadlocks against the lane posting to the UI.
 - **When to drive.** Each `Drive()` returns a `DriveResult`: datagrams read, whether it worked
   (posted or deferred work, timers, a change another thread made on the lane) and `next_due` — how
   soon the next turn has something to do: posted work (now), the earliest timer, the earliest

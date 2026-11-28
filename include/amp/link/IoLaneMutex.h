@@ -17,13 +17,28 @@ public:
   /** Called with the lock held, at a thread's outermost unlock. Must not throw; may not unlock. */
   using ReleaseHook = void (*)(void* context);
 
+  /** True when the calling thread must not take the io lock where it is now (a host's rule, e.g. inside a UI callback). */
+  using ForbiddenHere = bool (*)();
+  /** Told, before the lock is taken, when a thread takes it where ForbiddenHere said it must not (it may abort). */
+  using ForbiddenReport = void (*)();
+  /**
+   * Process-wide, any thread: every lock asks `forbidden` first and calls `report` when it says yes (pp-browser #816: a
+   * thread holding the UI's lock that waits for the io lane deadlocks against the lane posting to the UI). Null: none.
+   */
+  static void SetLockProbe(ForbiddenHere forbidden, ForbiddenReport report) {
+    report_.store(report, std::memory_order_release);
+    forbidden_.store(forbidden, std::memory_order_release);
+  }
+
   void lock() {
+    Probe();
     mu_.lock();
     if (++depth_ == 1) {
       owner_.store(std::this_thread::get_id(), std::memory_order_release);
     }
   }
   bool try_lock() {
+    Probe();
     if (!mu_.try_lock()) {
       return false;
     }
@@ -53,6 +68,16 @@ public:
   }
 
 private:
+  static void Probe() {
+    if (const ForbiddenHere forbidden = forbidden_.load(std::memory_order_acquire); forbidden && forbidden()) {
+      if (const ForbiddenReport report = report_.load(std::memory_order_acquire)) {
+        report();
+      }
+    }
+  }
+
+  static inline std::atomic<ForbiddenHere> forbidden_{nullptr};
+  static inline std::atomic<ForbiddenReport> report_{nullptr};
   std::recursive_mutex mu_;
   /** Recursion depth of the holder (written only by it). */
   int depth_ = 0;

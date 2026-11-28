@@ -23,6 +23,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <typeinfo>
 #include <vector>
 
 namespace pp::amp {
@@ -148,6 +149,22 @@ public:
    * own polls).
    */
   void SetWakeHandler(std::function<void()> wake);
+
+  /** A Drive turn that took longer than its threshold, and the part of it that took longest. */
+  struct SlowTurn {
+    std::chrono::milliseconds total{0};
+    std::chrono::milliseconds slowest{0};
+    /** "posted task", "deferred task", "timer", "io tick", "datagrams" (reading and the protocol handlers), "link walk". */
+    const char* slowest_part = "";
+    /** A task's, timer's or tick's callable as C++ names its type: a lambda's names the function it was written in. */
+    std::string slowest_what;
+  };
+  /**
+   * Any thread: a Drive turn longer than `threshold` (wall clock, from the turn's start under the io lock) is told to
+   * `report`, after the lock is let go. The lane must stay short: what blocks belongs on a worker (pp-browser #816: a
+   * download run in a lane callback held the lock for its whole length). Unset (the default): nothing is timed.
+   */
+  void SetSlowTurnReporter(std::chrono::milliseconds threshold, std::function<void(const SlowTurn&)> report);
 
   /**
    * Work lane — drained during Drive (after io ticks / before or with pump). Any thread, and it never waits for a drive
@@ -313,6 +330,10 @@ private:
   /** IoLaneMutex hook: a thread let go of the lane. */
   static void OnLaneRelease(void* self);
   void OnLaneReleaseLocked();
+  /** Runs `task`, timing it as `part` of this turn while a slow-turn reporter is set. */
+  void RunTimedLocked(const char* part, const IoTask& task);
+  void NoteTurnPartLocked(const char* part, std::chrono::steady_clock::duration took, const std::type_info* what);
+  DriveResult DriveLocked();
   /** Under the io lock: the tasks posted from off the lane join io_queue_ / deferred_queue_, in their order. */
   void MergeOffLanePostsLocked();
   /** Off the lane: ends the driver's wait once, if a Drive armed it (wake_armed_). */
@@ -358,6 +379,16 @@ private:
    * so a wait is ended once whoever ends it.
    */
   std::atomic<bool> wake_armed_{false};
+  /** SetSlowTurnReporter's (slow_watch_: one is set) and this turn's slowest part. */
+  bool slow_watch_ = false;
+  std::chrono::milliseconds slow_threshold_{0};
+  std::function<void(const SlowTurn&)> slow_report_;
+  struct TurnPart {
+    std::chrono::steady_clock::duration took{};
+    const char* part = "";
+    const std::type_info* what = nullptr;
+  };
+  TurnPart turn_slowest_;
   std::vector<TimerEntry> timers_;
   std::vector<IoTickEntry> io_ticks_;
   int64_t housekeeping_interval_ms_ = kDefaultHousekeepingInterval.count();

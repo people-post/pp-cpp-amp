@@ -3,12 +3,32 @@
 #include "amp/link/AdpMultiaddr.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <optional>
+#include <typeinfo>
+#if defined(__GNUG__)
+#include <cxxabi.h>
+#endif
 #include <atomic>
 #include <utility>
 #include <vector>
 
 namespace pp::amp {
+
 namespace {
+
+/** A type's name as C++ writes it (GCC / Clang mangle typeid names; MSVC's are readable already). */
+std::string DemangledTypeName(const std::type_info& type) {
+#if defined(__GNUG__)
+  int status = 0;
+  char* demangled = abi::__cxa_demangle(type.name(), nullptr, nullptr, &status);
+  std::string name = status == 0 && demangled != nullptr ? demangled : type.name();
+  std::free(demangled);
+  return name;
+#else
+  return type.name();
+#endif
+}
 
 /** The runtimes whose io lock this thread holds through IoExecutor::RunAndWait, innermost last. */
 std::vector<const MeshRuntime*>& RunningAndWaiting() {
@@ -305,10 +325,15 @@ size_t MeshRuntime::RunDueIoTicksLocked(const int64_t now) {
       }
     }
     std::chrono::milliseconds again{housekeeping_interval_ms_};
+    const auto tick_started = slow_watch_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     if (due_tick) {
       again = due_tick();
     } else if (tick) {
       tick();
+    }
+    if (slow_watch_) {
+      NoteTurnPartLocked("io tick", std::chrono::steady_clock::now() - tick_started,
+                         due_tick ? &due_tick.target_type() : (tick ? &tick.target_type() : nullptr));
     }
     for (auto& entry : io_ticks_) {
       if (entry.id == id) {
@@ -327,13 +352,23 @@ size_t MeshRuntime::PumpLocked(size_t& ran) {
   // An io tick that ran is not activity by itself (it would keep itself at the cadence); what it posts is.
   (void)RunDueIoTicksLocked(endpoint_.GetClock().NowMs());
   ran += DrainPostedIoLocked();
-  return pump_.Pump();
+  if (!slow_watch_) {
+    return pump_.Pump();
+  }
+  const auto started = std::chrono::steady_clock::now();
+  const size_t received = pump_.Pump();
+  NoteTurnPartLocked("datagrams", std::chrono::steady_clock::now() - started, nullptr);
+  return received;
 }
 
 void MeshRuntime::TickLocked() {
   const int64_t now = endpoint_.GetClock().NowMs();
   const bool sweep = housekeeping_interval_ms_ == 0 || now >= sweep_due_ms_;
+  const auto walk_started = slow_watch_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   pump_.Tick(sweep);
+  if (slow_watch_) {
+    NoteTurnPartLocked("link walk", std::chrono::steady_clock::now() - walk_started, nullptr);
+  }
   if (sweep) {
     last_sweep_ms_ = now;
     // The earliest deadline the walk found, but not sooner than the interval: a busy node always has one due.
@@ -349,7 +384,7 @@ size_t MeshRuntime::DrainPostedIoLocked() {
     auto task = std::move(io_queue_.front());
     io_queue_.pop_front();
     if (task) {
-      task();
+      RunTimedLocked("posted task", task);
     }
   }
   return budget;
@@ -364,7 +399,7 @@ size_t MeshRuntime::DrainDeferredLocked() {
     deferred_queue_.clear();
     for (auto& task : batch) {
       if (task) {
-        task();
+        RunTimedLocked("deferred task", task);
       }
       ++ran;
     }
@@ -393,7 +428,7 @@ size_t MeshRuntime::FireTimersLocked() {
   timers_due_ms_ = next; // before the tasks: a timer they arm lowers it
   for (auto& task : due) {
     if (task) {
-      task();
+      RunTimedLocked("timer", task);
     }
   }
   return due.size();
@@ -447,7 +482,37 @@ void MeshRuntime::Tick() {
 }
 
 DriveResult MeshRuntime::Drive() {
-  std::lock_guard lock(io_mu_);
+  std::optional<SlowTurn> slow;
+  std::function<void(const SlowTurn&)> report;
+  DriveResult result;
+  {
+    std::lock_guard lock(io_mu_);
+    // From the turn's start under the lock: waiting for the lock is not the turn's.
+    const auto started = std::chrono::steady_clock::now();
+    turn_slowest_ = TurnPart{};
+    result = DriveLocked();
+    if (slow_watch_ && slow_report_) {
+      const auto total = std::chrono::steady_clock::now() - started;
+      if (total > slow_threshold_) {
+        SlowTurn turn;
+        turn.total = std::chrono::duration_cast<std::chrono::milliseconds>(total);
+        turn.slowest = std::chrono::duration_cast<std::chrono::milliseconds>(turn_slowest_.took);
+        turn.slowest_part = turn_slowest_.part;
+        if (turn_slowest_.what != nullptr) {
+          turn.slowest_what = DemangledTypeName(*turn_slowest_.what);
+        }
+        slow = std::move(turn);
+        report = slow_report_;
+      }
+    }
+  }
+  if (slow && report) {
+    report(*slow); // outside the io lock: the host logs, and may take locks of its own
+  }
+  return result;
+}
+
+DriveResult MeshRuntime::DriveLocked() {
   if (!BeginDriveLocked()) {
     return DriveResult{0, false, std::chrono::milliseconds(std::max<int64_t>(housekeeping_interval_ms_, 1))};
   }
@@ -484,6 +549,31 @@ DriveResult MeshRuntime::Drive() {
   pump_idle_until_ms_ = due == kNotDue ? std::numeric_limits<int64_t>::max() - 1 : due;
   EndDriveLocked();
   return DriveResult{received, worked, DueIn(due, now)};
+}
+
+void MeshRuntime::SetSlowTurnReporter(const std::chrono::milliseconds threshold,
+                                      std::function<void(const SlowTurn&)> report) {
+  std::lock_guard lock(io_mu_);
+  slow_threshold_ = threshold;
+  slow_report_ = std::move(report);
+  slow_watch_ = static_cast<bool>(slow_report_);
+}
+
+void MeshRuntime::RunTimedLocked(const char* part, const IoTask& task) {
+  if (!slow_watch_) {
+    task();
+    return;
+  }
+  const auto started = std::chrono::steady_clock::now();
+  task();
+  NoteTurnPartLocked(part, std::chrono::steady_clock::now() - started, &task.target_type());
+}
+
+void MeshRuntime::NoteTurnPartLocked(const char* part, const std::chrono::steady_clock::duration took,
+                                     const std::type_info* what) {
+  if (took > turn_slowest_.took) {
+    turn_slowest_ = TurnPart{took, part, what};
+  }
 }
 
 void MeshRuntime::PostToIo(IoTask task) {
