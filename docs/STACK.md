@@ -265,11 +265,24 @@ Listen: one UDP socket per host (`Endpoint` demuxes many associations). Dial: cr
 - **Two guards a host can turn on** for the lane's two rules (pp-browser #816). *The lane stays short*:
   `SetSlowTurnReporter(threshold, report)` tells the host, after the lock is let go, about any turn
   that ran longer than `threshold` (wall clock), with its slowest part (`posted task`, `deferred task`,
-  `timer`, `io tick`, `datagrams`, `link walk`) and, for a callable, its type as C++ names it (a
-  lambda's names the function it was written in). Unset, nothing is timed. *Nobody waits for the
+  `timer`, `io tick`, `datagrams`, `link walk`, `link state`, `link-state listener`) and, for a
+  callable, its name when it is a `NamedTask` (`Named("warm a link", fn)`, which fits any
+  `std::function<void()>`, so it passes through a host's posting ports; a port that wraps the task
+  keeps the name with `KeepTaskName`), else its type as C++ names it (a lambda's names the function
+  it was written in). Unset, nothing is timed. *Nobody waits for the
   lane where the host forbids it*: `IoLaneMutex::SetLockProbe(forbidden, report)` (process-wide) asks
   `forbidden()` at every lock and calls `report()` first when it says yes; pp-browser forbids the
   lock inside SDL's event watches, where waiting for it deadlocks against the lane posting to the UI.
+- **Link state without the lock.** A host that reads link state where it must not wait for the lane
+  (a UI: pp-browser #816) calls `PublishLinkState()` once: from then on each link walk builds a
+  `LinkStateView` — what `GetLinkSnapshot`, `IsConnected`, `IsConnectedToPeerId`, `IsReachable` and
+  `CountLinks` answer then, for every key that can say more than Unavailable (the dial book's, the
+  table's dial keys, connected peers' ids) — and stores it when it differs from the last, under a
+  generation that rises by one. `LinkState()` returns the latest on any thread, with no io lock;
+  `AddLinkStateListener(fn)` runs `fn` on the lane with each new generation (post to the UI from
+  it; do not draw there). Every change is published within a housekeeping interval: a change made
+  under the lock or by lane work pulls the walk forward. A backoff is kept as its deadline, so it
+  ends on time in the view. Off by default: a rebuild costs the dial book plus the link table.
 - **When to drive.** Each `Drive()` returns a `DriveResult`: datagrams read, whether it worked
   (posted or deferred work, timers, a change another thread made on the lane) and `next_due` — how
   soon the next turn has something to do: posted work (now), the earliest timer, the earliest

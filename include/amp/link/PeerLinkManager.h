@@ -10,6 +10,7 @@
 #include "amp/link/IoLaneMutex.h"
 #include "amp/link/LinkEvents.h"
 #include "amp/link/LinkIdentity.h"
+#include "amp/link/LinkStateView.h"
 #include "amp/link/LinkTable.h"
 #include "amp/link/PeerLink.h"
 #include "amp/link/Types.h"
@@ -169,6 +170,11 @@ public:
   void ClearProtocolHandlers();
 
   PeerLinkSnapshot GetLinkSnapshot(const std::string& peer_key) const;
+  /**
+   * On the lane: the state GetLinkSnapshot, IsConnected, IsConnectedToPeerId, IsReachable and CountLinks answer now,
+   * as one copy any thread can read (MeshRuntime::PublishLinkState). `generation` is left 0 for the publisher.
+   */
+  LinkStateView BuildLinkStateView() const;
   LinkSnapshotEx GetSnapshotByDialKey(const DialKey& key) const;
   LinkSnapshotEx GetSnapshotByPeerId(const std::string& peer_id, TransportClass prefer = TransportClass::Adp) const;
   bool IsConnected(const std::string& peer_key) const;
@@ -404,6 +410,8 @@ private:
   PeerLink* FindConnectedLinkForPeerId(const std::string& peer_id);
   /** The PeerId behind a dial key: its link's authenticated peer, the book's /p2p id, or the key. */
   std::string PeerIdForKeyLocked(const std::string& peer_key) const;
+  /** GetLinkSnapshot's answer for `peer_key`, its backoff as a deadline. */
+  LinkStateView::KeyState KeyStateLocked(const std::string& peer_key, std::chrono::steady_clock::time_point now) const;
   /** ResolveConnectedLink, else the key's own link (a dial in flight) — for channel waits / binds. */
   PeerLink* ResolveLinkLocked(const std::string& peer_key);
   PeerLink* FindAnyConnectedLinkForRemotePeerId(const std::string& remote_peer_id);

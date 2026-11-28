@@ -370,6 +370,9 @@ void MeshRuntime::TickLocked() {
     NoteTurnPartLocked("link walk", std::chrono::steady_clock::now() - walk_started, nullptr);
   }
   if (sweep) {
+    if (publish_links_.load(std::memory_order_acquire)) {
+      PublishLinkStateLocked(); // after the walk: what it changed (a drop, a timeout) is in this view
+    }
     last_sweep_ms_ = now;
     // The earliest deadline the walk found, but not sooner than the interval: a busy node always has one due.
     const int64_t found = links_.SweepDueMs();
@@ -498,7 +501,9 @@ DriveResult MeshRuntime::Drive() {
         turn.total = std::chrono::duration_cast<std::chrono::milliseconds>(total);
         turn.slowest = std::chrono::duration_cast<std::chrono::milliseconds>(turn_slowest_.took);
         turn.slowest_part = turn_slowest_.part;
-        if (turn_slowest_.what != nullptr) {
+        if (turn_slowest_.name != nullptr) {
+          turn.slowest_what = turn_slowest_.name;
+        } else if (turn_slowest_.what != nullptr) {
           turn.slowest_what = DemangledTypeName(*turn_slowest_.what);
         }
         slow = std::move(turn);
@@ -566,13 +571,13 @@ void MeshRuntime::RunTimedLocked(const char* part, const IoTask& task) {
   }
   const auto started = std::chrono::steady_clock::now();
   task();
-  NoteTurnPartLocked(part, std::chrono::steady_clock::now() - started, &task.target_type());
+  NoteTurnPartLocked(part, std::chrono::steady_clock::now() - started, &task.target_type(), TaskName(task));
 }
 
 void MeshRuntime::NoteTurnPartLocked(const char* part, const std::chrono::steady_clock::duration took,
-                                     const std::type_info* what) {
+                                     const std::type_info* what, const char* name) {
   if (took > turn_slowest_.took) {
-    turn_slowest_ = TurnPart{took, part, what};
+    turn_slowest_ = TurnPart{took, part, what, name};
   }
 }
 
@@ -686,6 +691,77 @@ void MeshRuntime::RemoveIoTick(const IoTickId id) {
     if (it->id == id) {
       io_ticks_.erase(it);
       return;
+    }
+  }
+}
+
+void MeshRuntime::PublishLinkState() {
+  if (publish_links_.exchange(true, std::memory_order_acq_rel)) {
+    return;
+  }
+  PostToIo([this] { PublishLinkStateLocked(); }); // the first view without waiting for a walk
+}
+
+std::shared_ptr<const LinkStateView> MeshRuntime::LinkState() const {
+  {
+    std::lock_guard lock(link_state_mu_);
+    if (link_state_) {
+      return link_state_;
+    }
+  }
+  static const auto kEmpty = std::make_shared<const LinkStateView>();
+  return kEmpty;
+}
+
+MeshRuntime::LinkStateListenerId MeshRuntime::AddLinkStateListener(LinkStateListener listener) {
+  std::lock_guard lock(link_state_listeners_mu_);
+  const LinkStateListenerId id = ++next_link_state_listener_;
+  link_state_listeners_.emplace_back(id, std::move(listener));
+  return id;
+}
+
+void MeshRuntime::RemoveLinkStateListener(const LinkStateListenerId id) {
+  std::lock_guard lock(link_state_listeners_mu_);
+  std::erase_if(link_state_listeners_, [id](const auto& entry) { return entry.first == id; });
+}
+
+void MeshRuntime::PublishLinkStateLocked() {
+  const auto started = slow_watch_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+  auto next = std::make_shared<LinkStateView>(links_.BuildLinkStateView());
+  std::shared_ptr<const LinkStateView> previous;
+  {
+    std::lock_guard lock(link_state_mu_);
+    previous = link_state_;
+  }
+  const bool changed = !previous || !previous->SameStateAs(*next);
+  if (changed) {
+    next->generation = (previous ? previous->generation : 0) + 1;
+    std::lock_guard lock(link_state_mu_); // only the lane stores: nothing came in between
+    link_state_ = next;
+  }
+  if (slow_watch_) {
+    NoteTurnPartLocked("link state", std::chrono::steady_clock::now() - started, nullptr);
+  }
+  if (!changed) {
+    return;
+  }
+  std::vector<LinkStateListener> listeners;
+  {
+    std::lock_guard lock(link_state_listeners_mu_);
+    listeners.reserve(link_state_listeners_.size());
+    for (const auto& [_, listener] : link_state_listeners_) {
+      listeners.push_back(listener);
+    }
+  }
+  const std::shared_ptr<const LinkStateView> view = next;
+  for (const auto& listener : listeners) {
+    if (!listener) {
+      continue;
+    }
+    const auto called = slow_watch_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    listener(view);
+    if (slow_watch_) {
+      NoteTurnPartLocked("link-state listener", std::chrono::steady_clock::now() - called, &listener.target_type());
     }
   }
 }

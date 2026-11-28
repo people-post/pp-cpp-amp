@@ -610,33 +610,76 @@ bool PeerLinkManager::IsConnected(const std::string& peer_key) const {
 
 PeerLinkSnapshot PeerLinkManager::GetLinkSnapshot(const std::string& peer_key) const {
   std::lock_guard lock(strand_mu_);
+  const auto now = std::chrono::steady_clock::now();
+  const LinkStateView::KeyState state = KeyStateLocked(peer_key, now);
   PeerLinkSnapshot snap;
-  snap.has_endpoint = book_.Contains(peer_key);
-  if (const auto* link = ResolveConnectedLink(peer_key)) {
-    snap.phase = PeerLinkPhase::Connected;
-    snap.carrier_backed = link->IsCarrierBacked();
-    if (snap.has_endpoint) {
-      snap.multiaddr = book_.Endpoints().at(peer_key).multiaddr;
-    }
-    return snap;
-  }
-  if (!snap.has_endpoint) {
-    snap.phase = PeerLinkPhase::Unavailable;
-    return snap;
-  }
-  snap.multiaddr = book_.Endpoints().at(peer_key).multiaddr;
-  if (const auto* link = FindLink(peer_key)) {
-    snap.phase = link->Phase();
-  } else if (auto remaining = book_.BackoffRemaining(peer_key, std::chrono::steady_clock::now())) {
-    snap.phase = PeerLinkPhase::Backoff;
-    snap.backoff_remaining = *remaining;
-  } else {
-    snap.phase = PeerLinkPhase::Idle;
-  }
-  if (const auto err = last_error_.find(peer_key); err != last_error_.end()) {
-    snap.detail = err->second.message;
+  snap.phase = state.phase;
+  snap.detail = state.detail;
+  snap.has_endpoint = state.has_endpoint;
+  snap.carrier_backed = state.carrier_backed;
+  snap.multiaddr = state.multiaddr;
+  if (state.phase == PeerLinkPhase::Backoff) {
+    snap.backoff_remaining = std::chrono::duration_cast<std::chrono::milliseconds>(state.backoff_until - now);
   }
   return snap;
+}
+
+LinkStateView::KeyState PeerLinkManager::KeyStateLocked(const std::string& peer_key,
+                                                        const std::chrono::steady_clock::time_point now) const {
+  LinkStateView::KeyState state;
+  state.has_endpoint = book_.Contains(peer_key);
+  if (const auto* link = ResolveConnectedLink(peer_key)) {
+    state.phase = PeerLinkPhase::Connected;
+    state.carrier_backed = link->IsCarrierBacked();
+    if (state.has_endpoint) {
+      state.multiaddr = book_.Endpoints().at(peer_key).multiaddr;
+    }
+    return state;
+  }
+  if (!state.has_endpoint) {
+    state.phase = PeerLinkPhase::Unavailable;
+    return state;
+  }
+  state.multiaddr = book_.Endpoints().at(peer_key).multiaddr;
+  if (const auto* link = FindLink(peer_key)) {
+    state.phase = link->Phase();
+  } else if (const auto until = book_.BackoffUntil(peer_key, now)) {
+    state.phase = PeerLinkPhase::Backoff;
+    state.backoff_until = *until;
+  } else {
+    state.phase = PeerLinkPhase::Idle;
+  }
+  if (const auto err = last_error_.find(peer_key); err != last_error_.end()) {
+    state.detail = err->second.message;
+  }
+  return state;
+}
+
+LinkStateView PeerLinkManager::BuildLinkStateView() const {
+  std::lock_guard lock(strand_mu_);
+  const auto now = std::chrono::steady_clock::now();
+  LinkStateView view;
+  view.link_count = table_.size();
+  // Any other key is Unavailable: not booked and bound to no link, so it names a peer only as itself, and no
+  // connected link has that peer id (ResolveConnectedLink).
+  auto add = [&](const std::string& key) {
+    if (!key.empty() && !view.keys.contains(key)) {
+      view.keys.emplace(key, KeyStateLocked(key, now));
+    }
+  };
+  for (const auto& [key, _] : book_.Endpoints()) {
+    add(key);
+  }
+  table_.ForEachDialKey([&](const DialKey& key, const PeerLink&) { add(key); });
+  table_.ForEach([&](const PeerLink& link) {
+    const std::string& peer_id = link.RemotePeerId();
+    if (peer_id.empty() || view.peers.contains(peer_id)) {
+      return;
+    }
+    add(peer_id);
+    view.peers.emplace(peer_id, LinkStateView::PeerState{IsConnectedToPeerId(peer_id), IsReachable(peer_id)});
+  });
+  return view;
 }
 
 void PeerLinkManager::EnsureAssociation(const std::string& peer_key, LinkCb on_complete) {

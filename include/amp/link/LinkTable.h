@@ -75,6 +75,16 @@ public:
     }
   }
 
+  /** Every dial key bound to a link (its own and its aliases), with the link. */
+  template <typename Fn>
+  void ForEachDialKey(Fn&& fn) const {
+    for (const auto& [key, id] : by_dial_key_) {
+      if (const PeerLink* link = FindById(id)) {
+        fn(key, *link);
+      }
+    }
+  }
+
 private:
   uint64_t next_id_ = 0;
   uint32_t next_generation_ = 0;
