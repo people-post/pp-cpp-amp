@@ -4,6 +4,8 @@
 #include "amp/link/MeshPump.h"
 #include "amp/link/HostResolver.h"
 #include "amp/link/IoLaneMutex.h"
+#include "amp/link/LinkStateView.h"
+#include "amp/link/NamedTask.h"
 #include "amp/link/PeerLinkManager.h"
 #include "amp/L2/Types.h"
 #include "amp/L3/ChannelPolicy.h"
@@ -24,6 +26,7 @@
 #include <string>
 #include <thread>
 #include <typeinfo>
+#include <utility>
 #include <vector>
 
 namespace pp::amp {
@@ -154,9 +157,15 @@ public:
   struct SlowTurn {
     std::chrono::milliseconds total{0};
     std::chrono::milliseconds slowest{0};
-    /** "posted task", "deferred task", "timer", "io tick", "datagrams" (reading and the protocol handlers), "link walk". */
+    /**
+     * "posted task", "deferred task", "timer", "io tick", "datagrams" (reading and the protocol handlers), "link walk",
+     * "link state" (building the published view), "link-state listener".
+     */
     const char* slowest_part = "";
-    /** A task's, timer's or tick's callable as C++ names its type: a lambda's names the function it was written in. */
+    /**
+     * A NamedTask's name (Named), else the task's, timer's or tick's callable as C++ names its type: a lambda's names
+     * the function it was written in.
+     */
     std::string slowest_what;
   };
   /**
@@ -237,6 +246,27 @@ public:
   /** Link lifecycle events; delivered on the PostToIo lane. */
   LinkEventListenerId AddLinkEventListener(LinkEventListener listener);
   void RemoveLinkEventListener(LinkEventListenerId id);
+
+  /**
+   * Any thread: from now on the lane publishes the link plane's state at each walk (LinkStateView), for LinkState()
+   * and the link-state listeners. Off by default: a host that reads none pays for none. Turning it on publishes once
+   * on the lane's next turn. A rebuild costs the dial book plus the link table, at most once per housekeeping interval.
+   */
+  void PublishLinkState();
+  /**
+   * Any thread, with no io lock: the state as the lane last published it — what GetLinkSnapshot, IsConnected,
+   * IsConnectedToPeerId, IsReachable and CountLinks answered then. An empty view (generation 0) until the first publish
+   * or when PublishLinkState was never called. For a thread that must not wait for the lane (pp-browser #816).
+   */
+  std::shared_ptr<const LinkStateView> LinkState() const;
+  using LinkStateListener = std::function<void(const std::shared_ptr<const LinkStateView>& view)>;
+  using LinkStateListenerId = uint64_t;
+  /**
+   * `listener` runs on the lane after each publish whose state differs from the one before (a new generation). Keep it
+   * short: post to the UI, do not draw there. Any thread; a listener removed while a publish runs may run once more.
+   */
+  LinkStateListenerId AddLinkStateListener(LinkStateListener listener);
+  void RemoveLinkStateListener(LinkStateListenerId id);
   /** PeerLinkManager::RequestDropLink under the strand. */
   size_t RequestDropLink(const DialKey& peer_key);
   void EnsureAssociation(const DialKey& peer_key, PeerLinkManager::LinkCb on_complete);
@@ -322,6 +352,8 @@ private:
   TimerId ArmTimerLocked(int64_t deadline_ms_abs, IoTask task);
   /** The lane was active: walk and tick again within the housekeeping interval (not later than their due). */
   void PullHousekeepingLocked();
+  /** Builds the view, and stores and tells it when it differs from the last (PublishLinkState). */
+  void PublishLinkStateLocked();
   /** What a post, a timer, a resend or a link's queued work makes due (cheap: no walk). */
   int64_t FastDueMsLocked(int64_t now) const;
   /** FastDueMsLocked, the walk's due and the io ticks'. */
@@ -332,7 +364,8 @@ private:
   void OnLaneReleaseLocked();
   /** Runs `task`, timing it as `part` of this turn while a slow-turn reporter is set. */
   void RunTimedLocked(const char* part, const IoTask& task);
-  void NoteTurnPartLocked(const char* part, std::chrono::steady_clock::duration took, const std::type_info* what);
+  void NoteTurnPartLocked(const char* part, std::chrono::steady_clock::duration took, const std::type_info* what,
+                          const char* name = nullptr);
   DriveResult DriveLocked();
   /** Under the io lock: the tasks posted from off the lane join io_queue_ / deferred_queue_, in their order. */
   void MergeOffLanePostsLocked();
@@ -381,12 +414,22 @@ private:
   std::atomic<bool> wake_armed_{false};
   /** SetSlowTurnReporter's (slow_watch_: one is set) and this turn's slowest part. */
   bool slow_watch_ = false;
+
+  std::atomic<bool> publish_links_{false};
+  /** Held only to copy or swap `link_state_`: never across anything else. */
+  mutable std::mutex link_state_mu_;
+  std::shared_ptr<const LinkStateView> link_state_;
+  std::mutex link_state_listeners_mu_;
+  std::vector<std::pair<LinkStateListenerId, LinkStateListener>> link_state_listeners_;
+  LinkStateListenerId next_link_state_listener_ = 0;
   std::chrono::milliseconds slow_threshold_{0};
   std::function<void(const SlowTurn&)> slow_report_;
   struct TurnPart {
     std::chrono::steady_clock::duration took{};
     const char* part = "";
     const std::type_info* what = nullptr;
+    /** A NamedTask's name: shown rather than `what`. */
+    const char* name = nullptr;
   };
   TurnPart turn_slowest_;
   std::vector<TimerEntry> timers_;

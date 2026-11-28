@@ -70,6 +70,15 @@ public:
   bool InBackoff(const DialKey& peer_key, std::chrono::steady_clock::time_point now) const;
   std::optional<std::chrono::milliseconds> BackoffRemaining(const DialKey& peer_key,
                                                             std::chrono::steady_clock::time_point now) const;
+  /** When `peer_key`'s backoff ends; unset when it is not backing off at `now`. */
+  std::optional<std::chrono::steady_clock::time_point> BackoffUntil(const DialKey& peer_key,
+                                                                    std::chrono::steady_clock::time_point now) const {
+    const auto it = dial_failed_until_.find(peer_key);
+    if (it == dial_failed_until_.end() || it->second <= now) {
+      return std::nullopt;
+    }
+    return it->second;
+  }
   void EraseExpiredBackoff(const DialKey& peer_key, std::chrono::steady_clock::time_point now);
 
   size_t ConcurrentDials() const { return concurrent_dials_; }

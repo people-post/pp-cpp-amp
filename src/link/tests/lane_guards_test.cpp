@@ -1,4 +1,5 @@
 #include "amp/link/IoLaneMutex.h"
+#include "amp/link/NamedTask.h"
 #include "support/mesh_test_harness.h"
 
 #include <gtest/gtest.h>
@@ -6,6 +7,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <optional>
 #include <string>
 #include <thread>
@@ -131,6 +133,34 @@ TEST(LaneGuardsTest, ASlowTimerAndTheThresholdAreHonouredAndUnsetMeansNothingIsT
   rt.PostToIo([] { std::this_thread::sleep_for(milliseconds(40)); });
   (void)rt.Drive();
   EXPECT_FALSE(told.has_value()) << "no reporter: nothing timed, nothing told";
+}
+
+TEST(LaneGuardsTest, ANamedTaskIsReportedByItsNameAndAPortThatWrapsItKeepsIt) {
+  auto h = Harness();
+  auto& rt = *h->runtime_a;
+  std::optional<MeshRuntime::SlowTurn> told;
+  rt.SetSlowTurnReporter(milliseconds(20), [&](const MeshRuntime::SlowTurn& turn) { told = turn; });
+  rt.PostToIo(pp::amp::Named("warm a link", [] { std::this_thread::sleep_for(milliseconds(40)); }));
+  (void)rt.Drive();
+  ASSERT_TRUE(told.has_value());
+  EXPECT_EQ(told->slowest_what, "warm a link");
+
+  // A port that posts the host's task inside one of its own (a liveness check, say) keeps the name.
+  told.reset();
+  const std::function<void()> host_task =
+      pp::amp::Named("read a link", [] { std::this_thread::sleep_for(milliseconds(40)); });
+  rt.PostToIo(pp::amp::KeepTaskName(host_task, [host_task] { host_task(); }));
+  (void)rt.Drive();
+  ASSERT_TRUE(told.has_value());
+  EXPECT_EQ(told->slowest_what, "read a link");
+  EXPECT_EQ(pp::amp::TaskName([] {}), nullptr) << "an unnamed task has none";
+
+  told.reset();
+  rt.PostAfter(milliseconds(0), pp::amp::Named("a slow timer", [] { std::this_thread::sleep_for(milliseconds(40)); }));
+  (void)rt.Drive();
+  ASSERT_TRUE(told.has_value());
+  EXPECT_STREQ(told->slowest_part, "timer");
+  EXPECT_EQ(told->slowest_what, "a slow timer") << "timers take names too";
 }
 
 } // namespace
