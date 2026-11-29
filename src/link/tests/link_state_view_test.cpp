@@ -77,10 +77,20 @@ void ExpectSameAnswers(const MeshRuntime& rt, const LinkStateView& view, const s
     EXPECT_EQ(published.multiaddr, direct.multiaddr) << key;
     EXPECT_EQ(published.detail, direct.detail) << key;
     EXPECT_EQ(view.IsConnected(key), rt.IsConnected(key)) << key;
+    EXPECT_EQ(view.PreferredMultiaddr(key), rt.PreferredMultiaddr(key)) << key;
   }
   for (const auto& peer : peers) {
     EXPECT_EQ(view.IsConnectedToPeerId(peer), rt.IsConnectedToPeerId(peer)) << peer;
     EXPECT_EQ(view.IsReachable(peer), rt.IsReachable(peer)) << peer;
+    EXPECT_EQ(view.PreferredMultiaddr(peer), rt.PreferredMultiaddr(peer)) << peer;
+    const auto adp = rt.SnapshotByPeerId(peer, pp::amp::TransportClass::Adp);
+    EXPECT_EQ(view.SnapshotAdpConnected(peer),
+              adp.transport == pp::amp::TransportClass::Adp && adp.base.phase == PeerLinkPhase::Connected)
+        << peer;
+    const auto carrier = rt.SnapshotByPeerId(peer, pp::amp::TransportClass::Carrier);
+    EXPECT_EQ(view.SnapshotCarrierConnected(peer),
+              carrier.transport == pp::amp::TransportClass::Carrier && carrier.base.phase == PeerLinkPhase::Connected)
+        << peer;
   }
   EXPECT_EQ(view.link_count, rt.Links().CountLinks());
 }
