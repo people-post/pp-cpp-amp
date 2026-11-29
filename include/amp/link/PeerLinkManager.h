@@ -11,6 +11,7 @@
 #include "amp/link/LinkEvents.h"
 #include "amp/link/LinkIdentity.h"
 #include "amp/link/LinkStateView.h"
+#include "amp/link/LinkStatsView.h"
 #include "amp/link/LinkTable.h"
 #include "amp/link/PeerLink.h"
 #include "amp/link/Types.h"
@@ -176,6 +177,8 @@ public:
    * as one copy any thread can read (MeshRuntime::PublishLinkState). `generation` is left 0 for the publisher.
    */
   LinkStateView BuildLinkStateView() const;
+  /** On the lane: every link's LinkConnectionStats and what WithLiveLinkByDialKey finds, as one copy. */
+  LinkStatsView BuildLinkStatsView();
   /** On the lane: whether the dial book changed or a link event went out since the last call (then cleared). */
   bool TakeLinkStateChanged() { return std::exchange(link_state_changed_, false); }
   LinkSnapshotEx GetSnapshotByDialKey(const DialKey& key) const;

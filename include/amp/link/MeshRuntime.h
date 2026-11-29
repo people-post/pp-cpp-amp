@@ -5,6 +5,7 @@
 #include "amp/link/HostResolver.h"
 #include "amp/link/IoLaneMutex.h"
 #include "amp/link/LinkStateView.h"
+#include "amp/link/LinkStatsView.h"
 #include "amp/link/NamedTask.h"
 #include "amp/link/PeerLinkManager.h"
 #include "amp/L2/Types.h"
@@ -159,7 +160,7 @@ public:
     std::chrono::milliseconds slowest{0};
     /**
      * "posted task", "deferred task", "timer", "io tick", "datagrams" (reading and the protocol handlers), "link walk",
-     * "link state" (building the published view), "link-state listener".
+     * "link state" (building the published view), "link stats" (the published stats), "link-state listener".
      */
     const char* slowest_part = "";
     /**
@@ -278,6 +279,18 @@ public:
    */
   LinkStateListenerId AddLinkStateListener(LinkStateListener listener);
   void RemoveLinkStateListener(LinkStateListenerId id);
+  /**
+   * Any thread, with no io lock: every link's connection stats as the lane last published them (LinkStatsView, at each
+   * walk while PublishLinkState is on). Empty (generation 0) until then.
+   */
+  std::shared_ptr<const LinkStatsView> LinkStats() const;
+  /**
+   * PeerLinkManager::LinkConnectionStats(handle) for a reader off the lane: the published stats (no io lock). On the
+   * lane's own thread, or while nothing is published, the live call (on the lane it does not wait).
+   */
+  std::optional<adp::ConnectionStats> PublishedConnectionStats(LinkHandle handle);
+  /** The link WithLiveLinkByDialKey would find for `key`, by the same rule (published off the lane). */
+  std::optional<LinkHandle> PublishedLinkByDialKey(const DialKey& key);
   /** PeerLinkManager::RequestDropLink under the strand. */
   size_t RequestDropLink(const DialKey& peer_key);
   void EnsureAssociation(const DialKey& peer_key, PeerLinkManager::LinkCb on_complete);
@@ -367,6 +380,8 @@ private:
   bool OverTurnBudgetLocked();
   /** Builds the view, and stores and tells it when it differs from the last (PublishLinkState). */
   void PublishLinkStateLocked();
+  /** At each walk while publishing: the stats view, stored under a new generation. */
+  void PublishLinkStatsLocked();
   /** At the end of every turn (Drive, Pump, Tick): publish when the dial book changed or a link event went out. */
   void PublishIfChangedLocked();
   /** What a post, a timer, a resend or a link's queued work makes due (cheap: no walk). */
@@ -441,6 +456,9 @@ private:
   /** Held only to copy or swap `link_state_`: never across anything else. */
   mutable std::mutex link_state_mu_;
   std::shared_ptr<const LinkStateView> link_state_;
+  /** Held only to copy or swap `link_stats_`. */
+  mutable std::mutex link_stats_mu_;
+  std::shared_ptr<const LinkStatsView> link_stats_;
   std::mutex link_state_listeners_mu_;
   std::vector<std::pair<LinkStateListenerId, LinkStateListener>> link_state_listeners_;
   LinkStateListenerId next_link_state_listener_ = 0;

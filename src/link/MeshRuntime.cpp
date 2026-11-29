@@ -378,6 +378,7 @@ void MeshRuntime::TickLocked() {
   if (sweep) {
     if (publish_links_.load(std::memory_order_acquire)) {
       PublishLinkStateLocked(); // after the walk: what it changed (a drop, a timeout) is in this view
+      PublishLinkStatsLocked();
     }
     last_sweep_ms_ = now;
     // The earliest deadline the walk found, but not sooner than the interval: a busy node always has one due.
@@ -736,7 +737,10 @@ void MeshRuntime::PublishLinkState() {
   if (publish_links_.exchange(true, std::memory_order_acq_rel)) {
     return;
   }
-  PostToIo([this] { PublishLinkStateLocked(); }); // the first view without waiting for a walk
+  PostToIo([this] { // the first views without waiting for a walk
+    PublishLinkStateLocked();
+    PublishLinkStatsLocked();
+  });
 }
 
 std::shared_ptr<const LinkStateView> MeshRuntime::LinkState() const {
@@ -748,6 +752,50 @@ std::shared_ptr<const LinkStateView> MeshRuntime::LinkState() const {
   }
   static const auto kEmpty = std::make_shared<const LinkStateView>();
   return kEmpty;
+}
+
+std::shared_ptr<const LinkStatsView> MeshRuntime::LinkStats() const {
+  {
+    std::lock_guard lock(link_stats_mu_);
+    if (link_stats_) {
+      return link_stats_;
+    }
+  }
+  static const auto kEmpty = std::make_shared<const LinkStatsView>();
+  return kEmpty;
+}
+
+std::optional<adp::ConnectionStats> MeshRuntime::PublishedConnectionStats(const LinkHandle handle) {
+  if (!OnDriverThread()) {
+    if (const auto view = LinkStats(); view->generation > 0) {
+      return view->StatsOf(handle);
+    }
+  }
+  return links_.LinkConnectionStats(handle); // on the lane (no wait), or nothing published yet
+}
+
+std::optional<LinkHandle> MeshRuntime::PublishedLinkByDialKey(const DialKey& key) {
+  if (!OnDriverThread()) {
+    if (const auto view = LinkStats(); view->generation > 0) {
+      return view->LinkByDialKey(key);
+    }
+  }
+  std::optional<LinkHandle> found;
+  links_.WithLiveLinkByDialKey(key, [&](PeerLink& link) { found = link.Handle(); });
+  return found;
+}
+
+void MeshRuntime::PublishLinkStatsLocked() {
+  const auto started = slow_watch_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+  auto next = std::make_shared<LinkStatsView>(links_.BuildLinkStatsView());
+  {
+    std::lock_guard lock(link_stats_mu_); // only the lane stores
+    next->generation = (link_stats_ ? link_stats_->generation : 0) + 1;
+    link_stats_ = std::move(next);
+  }
+  if (slow_watch_) {
+    NoteTurnPartLocked("link stats", std::chrono::steady_clock::now() - started, nullptr);
+  }
 }
 
 MeshRuntime::LinkStateListenerId MeshRuntime::AddLinkStateListener(LinkStateListener listener) {
