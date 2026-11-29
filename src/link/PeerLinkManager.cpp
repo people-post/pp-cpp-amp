@@ -93,21 +93,25 @@ PeerLinkManager::~PeerLinkManager() {
 }
 
 void PeerLinkManager::SetLocalListenMultiaddrs(std::vector<std::string> multiaddrs) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(strand_mu_);
   local_listen_multiaddrs_ = std::move(multiaddrs);
 }
 
 void PeerLinkManager::SetAdvertisedProtocols(std::vector<std::string> protocols) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(strand_mu_);
   advertised_protocols_ = std::move(protocols);
 }
 
 void PeerLinkManager::SetCapabilityHandler(CapabilityHandler handler) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(strand_mu_);
   capability_handler_ = std::move(handler);
 }
 
 void PeerLinkManager::SetAdvertisedNodeInfo(std::string node_version, std::vector<std::string> features) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(strand_mu_);
   advertised_node_version_ = std::move(node_version);
   advertised_features_ = std::move(features);
@@ -144,6 +148,7 @@ CapabilityPayload PeerLinkManager::LocalCapability() const {
 }
 
 void PeerLinkManager::SetListenAddrDisclosure(ListenAddrDisclosure disclosure) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(strand_mu_);
   listen_addr_disclosure_ = std::move(disclosure);
 }
@@ -997,12 +1002,14 @@ void PeerLinkManager::OpenChannel(const std::string& peer_key, const std::string
 }
 
 void PeerLinkManager::SetProtocolHandler(const std::string& protocol_id, ProtocolHandler handler) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(strand_mu_);
   protocol_handlers_[protocol_id] = std::move(handler);
   table_.ForEach([&](PeerLink& link) { ApplyProtocolHandlers(link); });
 }
 
 void PeerLinkManager::SetRefuseUnhandledOpens(const bool refuse) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(strand_mu_);
   refuse_unhandled_opens_ = refuse;
   table_.ForEach([&](PeerLink& link) {
@@ -1013,6 +1020,7 @@ void PeerLinkManager::SetRefuseUnhandledOpens(const bool refuse) {
 }
 
 void PeerLinkManager::RemoveProtocolHandler(const std::string& protocol_id) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(strand_mu_);
   protocol_handlers_.erase(protocol_id);
   table_.ForEach([&](PeerLink& link) {
@@ -1195,6 +1203,7 @@ bool PeerLinkManager::EvictIdleInboundLocked() {
 }
 
 size_t PeerLinkManager::CloseAllLinks() {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(strand_mu_);
   std::vector<LinkHandle> nested;
   std::vector<LinkHandle> adp;
@@ -1906,6 +1915,7 @@ void PeerLinkManager::TickChannelOpenWaitersLocked(const int64_t now) {
 }
 
 void PeerLinkManager::EnableNestedCarrierAccept(const bool enable, std::string protocol_id) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(strand_mu_);
   if (!nested_carrier_protocol_id_.empty()) {
     RemoveProtocolHandler(nested_carrier_protocol_id_);
@@ -2044,6 +2054,7 @@ void PeerLinkManager::HandleInboundCarrierChannel(PeerLink& via_link, const uint
 }
 
 void PeerLinkManager::SetInboundAdmission(std::function<bool()> admit) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(strand_mu_);
   inbound_admission_ = std::move(admit);
 }
@@ -2131,6 +2142,7 @@ void PeerLinkManager::SetCompletionPoster(CompletionPoster poster) {
 }
 
 PeerLinkManager::PeerConnectedListenerId PeerLinkManager::AddPeerConnectedListener(PeerConnectedListener listener) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(strand_mu_);
   const auto id = next_peer_connected_listener_id_.fetch_add(1, std::memory_order_relaxed);
   if (listener) {
@@ -2140,6 +2152,7 @@ PeerLinkManager::PeerConnectedListenerId PeerLinkManager::AddPeerConnectedListen
 }
 
 void PeerLinkManager::RemovePeerConnectedListener(const PeerConnectedListenerId id) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(strand_mu_);
   peer_connected_listeners_.erase(id);
 }
@@ -2171,6 +2184,7 @@ void PeerLinkManager::PostCompletion(std::function<void()> fn) {
 }
 
 LinkEventListenerId PeerLinkManager::AddLinkEventListener(LinkEventListener listener) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(strand_mu_);
   const auto id = next_link_event_listener_id_.fetch_add(1, std::memory_order_relaxed);
   if (listener) {
@@ -2180,6 +2194,7 @@ LinkEventListenerId PeerLinkManager::AddLinkEventListener(LinkEventListener list
 }
 
 void PeerLinkManager::RemoveLinkEventListener(const LinkEventListenerId id) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(strand_mu_);
   link_event_listeners_.erase(id);
 }
@@ -2441,6 +2456,7 @@ std::shared_ptr<ChannelSession> PeerLinkManager::BindChannel(const DialKey& peer
                                                              ChannelPolicy policy,
                                                              ChannelSession::FrameHandler on_frame,
                                                              ChannelSession::ClosedCallback on_closed) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(strand_mu_);
   auto* link = ResolveConnectedLink(peer_key);
   if (!link || !link->Mux()) {
@@ -2455,6 +2471,7 @@ std::shared_ptr<ChannelSession> PeerLinkManager::BindChannelOnLink(LinkHandle li
                                                                    ChannelPolicy policy,
                                                                    ChannelSession::FrameHandler on_frame,
                                                                    ChannelSession::ClosedCallback on_closed) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(strand_mu_);
   auto* link = table_.FindLive(link_handle);
   if (!link || link->Phase() != PeerLinkPhase::Connected || !link->Mux()) {

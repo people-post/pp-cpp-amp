@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstdint>
 #include <mutex>
 #include <thread>
 
@@ -30,8 +31,54 @@ public:
     forbidden_.store(forbidden, std::memory_order_release);
   }
 
+  /** Where an io lock is taken: WithIoLock's caller (file null: a call inside Amp). */
+  struct CallSite {
+    const char* file = nullptr;
+    uint32_t line = 0;
+  };
+  /**
+   * Told, before the lock is taken, when a thread that drives no lane takes it outside a SetupScope: it waits for the
+   * lane's whole turn (pp-browser #816, step 5). Process-wide; null: none (the default).
+   */
+  using OffLaneReport = void (*)(CallSite where);
+  static void SetOffLaneReporter(OffLaneReport report) { off_lane_report_.store(report, std::memory_order_release); }
+
+  /**
+   * A setup or teardown call may take the io lock off the lane (a protocol handler set or removed, a start, a stop, a
+   * timer cancelled): not reported while one is open on this thread. Nests.
+   */
+  class SetupScope {
+  public:
+    SetupScope() { ++Thread().setup_depth; }
+    ~SetupScope() { --Thread().setup_depth; }
+    SetupScope(const SetupScope&) = delete;
+    SetupScope& operator=(const SetupScope&) = delete;
+  };
+  /** MeshRuntime: this thread is driving a lane by hand (Drive, Pump, Tick). Nests. */
+  class DriverScope {
+  public:
+    DriverScope() { ++Thread().driver_depth; }
+    ~DriverScope() { --Thread().driver_depth; }
+    DriverScope(const DriverScope&) = delete;
+    DriverScope& operator=(const DriverScope&) = delete;
+  };
+  /** WithIoLock: its caller's site while it takes the lock. */
+  class CallSiteScope {
+  public:
+    explicit CallSiteScope(CallSite site) : previous_(Thread().site) { Thread().site = site; }
+    ~CallSiteScope() { Thread().site = previous_; }
+    CallSiteScope(const CallSiteScope&) = delete;
+    CallSiteScope& operator=(const CallSiteScope&) = delete;
+
+  private:
+    CallSite previous_;
+  };
+  /** MeshRuntime::ClaimDriver / ReleaseDriver: the thread that drives this lane (none: unclaimed). Any thread. */
+  void SetDriver(std::thread::id driver) { driver_.store(driver, std::memory_order_release); }
+
   void lock() {
     Probe();
+    ProbeOffLane();
     mu_.lock();
     if (++depth_ == 1) {
       owner_.store(std::this_thread::get_id(), std::memory_order_release);
@@ -39,6 +86,7 @@ public:
   }
   bool try_lock() {
     Probe();
+    ProbeOffLane();
     if (!mu_.try_lock()) {
       return false;
     }
@@ -76,6 +124,31 @@ private:
     }
   }
 
+  struct ThreadState {
+    int setup_depth = 0;
+    int driver_depth = 0;
+    CallSite site;
+  };
+  static ThreadState& Thread() {
+    thread_local ThreadState state;
+    return state;
+  }
+  void ProbeOffLane() const {
+    const OffLaneReport report = off_lane_report_.load(std::memory_order_acquire);
+    if (report == nullptr || HeldByThisThread()) {
+      return; // none asked for, or a lock this thread already holds: no wait
+    }
+    const ThreadState& state = Thread();
+    if (state.setup_depth > 0 || state.driver_depth > 0 ||
+        driver_.load(std::memory_order_acquire) == std::this_thread::get_id()) {
+      return;
+    }
+    report(state.site);
+  }
+
+  static inline std::atomic<OffLaneReport> off_lane_report_{nullptr};
+  /** The thread that claimed this lane (MeshRuntime::ClaimDriver): it takes the lock between turns too. */
+  std::atomic<std::thread::id> driver_{};
   static inline std::atomic<ForbiddenHere> forbidden_{nullptr};
   static inline std::atomic<ForbiddenReport> report_{nullptr};
   std::recursive_mutex mu_;

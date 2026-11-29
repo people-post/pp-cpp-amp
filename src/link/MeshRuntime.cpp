@@ -71,6 +71,8 @@ public:
     if (!task) {
       return;
     }
+    // A lifecycle edge (a library's start or stop, its wiring): a setup call, so not an off-lane wait (#816 step 5).
+    IoLaneMutex::SetupScope setup;
     bool ran = false;
     with_runtime_([&](MeshRuntime& runtime) {
       runtime.WithIoLock([&]() {
@@ -121,11 +123,13 @@ MeshRuntime::~MeshRuntime() {
 }
 
 void MeshRuntime::Start() {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(io_mu_);
   started_ = true;
 }
 
 void MeshRuntime::Stop() {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(io_mu_);
   // Tell every peer before going quiet: a silent stop left each one holding our link until its
   // alive timeout — enough short-lived clients filled a server's max_links and it refused new peers.
@@ -188,10 +192,12 @@ void MeshRuntime::EndDriveLocked() {
 
 void MeshRuntime::ClaimDriver() {
   claimed_driver_.store(std::this_thread::get_id(), std::memory_order_release);
+  io_mu_.SetDriver(std::this_thread::get_id()); // it takes the lock between turns too: never an off-lane wait
 }
 
 void MeshRuntime::ReleaseDriver() {
   claimed_driver_.store(std::thread::id{}, std::memory_order_release);
+  io_mu_.SetDriver(std::thread::id{});
 }
 
 bool MeshRuntime::OnDriverThread() const {
@@ -204,12 +210,14 @@ bool MeshRuntime::OnDriverThread() const {
 }
 
 void MeshRuntime::SetHousekeepingInterval(const std::chrono::milliseconds interval) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(io_mu_);
   housekeeping_interval_ms_ = std::max<int64_t>(0, interval.count());
   housekeeping_interval_mirror_ms_.store(housekeeping_interval_ms_, std::memory_order_relaxed);
 }
 
 void MeshRuntime::SetWakeHandler(std::function<void()> wake) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(io_mu_);
   {
     std::lock_guard posts(post_mu_);
@@ -477,6 +485,7 @@ void MeshRuntime::ArmTimerLocked(const TimerId id, int64_t deadline_ms_abs, IoTa
 }
 
 void MeshRuntime::Pump() {
+  IoLaneMutex::DriverScope driving; // the thread driving the lane by hand
   std::lock_guard lock(io_mu_);
   if (!BeginDriveLocked()) {
     return;
@@ -493,6 +502,7 @@ void MeshRuntime::Pump() {
 }
 
 void MeshRuntime::Tick() {
+  IoLaneMutex::DriverScope driving; // the thread driving the lane by hand
   std::lock_guard lock(io_mu_);
   if (!BeginDriveLocked()) {
     return;
@@ -513,6 +523,7 @@ void MeshRuntime::Tick() {
 }
 
 DriveResult MeshRuntime::Drive() {
+  IoLaneMutex::DriverScope driving; // the thread driving the lane by hand
   std::optional<SlowTurn> slow;
   std::function<void(const SlowTurn&)> report;
   DriveResult result;
@@ -587,6 +598,7 @@ DriveResult MeshRuntime::DriveLocked() {
 
 void MeshRuntime::SetSlowTurnReporter(const std::chrono::milliseconds threshold,
                                       std::function<void(const SlowTurn&)> report) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(io_mu_);
   slow_threshold_ = threshold;
   slow_report_ = std::move(report);
@@ -594,6 +606,7 @@ void MeshRuntime::SetSlowTurnReporter(const std::chrono::milliseconds threshold,
 }
 
 void MeshRuntime::SetTurnBudget(const std::chrono::microseconds budget) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(io_mu_);
   turn_budget_us_ = std::max<int64_t>(0, budget.count());
 }
@@ -715,6 +728,7 @@ bool MeshRuntime::ClaimWakeForTimer(const int64_t deadline_ms) {
 }
 
 void MeshRuntime::CancelTimer(TimerId id) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   if (id == 0) {
     return;
   }
@@ -729,6 +743,7 @@ void MeshRuntime::CancelTimer(TimerId id) {
 }
 
 MeshRuntime::IoTickId MeshRuntime::AddIoTick(IoTask tick) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   if (!tick) {
     return 0;
   }
@@ -745,6 +760,7 @@ MeshRuntime::IoTickId MeshRuntime::AddIoTick(IoTask tick) {
 }
 
 MeshRuntime::IoTickId MeshRuntime::AddIoDueTick(IoDueTick tick) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   if (!tick) {
     return 0;
   }
@@ -761,6 +777,7 @@ MeshRuntime::IoTickId MeshRuntime::AddIoDueTick(IoDueTick tick) {
 }
 
 void MeshRuntime::RemoveIoTick(const IoTickId id) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   if (id == 0) {
     return;
   }
@@ -899,10 +916,12 @@ void MeshRuntime::PublishLinkStateLocked() {
 }
 
 LinkEventListenerId MeshRuntime::AddLinkEventListener(LinkEventListener listener) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   return links_.AddLinkEventListener(std::move(listener));
 }
 
 void MeshRuntime::RemoveLinkEventListener(const LinkEventListenerId id) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   links_.RemoveLinkEventListener(id);
 }
 
@@ -933,6 +952,7 @@ void MeshRuntime::WhenChannelOpenIn(const DialKey& peer_key, uint32_t channel_id
 std::shared_ptr<ChannelSession> MeshRuntime::BindChannel(const DialKey& peer_key, uint32_t channel_id,
                                                          ChannelPolicy policy, ChannelSession::FrameHandler on_frame,
                                                          ChannelSession::ClosedCallback on_closed) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   return links_.BindChannel(peer_key, channel_id, std::move(policy), std::move(on_frame), std::move(on_closed));
 }
 
@@ -977,30 +997,37 @@ std::optional<std::string> MeshRuntime::PreferredMultiaddr(const std::string& pe
 }
 
 void MeshRuntime::SetProtocolHandler(const std::string& protocol_id, PeerLinkManager::ProtocolHandler handler) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   links_.SetProtocolHandler(protocol_id, std::move(handler));
 }
 
 void MeshRuntime::SetRefuseUnhandledOpens(const bool refuse) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   links_.SetRefuseUnhandledOpens(refuse);
 }
 
 void MeshRuntime::RemoveProtocolHandler(const std::string& protocol_id) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   links_.RemoveProtocolHandler(protocol_id);
 }
 
 void MeshRuntime::SetCapabilityHandler(PeerLinkManager::CapabilityHandler handler) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   links_.SetCapabilityHandler(std::move(handler));
 }
 
 void MeshRuntime::SetLocalListenMultiaddrs(std::vector<std::string> multiaddrs) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   links_.SetLocalListenMultiaddrs(std::move(multiaddrs));
 }
 
 void MeshRuntime::SetAdvertisedProtocols(std::vector<std::string> protocols) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   links_.SetAdvertisedProtocols(std::move(protocols));
 }
 
 void MeshRuntime::SetAdvertisedNodeInfo(std::string node_version, std::vector<std::string> features) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   links_.SetAdvertisedNodeInfo(std::move(node_version), std::move(features));
 }
 
@@ -1218,6 +1245,7 @@ void MeshRuntime::EstablishNestedOverCarrier(const DialKey& peer_key, std::share
 }
 
 void MeshRuntime::EnableNestedCarrierAccept(bool enable, std::string protocol_id) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   links_.EnableNestedCarrierAccept(enable, std::move(protocol_id));
 }
 

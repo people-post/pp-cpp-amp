@@ -275,7 +275,13 @@ Listen: one UDP socket per host (`Endpoint` demuxes many associations). Dial: cr
   it was written in). Unset, nothing is timed. *Nobody waits for the
   lane where the host forbids it*: `IoLaneMutex::SetLockProbe(forbidden, report)` (process-wide) asks
   `forbidden()` at every lock and calls `report()` first when it says yes; pp-browser forbids the
-  lock inside SDL's event watches, where waiting for it deadlocks against the lane posting to the UI.
+  lock inside SDL's event watches, where waiting for it deadlocks against the lane posting to the UI. And
+  `IoLaneMutex::SetOffLaneReporter(report)` (process-wide, off by default) tells a host each lock a
+  thread that drives no lane takes outside a setup call: the waits for the lane's turn that are
+  left, with `WithIoLock`'s caller (file and line; none for a call inside Amp). Setup and teardown
+  calls are marked (`IoLaneMutex::SetupScope`: Amp's own start, stop, setters, handler and
+  listener changes, `CancelTimer`, `BindChannel`, `RunAndWait`; a host marks its own); the claimed
+  driver and a thread driving by hand are not reported.
 - **A time budget per turn, opt-in.** A turn drains at most 32 posted tasks per drain, every due timer
   and every deferred task. `SetTurnBudget(budget)` also bounds the posted tasks and timers by time:
   once the turn has run past `budget` (wall clock, from its start under the lock) it runs no more of
