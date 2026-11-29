@@ -24,6 +24,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <source_location>
 #include <string>
 #include <thread>
 #include <typeinfo>
@@ -229,13 +230,19 @@ public:
    */
   void CancelTimer(TimerId id);
 
+  /**
+   * `fn` under the io lock. Off the lane that waits for the pump's whole turn: an off-lane reporter
+   * (IoLaneMutex::SetOffLaneReporter) is told the caller's file and line, unless it is a setup call (SetupScope).
+   */
   template <typename Fn>
-  auto WithIoLock(Fn&& fn) -> decltype(fn()) {
+  auto WithIoLock(Fn&& fn, const std::source_location where = std::source_location::current()) -> decltype(fn()) {
+    IoLaneMutex::CallSiteScope site({where.file_name(), static_cast<uint32_t>(where.line())});
     std::lock_guard lock(io_mu_);
     return std::forward<Fn>(fn)();
   }
   template <typename Fn>
-  auto WithIoLock(Fn&& fn) const -> decltype(fn()) {
+  auto WithIoLock(Fn&& fn, const std::source_location where = std::source_location::current()) const -> decltype(fn()) {
+    IoLaneMutex::CallSiteScope site({where.file_name(), static_cast<uint32_t>(where.line())});
     std::lock_guard lock(io_mu_);
     return std::forward<Fn>(fn)();
   }
