@@ -2069,6 +2069,28 @@ std::optional<adp::ConnectionStats> PeerLinkManager::LinkConnectionStats(const L
   return std::nullopt;
 }
 
+LinkStatsView PeerLinkManager::BuildLinkStatsView() {
+  std::lock_guard lock(strand_mu_);
+  LinkStatsView view;
+  std::vector<LinkHandle> handles;
+  table_.ForEach([&](PeerLink& link) { handles.push_back(link.Handle()); });
+  for (const LinkHandle handle : handles) {
+    view.links.emplace(handle.id.value, LinkStatsView::Link{handle, LinkConnectionStats(handle)});
+  }
+  // WithLiveLinkByDialKey's lookup (FindLink: a dial key, else a peer id) for every key it can find a link by.
+  auto add = [&](const std::string& key) {
+    if (key.empty() || view.by_dial_key.contains(key)) {
+      return;
+    }
+    if (const PeerLink* link = FindLink(key)) {
+      view.by_dial_key.emplace(key, link->Handle());
+    }
+  };
+  table_.ForEachDialKey([&](const DialKey& key, const PeerLink&) { add(key); });
+  table_.ForEach([&](const PeerLink& link) { add(link.RemotePeerId()); });
+  return view;
+}
+
 PeerLinkHostPorts PeerLinkManager::MakeHostPorts() {
   return PeerLinkHostPorts{
       .now_ms = [this]() { return endpoint_.GetClock().NowMs(); },

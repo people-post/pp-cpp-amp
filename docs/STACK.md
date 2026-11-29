@@ -292,7 +292,11 @@ Listen: one UDP socket per host (`Endpoint` demuxes many associations). Dial: cr
   under the lock or by lane work pulls the walk forward; a dial-book change (a registration, an
   unregistration) or a link event (connected, dropped, moved, a dial failed) publishes at the end
   of its own turn. `DialBook::CheckEndpoint(s)` say, on any thread, what a registration would
-  refuse, so a caller off the lane can answer at once and post the registration itself. A backoff is kept as its deadline, so it
+  refuse, so a caller off the lane can answer at once and post the registration itself. With it, each
+  walk also publishes every link's connection stats (`LinkStats()`: a `LinkStatsView`, no change
+  check or listeners, as they move all the time): `PublishedConnectionStats(handle)` and
+  `PublishedLinkByDialKey(key)` read them off the lane with no io lock — on the lane, or while nothing
+  is published, they are the live calls. A backoff is kept as its deadline, so it
   ends on time in the view. Off by default: a rebuild costs the dial book plus the link table.
 - **When to drive.** Each `Drive()` returns a `DriveResult`: datagrams read, whether it worked
   (posted or deferred work, timers, a change another thread made on the lane) and `next_due` — how
