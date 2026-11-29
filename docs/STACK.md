@@ -273,6 +273,14 @@ Listen: one UDP socket per host (`Endpoint` demuxes many associations). Dial: cr
   lane where the host forbids it*: `IoLaneMutex::SetLockProbe(forbidden, report)` (process-wide) asks
   `forbidden()` at every lock and calls `report()` first when it says yes; pp-browser forbids the
   lock inside SDL's event watches, where waiting for it deadlocks against the lane posting to the UI.
+- **A time budget per turn, opt-in.** A turn drains at most 32 posted tasks per drain, every due timer
+  and every deferred task. `SetTurnBudget(budget)` also bounds the posted tasks and timers by time:
+  once the turn has run past `budget` (wall clock, from its start under the lock) it runs no more of
+  them, and the rest run in the next turn, which is due at once (`next_due` 0), in the order they
+  would have run; a timer left waiting can still be cancelled. Each turn runs at least one. So a
+  burst (a reconnect storm, a large sync) cannot keep the socket, the link walk and keepalives
+  waiting. Deferred (teardown) work always runs to the end; datagrams keep their per-pump count.
+  `TurnsOverBudget()` counts the turns it cut short. 0 (the default): no time budget.
 - **Link state without the lock.** A host that reads link state where it must not wait for the lane
   (a UI: pp-browser #816) calls `PublishLinkState()` once: from then on each link walk builds a
   `LinkStateView` — what `GetLinkSnapshot`, `IsConnected`, `IsConnectedToPeerId`, `IsReachable` and

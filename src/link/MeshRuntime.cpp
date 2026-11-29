@@ -168,6 +168,12 @@ bool MeshRuntime::BeginDriveLocked() {
   }
   driving_.store(true, std::memory_order_release);
   driving_thread_.store(std::this_thread::get_id(), std::memory_order_release);
+  // Every turn (Drive, Pump, Tick) starts its budget afresh.
+  turn_ran_budgeted_ = false;
+  turn_over_budget_ = false;
+  if (turn_budget_us_ > 0) {
+    turn_started_ = std::chrono::steady_clock::now();
+  }
   return true;
 }
 
@@ -383,7 +389,7 @@ void MeshRuntime::TickLocked() {
 size_t MeshRuntime::DrainPostedIoLocked() {
   MergeOffLanePostsLocked();
   size_t budget = 0;
-  for (; budget < 32 && !io_queue_.empty(); ++budget) {
+  for (; budget < 32 && !io_queue_.empty() && !OverTurnBudgetLocked(); ++budget) {
     auto task = std::move(io_queue_.front());
     io_queue_.pop_front();
     if (task) {
@@ -415,12 +421,12 @@ size_t MeshRuntime::FireTimersLocked() {
   if (now < timers_due_ms_) {
     return 0; // none due (the earliest is known)
   }
-  std::vector<IoTask> due;
+  std::vector<TimerEntry> due;
   int64_t next = kNotDue;
   for (auto it = timers_.begin(); it != timers_.end();) {
     if (it->deadline_ms <= now) {
       if (it->task) {
-        due.push_back(std::move(it->task));
+        due.push_back(std::move(*it));
       }
       it = timers_.erase(it);
     } else {
@@ -429,12 +435,18 @@ size_t MeshRuntime::FireTimersLocked() {
     }
   }
   timers_due_ms_ = next; // before the tasks: a timer they arm lowers it
-  for (auto& task : due) {
-    if (task) {
-      RunTimedLocked("timer", task);
+  size_t fired = 0;
+  for (; fired < due.size(); ++fired) {
+    if (OverTurnBudgetLocked()) {
+      // The rest wait for the next turn, first in line and still cancellable; it is due at once.
+      timers_.insert(timers_.begin(), std::make_move_iterator(due.begin() + static_cast<std::ptrdiff_t>(fired)),
+                     std::make_move_iterator(due.end()));
+      timers_due_ms_ = std::min(timers_due_ms_, now);
+      break;
     }
+    RunTimedLocked("timer", due[fired].task);
   }
-  return due.size();
+  return fired;
 }
 
 MeshRuntime::TimerId MeshRuntime::ArmTimerLocked(int64_t deadline_ms_abs, IoTask task) {
@@ -562,6 +574,28 @@ void MeshRuntime::SetSlowTurnReporter(const std::chrono::milliseconds threshold,
   slow_threshold_ = threshold;
   slow_report_ = std::move(report);
   slow_watch_ = static_cast<bool>(slow_report_);
+}
+
+void MeshRuntime::SetTurnBudget(const std::chrono::microseconds budget) {
+  std::lock_guard lock(io_mu_);
+  turn_budget_us_ = std::max<int64_t>(0, budget.count());
+}
+
+bool MeshRuntime::OverTurnBudgetLocked() {
+  if (turn_budget_us_ == 0) {
+    return false;
+  }
+  if (!turn_ran_budgeted_) {
+    turn_ran_budgeted_ = true; // each turn runs at least one
+    return false;
+  }
+  if (std::chrono::steady_clock::now() - turn_started_ < std::chrono::microseconds(turn_budget_us_)) {
+    return false;
+  }
+  if (!std::exchange(turn_over_budget_, true)) {
+    turns_over_budget_.fetch_add(1, std::memory_order_relaxed);
+  }
+  return true;
 }
 
 void MeshRuntime::RunTimedLocked(const char* part, const IoTask& task) {
