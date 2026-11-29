@@ -261,7 +261,10 @@ Listen: one UDP socket per host (`Endpoint` demuxes many associations). Dial: cr
   lane posts to the UI — must not wait for the io lock just to post (pp-browser #816). Everything
   else that takes the io lock (`WithIoLock`, the link manager's calls, timers) still waits for the
   turn: such a thread must not call it. One wake per wait: a post and a change made under the lock
-  share it.
+  share it. Arming a timer (`PostAfter` / `PostAt`) never waits either: off the lane it is queued as
+  a post is and armed by the next turn, its id valid at once; it wakes a waiting driver by the rule a
+  change under the lock does. `CancelTimer` still takes the lock — once it returns the timer never
+  fires — and cancels a timer whose arming is still on its way.
 - **Two guards a host can turn on** for the lane's two rules (pp-browser #816). *The lane stays short*:
   `SetSlowTurnReporter(threshold, report)` tells the host, after the lock is let go, about any turn
   that ran longer than `threshold` (wall clock), with its slowest part (`posted task`, `deferred task`,
