@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <unordered_map>
 
@@ -30,10 +31,14 @@ struct LinkStateView {
     std::string multiaddr;
     bool operator==(const KeyState&) const = default;
   };
-  /** One peer's IsConnectedToPeerId and IsReachable. */
+  /** One peer's IsConnectedToPeerId and IsReachable, and its connected link by GetSnapshotByPeerId per transport. */
   struct PeerState {
     bool connected_adp = false;
     bool reachable = false;
+    /** GetSnapshotByPeerId(peer, Adp): its link is ADP and Connected (presence prefers ADP). */
+    bool snapshot_adp_connected = false;
+    /** GetSnapshotByPeerId(peer, Carrier): its link is a relay carrier's and Connected. */
+    bool snapshot_carrier_connected = false;
     bool operator==(const PeerState&) const = default;
   };
 
@@ -45,6 +50,8 @@ struct LinkStateView {
   std::unordered_map<DialKey, KeyState> keys;
   /** Every peer with a link in the table. */
   std::unordered_map<std::string, PeerState> peers;
+  /** PreferredMultiaddr for every key it answers for (a dial key, or a peer id in the dial book). */
+  std::unordered_map<std::string, std::string> preferred_multiaddrs;
 
   /** PeerLinkManager::GetLinkSnapshot as published, its backoff counted from `now`. */
   PeerLinkSnapshot GetLinkSnapshot(const DialKey& key,
@@ -81,9 +88,28 @@ struct LinkStateView {
     const auto it = peers.find(peer_id);
     return it != peers.end() && it->second.reachable;
   }
+  /** PeerLinkManager::PreferredMultiaddr as published. */
+  std::optional<std::string> PreferredMultiaddr(const std::string& peer) const {
+    const auto it = preferred_multiaddrs.find(peer);
+    if (it == preferred_multiaddrs.end()) {
+      return std::nullopt;
+    }
+    return it->second;
+  }
+  /** GetSnapshotByPeerId(peer, Adp) shows a Connected ADP link. */
+  bool SnapshotAdpConnected(const std::string& peer) const {
+    const auto it = peers.find(peer);
+    return it != peers.end() && it->second.snapshot_adp_connected;
+  }
+  /** GetSnapshotByPeerId(peer, Carrier) shows a Connected carrier link. */
+  bool SnapshotCarrierConnected(const std::string& peer) const {
+    const auto it = peers.find(peer);
+    return it != peers.end() && it->second.snapshot_carrier_connected;
+  }
   /** The same state, whatever the generations. */
   bool SameStateAs(const LinkStateView& other) const {
-    return link_count == other.link_count && keys == other.keys && peers == other.peers;
+    return link_count == other.link_count && keys == other.keys && peers == other.peers &&
+           preferred_multiaddrs == other.preferred_multiaddrs;
   }
 };
 

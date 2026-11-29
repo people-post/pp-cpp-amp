@@ -284,7 +284,8 @@ Listen: one UDP socket per host (`Endpoint` demuxes many associations). Dial: cr
 - **Link state without the lock.** A host that reads link state where it must not wait for the lane
   (a UI: pp-browser #816) calls `PublishLinkState()` once: from then on each link walk builds a
   `LinkStateView` — what `GetLinkSnapshot`, `IsConnected`, `IsConnectedToPeerId`, `IsReachable` and
-  `CountLinks` answer then, for every key that can say more than Unavailable (the dial book's, the
+  `CountLinks` answer then (and `PreferredMultiaddr`, and whether `GetSnapshotByPeerId` per transport
+  shows a Connected link), for every key that can say more than Unavailable (the dial book's, the
   table's dial keys, connected peers' ids) — and stores it when it differs from the last, under a
   generation that rises by one. `LinkState()` returns the latest on any thread, with no io lock;
   `AddLinkStateListener(fn)` runs `fn` on the lane with each new generation (post to the UI from

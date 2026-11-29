@@ -680,8 +680,26 @@ LinkStateView PeerLinkManager::BuildLinkStateView() const {
       return;
     }
     add(peer_id);
-    view.peers.emplace(peer_id, LinkStateView::PeerState{IsConnectedToPeerId(peer_id), IsReachable(peer_id)});
+    const LinkSnapshotEx adp = GetSnapshotByPeerId(peer_id, TransportClass::Adp);
+    const LinkSnapshotEx carrier = GetSnapshotByPeerId(peer_id, TransportClass::Carrier);
+    view.peers.emplace(peer_id, LinkStateView::PeerState{
+                                    .connected_adp = IsConnectedToPeerId(peer_id),
+                                    .reachable = IsReachable(peer_id),
+                                    .snapshot_adp_connected = adp.transport == TransportClass::Adp &&
+                                                              adp.base.phase == PeerLinkPhase::Connected,
+                                    .snapshot_carrier_connected = carrier.transport == TransportClass::Carrier &&
+                                                                  carrier.base.phase == PeerLinkPhase::Connected});
   });
+  // PreferredMultiaddr's rule in one pass: a peer id answers with the first record (in the book's order) that names it
+  // and has an address; a dial key with its own record, whatever that holds (it is looked up first).
+  for (const auto& [key, rec] : book_.Endpoints()) {
+    if (!rec.peer_id.empty() && !rec.multiaddr.empty()) {
+      view.preferred_multiaddrs.try_emplace(rec.peer_id, rec.multiaddr);
+    }
+  }
+  for (const auto& [key, rec] : book_.Endpoints()) {
+    view.preferred_multiaddrs.insert_or_assign(key, rec.multiaddr);
+  }
   return view;
 }
 
