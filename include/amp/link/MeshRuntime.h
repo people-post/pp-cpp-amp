@@ -217,11 +217,16 @@ public:
 
   /**
    * Amp-clock delayed task (`Endpoint::GetClock().NowMs()`). Prefer over steady_clock
-   * polls so VirtualClock harnesses stay deterministic.
+   * polls so VirtualClock harnesses stay deterministic. Any thread, and it never waits for a drive turn: off the lane
+   * the timer is armed by the next turn, as a post is (pp-browser #816); its id is valid at once (CancelTimer it).
    */
   TimerId PostAfter(std::chrono::milliseconds delay, IoTask task);
   /** Absolute Amp-clock deadline. */
   TimerId PostAt(int64_t deadline_ms_abs, IoTask task);
+  /**
+   * Once this returns the timer never fires. So it takes the io lock (off the lane it waits for the turn, as a teardown
+   * does): a cancel that only queued could let the timer fire after it, into what its caller is about to destroy.
+   */
   void CancelTimer(TimerId id);
 
   template <typename Fn>
@@ -373,7 +378,11 @@ private:
   size_t DrainPostedIoLocked();
   size_t DrainDeferredLocked();
   size_t FireTimersLocked();
-  TimerId ArmTimerLocked(int64_t deadline_ms_abs, IoTask task);
+  /** Off the lane: a timer armed for `deadline_ms` ends the driver's wait, by OnLaneReleaseLocked's rule. */
+  bool ClaimWakeForTimer(int64_t deadline_ms);
+  /** A timer id, any thread: never 0. */
+  TimerId NextTimerId();
+  void ArmTimerLocked(TimerId id, int64_t deadline_ms_abs, IoTask task);
   /** The lane was active: walk and tick again within the housekeeping interval (not later than their due). */
   void PullHousekeepingLocked();
   /** Before a posted task or a timer: true when the turn is past its budget (and has run one); counts the turn once. */
@@ -435,6 +444,13 @@ private:
   std::mutex post_mu_;
   std::deque<IoTask> off_lane_posts_;
   std::deque<IoTask> off_lane_deferred_;
+  /** Timers armed off the lane (PostAfter / PostAt), in order: armed by the next merge. */
+  struct OffLaneTimer {
+    TimerId id = 0;
+    int64_t deadline_ms = 0;
+    IoTask task;
+  };
+  std::deque<OffLaneTimer> off_lane_timers_;
   std::function<void()> post_wake_;
   std::atomic<size_t> off_lane_count_{0};
   /**
@@ -485,10 +501,12 @@ private:
   /** EndDriveLocked to the lock's release: that release is the drive's own. */
   bool ending_drive_ = false;
   /** When the last Drive's next_due ends (Amp clock), until a wake; kNotWaiting: none. */
-  int64_t pump_idle_until_ms_ = kNotWaiting;
+  std::atomic<int64_t> pump_idle_until_ms_{kNotWaiting};
+  /** housekeeping_interval_ms_ for a timer armed off the lane (it decides the wake without the io lock). */
+  std::atomic<int64_t> housekeeping_interval_mirror_ms_{kDefaultHousekeepingInterval.count()};
   std::function<void()> wake_;
   IoTickId next_io_tick_id_ = 1;
-  TimerId next_timer_id_ = 1;
+  std::atomic<TimerId> next_timer_id_{1};
   bool started_ = false;
   std::atomic<bool> driving_{false};
   /** The thread inside Pump/Tick/Drive now (none outside a drive). */

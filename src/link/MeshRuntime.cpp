@@ -138,21 +138,24 @@ void MeshRuntime::Stop() {
   // Taken out under post_mu_, destroyed after it: a task's destructor may post again, and post_mu_ is not recursive.
   std::deque<IoTask> dropped_posts;
   std::deque<IoTask> dropped_deferred;
+  std::deque<OffLaneTimer> dropped_timers;
   {
     std::lock_guard posts(post_mu_);
     dropped_posts.swap(off_lane_posts_);
     dropped_deferred.swap(off_lane_deferred_);
+    dropped_timers.swap(off_lane_timers_);
     off_lane_count_.store(0, std::memory_order_release);
   }
   dropped_posts.clear();
   dropped_deferred.clear();
+  dropped_timers.clear();
   wake_armed_.store(false, std::memory_order_release);
   timers_.clear();
   io_ticks_.clear();
   timers_due_ms_ = kNotDue;
   last_sweep_ms_ = std::numeric_limits<int64_t>::min();
   sweep_due_ms_ = std::numeric_limits<int64_t>::min();
-  pump_idle_until_ms_ = kNotWaiting;
+  pump_idle_until_ms_.store(kNotWaiting, std::memory_order_release);
   touched_ = false;
 }
 
@@ -203,6 +206,7 @@ bool MeshRuntime::OnDriverThread() const {
 void MeshRuntime::SetHousekeepingInterval(const std::chrono::milliseconds interval) {
   std::lock_guard lock(io_mu_);
   housekeeping_interval_ms_ = std::max<int64_t>(0, interval.count());
+  housekeeping_interval_mirror_ms_.store(housekeeping_interval_ms_, std::memory_order_relaxed);
 }
 
 void MeshRuntime::SetWakeHandler(std::function<void()> wake) {
@@ -227,17 +231,18 @@ void MeshRuntime::OnLaneReleaseLocked() {
   // it, so a change only the walk acts on (a dial, a mark, a network change) is looked at within the interval — as
   // when the driver polled every few ms.
   touched_ = true;
-  if (!wake_ || pump_idle_until_ms_ == kNotWaiting) {
+  const int64_t until = pump_idle_until_ms_.load(std::memory_order_acquire);
+  if (!wake_ || until == kNotWaiting) {
     return;
   }
   const int64_t now = endpoint_.GetClock().NowMs();
-  if (pump_idle_until_ms_ <= now) {
+  if (until <= now) {
     return; // already due (or woken): the driver is on its way
   }
-  if (pump_idle_until_ms_ - now <= housekeeping_interval_ms_ && FastDueMsLocked(now) >= pump_idle_until_ms_) {
+  if (until - now <= housekeeping_interval_ms_ && FastDueMsLocked(now) >= until) {
     return;
   }
-  pump_idle_until_ms_ = now;                                    // one wake per wait
+  pump_idle_until_ms_.store(now, std::memory_order_release);    // one wake per wait
   if (wake_armed_.exchange(false, std::memory_order_acq_rel)) { // not already ended by a post off the lane
     wake_();
   }
@@ -254,8 +259,15 @@ void MeshRuntime::MergeOffLanePostsLocked() {
   for (IoTask& task : off_lane_deferred_) {
     deferred_queue_.push_back(std::move(task));
   }
+  for (OffLaneTimer& timer : off_lane_timers_) {
+    ArmTimerLocked(timer.id, timer.deadline_ms, std::move(timer.task));
+  }
+  if (!off_lane_timers_.empty()) {
+    PullHousekeepingLocked(); // a change another thread made: the walk looks again soon, as one under the lock
+  }
   off_lane_posts_.clear();
   off_lane_deferred_.clear();
+  off_lane_timers_.clear();
   off_lane_count_.store(0, std::memory_order_release);
 }
 
@@ -418,6 +430,7 @@ size_t MeshRuntime::DrainDeferredLocked() {
 }
 
 size_t MeshRuntime::FireTimersLocked() {
+  MergeOffLanePostsLocked(); // a timer armed off the lane meanwhile, already due, fires in this turn
   const int64_t now = endpoint_.GetClock().NowMs();
   if (now < timers_due_ms_) {
     return 0; // none due (the earliest is known)
@@ -450,17 +463,17 @@ size_t MeshRuntime::FireTimersLocked() {
   return fired;
 }
 
-MeshRuntime::TimerId MeshRuntime::ArmTimerLocked(int64_t deadline_ms_abs, IoTask task) {
-  if (!task) {
-    return 0;
+MeshRuntime::TimerId MeshRuntime::NextTimerId() {
+  TimerId id = next_timer_id_.fetch_add(1, std::memory_order_relaxed);
+  while (id == 0) { // wrapped
+    id = next_timer_id_.fetch_add(1, std::memory_order_relaxed);
   }
-  const TimerId id = next_timer_id_++;
-  if (next_timer_id_ == 0) {
-    next_timer_id_ = 1;
-  }
+  return id;
+}
+
+void MeshRuntime::ArmTimerLocked(const TimerId id, int64_t deadline_ms_abs, IoTask task) {
   timers_.push_back(TimerEntry{id, deadline_ms_abs, std::move(task)});
   timers_due_ms_ = std::min(timers_due_ms_, deadline_ms_abs);
-  return id;
 }
 
 void MeshRuntime::Pump() {
@@ -567,7 +580,7 @@ DriveResult MeshRuntime::DriveLocked() {
   wake_armed_.store(true, std::memory_order_release);
   const int64_t now = endpoint_.GetClock().NowMs();
   const int64_t due = NextDueMsLocked(now);
-  pump_idle_until_ms_ = due == kNotDue ? std::numeric_limits<int64_t>::max() - 1 : due;
+  pump_idle_until_ms_.store(due == kNotDue ? std::numeric_limits<int64_t>::max() - 1 : due, std::memory_order_release);
   EndDriveLocked();
   return DriveResult{received, worked, DueIn(due, now)};
 }
@@ -661,18 +674,44 @@ MeshRuntime::TimerId MeshRuntime::PostAfter(std::chrono::milliseconds delay, IoT
   if (!task) {
     return 0;
   }
-  std::lock_guard lock(io_mu_);
-  const int64_t now = endpoint_.GetClock().NowMs();
   const int64_t delay_ms = delay.count() < 0 ? 0 : delay.count();
-  return ArmTimerLocked(now + delay_ms, std::move(task));
+  return PostAt(endpoint_.GetClock().NowMs() + delay_ms, std::move(task)); // the Amp clock reads on any thread
 }
 
 MeshRuntime::TimerId MeshRuntime::PostAt(int64_t deadline_ms_abs, IoTask task) {
   if (!task) {
     return 0;
   }
-  std::lock_guard lock(io_mu_);
-  return ArmTimerLocked(deadline_ms_abs, std::move(task));
+  const TimerId id = NextTimerId();
+  if (io_mu_.HeldByThisThread()) {
+    std::lock_guard lock(io_mu_);
+    MergeOffLanePostsLocked(); // after the timers armed off the lane before it
+    ArmTimerLocked(id, deadline_ms_abs, std::move(task));
+    return id;
+  }
+  {
+    std::lock_guard posts(post_mu_);
+    off_lane_timers_.push_back(OffLaneTimer{id, deadline_ms_abs, std::move(task)});
+    off_lane_count_.fetch_add(1, std::memory_order_acq_rel);
+  }
+  if (ClaimWakeForTimer(deadline_ms_abs)) {
+    WakeForOffLanePost(); // due before the wait the driver planned (or that wait is long)
+  }
+  return id;
+}
+
+bool MeshRuntime::ClaimWakeForTimer(const int64_t deadline_ms) {
+  // As OnLaneReleaseLocked decides for a change made under the lock: wake an idle driver when the timer is due before
+  // the wake it planned, or when it waits longer than the housekeeping interval; one wake per wait.
+  int64_t until = pump_idle_until_ms_.load(std::memory_order_acquire);
+  const int64_t now = endpoint_.GetClock().NowMs();
+  if (until == kNotWaiting || until <= now) {
+    return false;
+  }
+  if (until - now <= housekeeping_interval_mirror_ms_.load(std::memory_order_relaxed) && deadline_ms >= until) {
+    return false;
+  }
+  return pump_idle_until_ms_.compare_exchange_strong(until, now, std::memory_order_acq_rel);
 }
 
 void MeshRuntime::CancelTimer(TimerId id) {
@@ -680,6 +719,7 @@ void MeshRuntime::CancelTimer(TimerId id) {
     return;
   }
   std::lock_guard lock(io_mu_);
+  MergeOffLanePostsLocked(); // one armed off the lane a moment ago is cancelled too
   for (auto it = timers_.begin(); it != timers_.end(); ++it) {
     if (it->id == id) {
       timers_.erase(it);
