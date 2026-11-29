@@ -21,6 +21,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <utility>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -175,6 +176,8 @@ public:
    * as one copy any thread can read (MeshRuntime::PublishLinkState). `generation` is left 0 for the publisher.
    */
   LinkStateView BuildLinkStateView() const;
+  /** On the lane: whether the dial book changed or a link event went out since the last call (then cleared). */
+  bool TakeLinkStateChanged() { return std::exchange(link_state_changed_, false); }
   LinkSnapshotEx GetSnapshotByDialKey(const DialKey& key) const;
   LinkSnapshotEx GetSnapshotByPeerId(const std::string& peer_id, TransportClass prefer = TransportClass::Adp) const;
   bool IsConnected(const std::string& peer_key) const;
@@ -483,6 +486,8 @@ private:
   /** Answer and forget the verify waiters of `id` (strand held). */
   void AnswerVerifyWaiters(LinkId id, bool alive);
   std::unordered_map<std::string, Failure> last_error_;
+  /** TakeLinkStateChanged's: set by a dial-book change or a link event, on the lane. */
+  bool link_state_changed_ = false;
   std::unordered_set<std::string> suppress_dial_backoff_;
   /** Inbound links started and maybe still handshaking (pruned on each new one; their quota's count). */
   std::vector<LinkHandle> pending_inbound_;

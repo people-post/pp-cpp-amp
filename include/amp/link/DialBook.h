@@ -39,6 +39,12 @@ public:
   const PeerLinkConfig& Config() const { return config_; }
   PeerLinkConfig& Config() { return config_; }
 
+  /**
+   * What RegisterEndpoint / RegisterEndpoints refuse, checked without the book: `multiaddr` does not parse; none of
+   * `multiaddrs` parses. Any thread (it reads nothing), so a caller off the lane can answer at once and post the change.
+   */
+  static Roe<void> CheckEndpoint(const std::string& multiaddr);
+  static Roe<void> CheckEndpoints(const std::vector<std::string>& multiaddrs);
   Roe<void> RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr);
   /** Replace candidate list (best-first). Preferred = first parseable entry. */
   Roe<void> RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs);

@@ -367,6 +367,8 @@ private:
   bool OverTurnBudgetLocked();
   /** Builds the view, and stores and tells it when it differs from the last (PublishLinkState). */
   void PublishLinkStateLocked();
+  /** At the end of every turn (Drive, Pump, Tick): publish when the dial book changed or a link event went out. */
+  void PublishIfChangedLocked();
   /** What a post, a timer, a resend or a link's queued work makes due (cheap: no walk). */
   int64_t FastDueMsLocked(int64_t now) const;
   /** FastDueMsLocked, the walk's due and the io ticks'. */
