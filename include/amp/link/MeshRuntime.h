@@ -176,6 +176,17 @@ public:
   void SetSlowTurnReporter(std::chrono::milliseconds threshold, std::function<void(const SlowTurn&)> report);
 
   /**
+   * Any thread: a time budget for each Drive turn's posted tasks and timers (wall clock, from the turn's start under the
+   * io lock). Past it, the turn runs no more of them: the rest run in the next turn, which is due at once, in the order
+   * they would have run. So a burst (a reconnect storm, a large sync) cannot hold the lane and keep the socket, the link
+   * walk and keepalives waiting. Each turn runs at least one. Deferred (teardown) work always runs to the end and
+   * datagrams keep their per-pump count. 0 (the default): no time budget, only the per-drain task count.
+   */
+  void SetTurnBudget(std::chrono::microseconds budget);
+  /** Turns that stopped at the budget with work left (SetTurnBudget). */
+  uint64_t TurnsOverBudget() const { return turns_over_budget_.load(std::memory_order_relaxed); }
+
+  /**
    * Work lane — drained during Drive (after io ticks / before or with pump). Any thread, and it never waits for a drive
    * turn: a thread not holding the io lock queues the task under a lock of its own (the pump holds the io lock for a
    * whole turn, so waiting for it from a thread that holds a lock the lane may need — the UI's, inside a platform
@@ -352,6 +363,8 @@ private:
   TimerId ArmTimerLocked(int64_t deadline_ms_abs, IoTask task);
   /** The lane was active: walk and tick again within the housekeeping interval (not later than their due). */
   void PullHousekeepingLocked();
+  /** Before a posted task or a timer: true when the turn is past its budget (and has run one); counts the turn once. */
+  bool OverTurnBudgetLocked();
   /** Builds the view, and stores and tells it when it differs from the last (PublishLinkState). */
   void PublishLinkStateLocked();
   /** What a post, a timer, a resend or a link's queued work makes due (cheap: no walk). */
@@ -414,6 +427,13 @@ private:
   std::atomic<bool> wake_armed_{false};
   /** SetSlowTurnReporter's (slow_watch_: one is set) and this turn's slowest part. */
   bool slow_watch_ = false;
+
+  /** SetTurnBudget's, in microseconds (0: none); the turn's start and whether it ran a budgeted task yet. */
+  int64_t turn_budget_us_ = 0;
+  std::chrono::steady_clock::time_point turn_started_{};
+  bool turn_ran_budgeted_ = false;
+  bool turn_over_budget_ = false;
+  std::atomic<uint64_t> turns_over_budget_{0};
 
   std::atomic<bool> publish_links_{false};
   /** Held only to copy or swap `link_state_`: never across anything else. */
