@@ -182,16 +182,19 @@ void PeerLinkManager::InstallAcceptHandler() {
 
 Roe<void> PeerLinkManager::RegisterEndpoint(const std::string& peer_key, const std::string& multiaddr) {
   std::lock_guard lock(strand_mu_);
+  link_state_changed_ = true;
   return book_.RegisterEndpoint(peer_key, multiaddr);
 }
 
 Roe<void> PeerLinkManager::RegisterEndpoints(const std::string& peer_key, const std::vector<std::string>& multiaddrs) {
   std::lock_guard lock(strand_mu_);
+  link_state_changed_ = true;
   return book_.RegisterEndpoints(peer_key, multiaddrs);
 }
 
 void PeerLinkManager::UnregisterEndpoint(const std::string& peer_key) {
   std::lock_guard lock(strand_mu_);
+  link_state_changed_ = true;
   book_.UnregisterEndpoint(peer_key);
 }
 
@@ -2145,6 +2148,7 @@ void PeerLinkManager::EmitLinkEvent(LinkEvent event) {
   std::vector<LinkEventListener> listeners;
   {
     std::lock_guard lock(strand_mu_);
+    link_state_changed_ = true; // a link connected, dropped, moved or failed to dial
     listeners.reserve(link_event_listeners_.size());
     for (const auto& [_, fn] : link_event_listeners_) {
       listeners.push_back(fn);

@@ -6,7 +6,10 @@
 #include <iterator>
 
 namespace pp::amp {
+
 namespace {
+
+constexpr const char* kNoParseableMultiaddrs = "amp dial book: no parseable multiaddrs";
 
 void InsertCandidateFront(std::vector<std::string>& candidates, const std::string& ma) {
   candidates.erase(std::remove(candidates.begin(), candidates.end(), ma), candidates.end());
@@ -93,11 +96,28 @@ void DialBook::SyncActiveFromIndex(EndpointRecord& rec) {
   }
 }
 
-Roe<void> DialBook::RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr) {
+Roe<void> DialBook::CheckEndpoint(const std::string& multiaddr) {
   auto parsed = ParseAdpMultiaddr(multiaddr);
   if (!parsed) {
     return parsed.error();
   }
+  return {};
+}
+
+Roe<void> DialBook::CheckEndpoints(const std::vector<std::string>& multiaddrs) {
+  for (const std::string& ma : multiaddrs) {
+    if (ParseAdpMultiaddr(ma)) {
+      return {};
+    }
+  }
+  return Error(kNoParseableMultiaddrs);
+}
+
+Roe<void> DialBook::RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr) {
+  if (auto checked = CheckEndpoint(multiaddr); !checked) {
+    return checked;
+  }
+  auto parsed = ParseAdpMultiaddr(multiaddr);
   EndpointRecord* existing = Find(peer_key);
   const std::string prev_preferred = existing ? existing->multiaddr : std::string{};
   if (!existing) {
@@ -155,7 +175,7 @@ Roe<void> DialBook::RegisterEndpoints(const DialKey& peer_key, const std::vector
     }
   }
   if (rec.candidates.empty()) {
-    return Error("amp dial book: no parseable multiaddrs");
+    return Error(kNoParseableMultiaddrs);
   }
   rec.dial_index = 0;
   SyncActiveFromIndex(rec);

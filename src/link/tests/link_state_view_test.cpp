@@ -1,4 +1,5 @@
 #include "amp/link/AdpMultiaddr.h"
+#include "amp/link/DialBook.h"
 #include "amp/link/LinkStateView.h"
 #include "support/mesh_test_harness.h"
 
@@ -199,6 +200,47 @@ TEST(LinkStateViewTest, ReadingNeverWaitsForTheLane) {
   lane.join();
   ASSERT_TRUE(answered) << "the read waited for the io lock";
   EXPECT_TRUE(read.get());
+}
+
+TEST(LinkStateViewTest, ARegistrationIsPublishedAtTheEndOfItsTurnNotAtTheNextWalk) {
+  auto h = Harness();
+  auto& rt = *h->runtime_a;
+  rt.PublishLinkState();
+  Walks(*h);
+  const uint64_t before = rt.LinkState()->generation;
+  ASSERT_FALSE(rt.LinkState()->GetLinkSnapshot("b").has_endpoint);
+  ASSERT_TRUE(static_cast<bool>(rt.RegisterEndpoint("b", h->ma_b)));
+  (void)rt.Drive(); // the clock stands still: no walk is due in this turn
+  EXPECT_GT(rt.LinkState()->generation, before);
+  EXPECT_TRUE(rt.LinkState()->GetLinkSnapshot("b").has_endpoint) << "a reader off the lane sees it after one turn";
+  rt.UnregisterEndpoint("b");
+  (void)rt.Drive();
+  EXPECT_FALSE(rt.LinkState()->GetLinkSnapshot("b").has_endpoint) << "and its removal";
+}
+
+TEST(LinkStateViewTest, ALinkIsPublishedConnectedInTheTurnItConnects) {
+  auto h = Harness();
+  auto& rt = *h->runtime_a;
+  rt.PublishLinkState();
+  Walks(*h);
+  ASSERT_TRUE(Associate(*h)); // drives until the association's callback: its turn published the link
+  EXPECT_TRUE(rt.LinkState()->IsConnected("b"));
+  EXPECT_TRUE(rt.LinkState()->IsConnectedToPeerId(h->peer_id_b));
+}
+
+TEST(LinkStateViewTest, TheEndpointChecksRefuseWhatRegistrationRefuses) {
+  auto h = Harness();
+  auto& rt = *h->runtime_a;
+  EXPECT_TRUE(static_cast<bool>(pp::amp::DialBook::CheckEndpoint(h->ma_b)));
+  EXPECT_FALSE(static_cast<bool>(pp::amp::DialBook::CheckEndpoint("not a multiaddr")));
+  EXPECT_FALSE(static_cast<bool>(rt.RegisterEndpoint("x", "not a multiaddr")));
+  EXPECT_TRUE(static_cast<bool>(pp::amp::DialBook::CheckEndpoints({"junk", h->ma_b})));
+  const auto none = pp::amp::DialBook::CheckEndpoints({"junk", "more junk"});
+  ASSERT_FALSE(static_cast<bool>(none));
+  const auto refused = rt.RegisterEndpoints("y", {"junk", "more junk"});
+  ASSERT_FALSE(static_cast<bool>(refused));
+  EXPECT_EQ(none.error().message, refused.error().message) << "the same refusal";
+  EXPECT_FALSE(static_cast<bool>(pp::amp::DialBook::CheckEndpoints({})));
 }
 
 } // namespace

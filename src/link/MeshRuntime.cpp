@@ -557,6 +557,10 @@ DriveResult MeshRuntime::DriveLocked() {
     (void)RunDueIoTicksLocked(endpoint_.GetClock().NowMs());
   }
   endpoint_.FlushSends();
+  if (links_.TakeLinkStateChanged() && publish_links_.load(std::memory_order_acquire)) {
+    // A registration or a link event this turn: readers off the lane see it now, not at the next walk.
+    PublishLinkStateLocked();
+  }
   const bool worked = touched || ran > 0 || ran_after > 0;
   // Armed before the due is computed: a post off the lane that lands after this either is counted below (due now) or
   // finds the wake armed — it can never land unseen in between.
