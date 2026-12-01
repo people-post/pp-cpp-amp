@@ -1,6 +1,6 @@
 # AMP integration test matrix (Track A)
 
-> Moved from pp-browser `projects/adp/TEST_MATRIX.md` at [3e407e3](https://github.com/people-post/pp-browser/blob/3e407e342320719794edd3025c0c7a632bb5f13a/projects/adp/TEST_MATRIX.md) (pp-browser [CR025](https://github.com/people-post/pp-browser/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)). Links back into pp-browser point at its `main`.
+> Moved from pp-browser `projects/adp/TEST_MATRIX.md` at [3e407e3](https://github.com/people-post/pp-dude/blob/3e407e342320719794edd3025c0c7a632bb5f13a/projects/adp/TEST_MATRIX.md) (pp-browser [CR025](https://github.com/people-post/pp-dude/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)). Links back into pp-browser point at its `main`.
 
 **Tier:** B (local integration on `MemoryDatagramIo`)  
 **Stack:** [STACK.md](../STACK.md) · [AMP-SESSION.md](../contracts/AMP-SESSION.md) · [AMP-CHANNEL.md](../contracts/AMP-CHANNEL.md)  

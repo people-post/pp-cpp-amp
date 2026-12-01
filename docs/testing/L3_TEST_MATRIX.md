@@ -1,6 +1,6 @@
 # AMP L3 (channel mux) functional test matrix
 
-> Moved from pp-browser `projects/adp/L3_TEST_MATRIX.md` at [3e407e3](https://github.com/people-post/pp-browser/blob/3e407e342320719794edd3025c0c7a632bb5f13a/projects/adp/L3_TEST_MATRIX.md) (pp-browser [CR025](https://github.com/people-post/pp-browser/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)). Links back into pp-browser point at its `main`.
+> Moved from pp-browser `projects/adp/L3_TEST_MATRIX.md` at [3e407e3](https://github.com/people-post/pp-dude/blob/3e407e342320719794edd3025c0c7a632bb5f13a/projects/adp/L3_TEST_MATRIX.md) (pp-browser [CR025](https://github.com/people-post/pp-dude/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)). Links back into pp-browser point at its `main`.
 
 **Tier:** A (in-memory MSH link via `amp_test_link.h`; no `PeerLinkManager`)  
 **Contract:** [docs/contracts/AMP-CHANNEL.md](../contracts/AMP-CHANNEL.md) · **Design:** [STACK.md](../STACK.md)  

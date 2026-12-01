@@ -2,11 +2,11 @@
 
 Amp's big picture and layer map: the four layers and the objects they hold, how failures travel, one association per peer, QoS, security, the capability channel, fragmentation, circuits, addressing; then the entry points an embedder uses and the lifetimes it can rely on. Normative detail: [ADP](contracts/ADP.md) (L1), [AMP-SESSION](contracts/AMP-SESSION.md) (L2), [AMP-CHANNEL](contracts/AMP-CHANNEL.md) (L3); why: [DECISIONS.md](DECISIONS.md).
 
-> The big picture (§ Names to § Non-goals, and § Related docs) moved from pp-browser `projects/adp/STACK.md` at [3e407e3](https://github.com/people-post/pp-browser/blob/3e407e342320719794edd3025c0c7a632bb5f13a/projects/adp/STACK.md) (pp-browser [CR025](https://github.com/people-post/pp-browser/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)) and is merged here with this file's layer map and product entry. It is the stack as designed in D0 (2026-08-30); *Since D0* / *Now* notes say where it has changed since. Links back into pp-browser point at its `main`.
+> The big picture (§ Names to § Non-goals, and § Related docs) moved from pp-browser `projects/adp/STACK.md` at [3e407e3](https://github.com/people-post/pp-dude/blob/3e407e342320719794edd3025c0c7a632bb5f13a/projects/adp/STACK.md) (pp-browser [CR025](https://github.com/people-post/pp-dude/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)) and is merged here with this file's layer map and product entry. It is the stack as designed in D0 (2026-08-30); *Since D0* / *Now* notes say where it has changed since. Links back into pp-browser point at its `main`.
 
 **Status:** Foundation spec (2026-08-30)  
 **Owner:** Hongwei + agents  
-**Related:** [ADP.md](contracts/ADP.md) (L1), [AMP-SESSION.md](contracts/AMP-SESSION.md) (L2), [AMP-CHANNEL.md](contracts/AMP-CHANNEL.md) (L3), [L4_PROTOCOL_KINDS.md](https://github.com/people-post/pp-browser/blob/main/docs/contracts/L4_PROTOCOL_KINDS.md) (L4 kinds / [A028](https://github.com/people-post/pp-browser/blob/main/projects/adp/DECISIONS.md#a028--l4-protocol-kinds--seven-conversation-shapes)), [DECISIONS.md](DECISIONS.md) (the transport's; the app's stay in pp-browser)
+**Related:** [ADP.md](contracts/ADP.md) (L1), [AMP-SESSION.md](contracts/AMP-SESSION.md) (L2), [AMP-CHANNEL.md](contracts/AMP-CHANNEL.md) (L3), [L4_PROTOCOL_KINDS.md](https://github.com/people-post/pp-dude/blob/main/docs/contracts/L4_PROTOCOL_KINDS.md) (L4 kinds / [A028](https://github.com/people-post/pp-dude/blob/main/projects/adp/DECISIONS.md#a028--l4-protocol-kinds--seven-conversation-shapes)), [DECISIONS.md](DECISIONS.md) (the transport's; the app's stay in pp-browser)
 
 ## Names
 
@@ -19,9 +19,9 @@ When migrating off TCP/QUIC/Yamux, say **AMP** or **ADP stack**. Reserve **ADP**
 
 ## North star
 
-Replace the product peer underlay (**TCP + Noise + Yamux**) with **UDP + AMP (L1–L3)**. Application payloads ([WIRE_SCHEMAS.md](https://github.com/people-post/pp-browser/blob/main/docs/contracts/WIRE_SCHEMAS.md)) stay at L4 unchanged.
+Replace the product peer underlay (**TCP + Noise + Yamux**) with **UDP + AMP (L1–L3)**. Application payloads ([WIRE_SCHEMAS.md](https://github.com/people-post/pp-dude/blob/main/docs/contracts/WIRE_SCHEMAS.md)) stay at L4 unchanged.
 
-Libp2p shrinks to retained crypto/identity utilities; `Host::newStream` and stream transports retire from the product path ([A017](https://github.com/people-post/pp-browser/blob/main/projects/adp/DECISIONS.md#a017--libp2p-shrink-retain-crypto--peerid-only)).
+Libp2p shrinks to retained crypto/identity utilities; `Host::newStream` and stream transports retire from the product path ([A017](https://github.com/people-post/pp-dude/blob/main/projects/adp/DECISIONS.md#a017--libp2p-shrink-retain-crypto--peerid-only)).
 
 ## Four layers
 
@@ -110,7 +110,7 @@ T9, U4, U5, U6); no version byte changed.
 
 ## Object hierarchy
 
-Carry forward the three-object discipline from [LIBP2P_STREAMS.md](https://github.com/people-post/pp-browser/blob/main/docs/architecture/LIBP2P_STREAMS.md) (pipe vs peer link vs domain session):
+Carry forward the three-object discipline from [LIBP2P_STREAMS.md](https://github.com/people-post/pp-dude/blob/main/docs/architecture/LIBP2P_STREAMS.md) (pipe vs peer link vs domain session):
 
 | Object | Question | Lifetime | Notes |
 |--------|----------|----------|-------|
@@ -136,8 +136,8 @@ Domain state (call roster, SQLite, jitter buffers) lives on L4 consumers — not
 
 **Error escalation** follows the same hierarchy: each owner wraps its immediate child's
 `CodedFailure` (code remap + `AppendFrom` on `message`). See
-[CODED_FAILURE.md](https://github.com/people-post/pp-browser/blob/main/docs/contracts/CODED_FAILURE.md); link-level code table in
-[AMP-LINK-ERRORS.md](https://github.com/people-post/pp-browser/blob/main/docs/contracts/AMP-LINK-ERRORS.md).
+[CODED_FAILURE.md](https://github.com/people-post/pp-dude/blob/main/docs/contracts/CODED_FAILURE.md); link-level code table in
+[AMP-LINK-ERRORS.md](https://github.com/people-post/pp-dude/blob/main/docs/contracts/AMP-LINK-ERRORS.md).
 
 ## One association per peer pair (default)
 
@@ -150,9 +150,9 @@ Domain state (call roster, SQLite, jitter buffers) lives on L4 consumers — not
 | Assoc per call | Breaks warm-peer policy |
 | Keep both dual-dial links Connected | Two muxes → L4 TearDown / dangling `ChannelSession` |
 
-**Dual-dial:** both sides may dial briefly; mesh **elects** one Connected link (higher base58 PeerId’s outbound wins when both initiated; else keep already-Connected), then drops the loser **on Tick** (never `DropLink` the existing winner’s rival mid-`OnLinkEstablished` — UAF). Call-media OPEN glare stays on that single mux ([A021](https://github.com/people-post/pp-browser/blob/main/projects/adp/DECISIONS.md#a021--call-media--channel-bundle-on-meshruntime)).
+**Dual-dial:** both sides may dial briefly; mesh **elects** one Connected link (higher base58 PeerId’s outbound wins when both initiated; else keep already-Connected), then drops the loser **on Tick** (never `DropLink` the existing winner’s rival mid-`OnLinkEstablished` — UAF). Call-media OPEN glare stays on that single mux ([A021](https://github.com/people-post/pp-dude/blob/main/projects/adp/DECISIONS.md#a021--call-media--channel-bundle-on-meshruntime)).
 
-**Ownership:** only the parent destroys a child (manager → link/mux → `ChannelSession` → callbacks signal only) — repo-wide [OWNERSHIP.md](https://github.com/people-post/pp-browser/blob/main/docs/architecture/OWNERSHIP.md), mesh [A027](DECISIONS.md#a027--parent-only-destroy-l3l4-ownership-hierarchy), [AMP-CHANNEL § Ownership](contracts/AMP-CHANNEL.md#ownership-hierarchy-a027).
+**Ownership:** only the parent destroys a child (manager → link/mux → `ChannelSession` → callbacks signal only) — repo-wide [OWNERSHIP.md](https://github.com/people-post/pp-dude/blob/main/docs/architecture/OWNERSHIP.md), mesh [A027](DECISIONS.md#a027--parent-only-destroy-l3l4-ownership-hierarchy), [AMP-CHANNEL § Ownership](contracts/AMP-CHANNEL.md#ownership-hierarchy-a027).
 
 Media vs control separation uses **channels + QoS**, not separate UDP associations.
 
@@ -170,7 +170,7 @@ Port today’s `StreamIoPolicy` concepts (`CallMediaIoPolicy`, `ControlJsonIoPol
 
 ## L2-full security (summary)
 
-- **MSH** (Message Session Handshake): PQ peer authentication + forward secrecy — message-native transcript; semantic reference [libp2p-pq-transport](https://github.com/people-post/pp-browser/blob/main/projects/_archive/libp2p-pq-transport/DESIGN.md) (ML-KEM-768 + ML-DSA-65).
+- **MSH** (Message Session Handshake): PQ peer authentication + forward secrecy — message-native transcript; semantic reference [libp2p-pq-transport](https://github.com/people-post/pp-dude/blob/main/projects/_archive/libp2p-pq-transport/DESIGN.md) (ML-KEM-768 + ML-DSA-65).
 - **Session profile:** **full only** on the product path ([A013](DECISIONS.md#a013--l2-full-session-only)).
 - **Key separation** ([A015](DECISIONS.md#a015--k_assoc-and-k_session-from-msh-transcript)):
   - `K_assoc` → ADP L1 HMAC only
@@ -207,7 +207,7 @@ A ──Session──► R ──Session──► B
           └──── R forwards L3 frames opaque ────┘
 ```
 
-- **v1 (shipped D7a / [A022](https://github.com/people-post/pp-browser/blob/main/projects/adp/DECISIONS.md#a022--circuit-tunnel--non-blocking-coordinator-on-meshruntime)):** `CircuitTunnelCoordinator` splices opaque **L4 DATA** on A↔R and R↔B Sessions via `ChannelBridge` — message-oriented, non-blocking (not a sync `RequestBridge` port)
+- **v1 (shipped D7a / [A022](https://github.com/people-post/pp-dude/blob/main/projects/adp/DECISIONS.md#a022--circuit-tunnel--non-blocking-coordinator-on-meshruntime)):** `CircuitTunnelCoordinator` splices opaque **L4 DATA** on A↔R and R↔B Sessions via `ChannelBridge` — message-oriented, non-blocking (not a sync `RequestBridge` port)
 - **Future:** nested A↔B Session so relay sees only L2 ciphertext (full [A019](DECISIONS.md#a019--circuit-relay--channel-tunnel) blind)
 - Target `protocol_id` in bridge JSON (replaces stream-bridge target protocol)
 
@@ -395,11 +395,11 @@ Listen: one UDP socket per host (`Endpoint` demuxes many associations). Dial: cr
 | **MeshControlPool (MeshHost-owned, 1–2)** | Blocking Connect / `IoPumpUntil` facades; may call `MeshHost::Tick` while waiting |
 | **WorkerPool (shared)** | SQLite history serve, Brief HTTP, heavy decrypt/parse — **not** Amp dial waits |
 
-L3 channel objects are **pump/control affine** (same rule as former io-thread affinity). See [THREADING.md](https://github.com/people-post/pp-browser/blob/main/docs/architecture/THREADING.md).
+L3 channel objects are **pump/control affine** (same rule as former io-thread affinity). See [THREADING.md](https://github.com/people-post/pp-dude/blob/main/docs/architecture/THREADING.md).
 
 **Product pump:** Amp has no async reactor. `MeshHost::Start` owns a joinable `MeshPumpThread` that calls `Tick()` → `MeshRuntime::Drive()`. `AttachAmpStack` (tests) installs `MeshControlPool` only and leaves Tick to the harness — VirtualClock is not continuous-pump safe. `Drive` is mutex-serialized so MeshControl waiters’ nested `Tick` and the pump do not race PeerLink/Mux.
 
-**Known debt:** many L4 facades still use sync `IoPumpUntil` on MeshControlPool. Prefer A022-style non-blocking callbacks (`StartBridge` + completion) when touching a path; async `Connect(cb)` for call-media is deferred ([SESSION_MACHINES](https://github.com/people-post/pp-browser/blob/main/projects/p2p-av-calls/SESSION_MACHINES.md)).
+**Known debt:** many L4 facades still use sync `IoPumpUntil` on MeshControlPool. Prefer A022-style non-blocking callbacks (`StartBridge` + completion) when touching a path; async `Connect(cb)` for call-media is deferred ([SESSION_MACHINES](https://github.com/people-post/pp-dude/blob/main/projects/p2p-av-calls/SESSION_MACHINES.md)).
 
 *Now:* `MeshHost` is pp-cpp-mesh's; who drives the runtime, and when: § [Product entry](#product-entry) (one driver, `DriveResult::next_due`).
 
@@ -414,11 +414,11 @@ src/lib/amp/L3/ → L3 mux, frag, ChannelSession
 src/lib/mesh/          → PeerLinkManager, reachability; libp2p glue shrinks
 ```
 
-Acyclic: `crypto` → `adp` → `mesh` → `p2p` → `people`. `mesh` must not link libp2p ([A017](https://github.com/people-post/pp-browser/blob/main/projects/adp/DECISIONS.md#a017--libp2p-shrink-retain-crypto--peerid-only)).
+Acyclic: `crypto` → `adp` → `mesh` → `p2p` → `people`. `mesh` must not link libp2p ([A017](https://github.com/people-post/pp-dude/blob/main/projects/adp/DECISIONS.md#a017--libp2p-shrink-retain-crypto--peerid-only)).
 
 ## Transition
 
-*History:* pp-browser's move onto Amp, done (its D9 and D10, [PHASES](https://github.com/people-post/pp-browser/blob/main/projects/adp/PHASES.md)).
+*History:* pp-browser's move onto Amp, done (its D9 and D10, [PHASES](https://github.com/people-post/pp-dude/blob/main/projects/adp/PHASES.md)).
 
 | Phase | Milestone |
 |-------|-----------|
@@ -426,7 +426,7 @@ Acyclic: `crypto` → `adp` → `mesh` → `p2p` → `people`. `mesh` must not l
 | **B** | L4 protocols port one-by-one (chat → history → call → relay) |
 | **C** | Delete TCP/Yamux/Noise wire path; libp2p Host gone from product |
 
-No scattered `if (amp) … else (libp2p) …` in features — single `ChannelSession` entry per protocol ([A020](https://github.com/people-post/pp-browser/blob/main/projects/adp/DECISIONS.md#a020--single-transport-entry-per-protocol)).
+No scattered `if (amp) … else (libp2p) …` in features — single `ChannelSession` entry per protocol ([A020](https://github.com/people-post/pp-dude/blob/main/projects/adp/DECISIONS.md#a020--single-transport-entry-per-protocol)).
 
 ## Non-goals (v1)
 
@@ -446,8 +446,8 @@ See [OWNERSHIP.md](OWNERSHIP.md). Keepalive: [KEEPALIVE.md](KEEPALIVE.md). Fault
 | [DESIGN.md](DESIGN.md) | L1 detail |
 | [AMP-SESSION.md](contracts/AMP-SESSION.md) | L2 normative |
 | [AMP-CHANNEL.md](contracts/AMP-CHANNEL.md) | L3 normative |
-| [PHASES.md](https://github.com/people-post/pp-browser/blob/main/projects/adp/PHASES.md) | Implementation checklist (pp-browser's D0–D10, done) |
-| [LIBP2P_STREAMS.md](https://github.com/people-post/pp-browser/blob/main/docs/architecture/LIBP2P_STREAMS.md) | **Legacy** stream stack (until Phase C) |
+| [PHASES.md](https://github.com/people-post/pp-dude/blob/main/projects/adp/PHASES.md) | Implementation checklist (pp-browser's D0–D10, done) |
+| [LIBP2P_STREAMS.md](https://github.com/people-post/pp-dude/blob/main/docs/architecture/LIBP2P_STREAMS.md) | **Legacy** stream stack (until Phase C) |
 | [OWNERSHIP.md](OWNERSHIP.md) | What Amp owns, and what is the embedder's L4 |
 | [DECISIONS.md](DECISIONS.md) | Why the stack is as it is |
 | [testing/TEST_MATRIX.md](testing/TEST_MATRIX.md) | Test matrices: across layers (Tier B), and per layer from there |

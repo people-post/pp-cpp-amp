@@ -6,11 +6,11 @@ Session over a carrier ([A024](DECISIONS.md#a024--amp-call-media-over-circuit--n
 under [testing/](testing/TEST_MATRIX.md) except the rows below.
 
 > Collected from pp-browser `projects/adp/CURRENT_STATE.md` (§ Next) and `PHASES.md` at
-> [3e407e3](https://github.com/people-post/pp-browser/tree/3e407e342320719794edd3025c0c7a632bb5f13a/projects/adp), the
+> [3e407e3](https://github.com/people-post/pp-dude/tree/3e407e342320719794edd3025c0c7a632bb5f13a/projects/adp), the
 > deferred rows of the test matrices, and what [A029](DECISIONS.md#a029--a-smaller-packet-one-sealed-header-derived-nonces-no-second-tag)
-> left open (pp-browser [CR025](https://github.com/people-post/pp-browser/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)).
+> left open (pp-browser [CR025](https://github.com/people-post/pp-dude/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)).
 > Only the library's own work is here; the app's adoption phases stay in pp-browser's
-> [projects/adp](https://github.com/people-post/pp-browser/tree/main/projects/adp/).
+> [projects/adp](https://github.com/people-post/pp-dude/tree/main/projects/adp/).
 
 ## Open
 
@@ -35,4 +35,4 @@ Open items in pp-browser's `projects/adp` that are the app's or pp-cpp-mesh's, l
 listen policy and mDNS-only edge cases (D8 follow-on; LAN discovery is pp-cpp-mesh's), the org seed's UDP port, and
 moving L4 teardown out of frame callbacks into the parent ([A027](DECISIONS.md#a027--parent-only-destroy-l3l4-ownership-hierarchy)
 follow-on: call media, media relay and circuit are the app's and pp-cpp-mesh's code). See pp-browser
-[CURRENT_STATE](https://github.com/people-post/pp-browser/blob/main/projects/adp/CURRENT_STATE.md).
+[CURRENT_STATE](https://github.com/people-post/pp-dude/blob/main/projects/adp/CURRENT_STATE.md).
