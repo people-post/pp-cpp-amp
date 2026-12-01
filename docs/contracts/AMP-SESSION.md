@@ -1,6 +1,6 @@
 # AMP Session — L2 normative contract
 
-> Moved from pp-browser `docs/contracts/AMP-SESSION.md` at [3e407e3](https://github.com/people-post/pp-browser/blob/3e407e342320719794edd3025c0c7a632bb5f13a/docs/contracts/AMP-SESSION.md) (pp-browser [CR025](https://github.com/people-post/pp-browser/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)). Links back into pp-browser point at its `main`.
+> Moved from pp-browser `docs/contracts/AMP-SESSION.md` at [3e407e3](https://github.com/people-post/pp-dude/blob/3e407e342320719794edd3025c0c7a632bb5f13a/docs/contracts/AMP-SESSION.md) (pp-browser [CR025](https://github.com/people-post/pp-dude/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)). Links back into pp-browser point at its `main`.
 
 **Status:** Foundation spec (2026-08-30). Normative for amp L2 (`include/amp/L2/`, `src/L2/`; `lib/amp/L2/` in pp-browser before the extraction).
 **Stack:** [STACK.md](../STACK.md) · L1 [ADP.md](ADP.md) · L3 [AMP-CHANNEL.md](AMP-CHANNEL.md)  
@@ -28,7 +28,7 @@ L4 application E2E (chat `payload_b64`, call-media AEAD) is unchanged and comple
 | Cross-channel confusion | The frame (channel id, seq) travels sealed |
 | UDP inject without membership | Sealed packets: the AEAD tag; handshake and control packets: L1 HMAC (`K_assoc` once established) |
 
-PQ bar aligns with [libp2p-pq-transport P001](https://github.com/people-post/pp-browser/blob/main/projects/_archive/libp2p-pq-transport/DECISIONS.md#p001--full-pq-threat-bar-transport-secrecy--peeridauth) — transport semantics move from Noise-on-TCP to **MSH-on-ADP**.
+PQ bar aligns with [libp2p-pq-transport P001](https://github.com/people-post/pp-dude/blob/main/projects/_archive/libp2p-pq-transport/DECISIONS.md#p001--full-pq-threat-bar-transport-secrecy--peeridauth) — transport semantics move from Noise-on-TCP to **MSH-on-ADP**.
 
 ## Cryptographic profile (v1)
 
@@ -40,7 +40,7 @@ PQ bar aligns with [libp2p-pq-transport P001](https://github.com/people-post/pp-
 | Session AEAD | XChaCha20-Poly1305, the nonce derived from the packet number (§ Sealing packets) |
 | KDF | HKDF-SHA256 from handshake transcript hash |
 
-Semantic reference for KEM token order: [libp2p-pq-transport DESIGN](https://github.com/people-post/pp-browser/blob/main/projects/_archive/libp2p-pq-transport/DESIGN.md) (XXkem message order); MSH encodes the same semantics as **discrete messages**, not a byte pipe.
+Semantic reference for KEM token order: [libp2p-pq-transport DESIGN](https://github.com/people-post/pp-dude/blob/main/projects/_archive/libp2p-pq-transport/DESIGN.md) (XXkem message order); MSH encodes the same semantics as **discrete messages**, not a byte pipe.
 
 ## MSH v1 transcript (outline)
 
@@ -159,4 +159,4 @@ Endpoint should drop obviously invalid pre-session garbage before expensive ML-K
 
 ## Related ADRs
 
-[A013](../DECISIONS.md#a013--l2-full-session-only) · [A015](../DECISIONS.md#a015--k_assoc-and-k_session-from-msh-transcript) · [A017](https://github.com/people-post/pp-browser/blob/main/projects/adp/DECISIONS.md#a017--libp2p-shrink-retain-crypto--peerid-only)
+[A013](../DECISIONS.md#a013--l2-full-session-only) · [A015](../DECISIONS.md#a015--k_assoc-and-k_session-from-msh-transcript) · [A017](https://github.com/people-post/pp-dude/blob/main/projects/adp/DECISIONS.md#a017--libp2p-shrink-retain-crypto--peerid-only)

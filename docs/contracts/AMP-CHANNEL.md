@@ -1,6 +1,6 @@
 # AMP Channel — L3 normative contract
 
-> Moved from pp-browser `docs/contracts/AMP-CHANNEL.md` at [3e407e3](https://github.com/people-post/pp-browser/blob/3e407e342320719794edd3025c0c7a632bb5f13a/docs/contracts/AMP-CHANNEL.md) (pp-browser [CR025](https://github.com/people-post/pp-browser/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)). The protocols that run on channels (the protocol-id map, the call-media bundle, the circuit tunnel's requests) are pp-browser's and pp-cpp-mesh's and stayed in pp-browser (§ Protocols on channels). Links back into pp-browser point at its `main`.
+> Moved from pp-browser `docs/contracts/AMP-CHANNEL.md` at [3e407e3](https://github.com/people-post/pp-dude/blob/3e407e342320719794edd3025c0c7a632bb5f13a/docs/contracts/AMP-CHANNEL.md) (pp-browser [CR025](https://github.com/people-post/pp-dude/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)). The protocols that run on channels (the protocol-id map, the call-media bundle, the circuit tunnel's requests) are pp-browser's and pp-cpp-mesh's and stayed in pp-browser (§ Protocols on channels). Links back into pp-browser point at its `main`.
 
 **Status:** Foundation spec (2026-08-30). Normative for amp L3 (`include/amp/L3/`, `src/L3/`; `lib/amp/L3/` in pp-browser before the extraction).
 **Stack:** [STACK.md](../STACK.md) · L2 [AMP-SESSION.md](AMP-SESSION.md) · L1 [ADP.md](ADP.md)  
@@ -15,7 +15,7 @@ L3 **AMP Channel** replaces Yamux + app `StreamFrameIo` framing:
 - Fragment/reassemble large L4 messages (up to app max, e.g. 256 KiB)
 - Port `StreamIoPolicy` semantics (drop oldest, read_once, timeouts)
 
-L2 AEAD wraps **L3 frame bytes**. L4 payloads inside L3 DATA frames are unchanged ([WIRE_SCHEMAS.md](https://github.com/people-post/pp-browser/blob/main/docs/contracts/WIRE_SCHEMAS.md)).
+L2 AEAD wraps **L3 frame bytes**. L4 payloads inside L3 DATA frames are unchanged ([WIRE_SCHEMAS.md](https://github.com/people-post/pp-dude/blob/main/docs/contracts/WIRE_SCHEMAS.md)).
 
 ## Channel identifiers
 
@@ -27,7 +27,7 @@ L2 AEAD wraps **L3 frame bytes**. L4 payloads inside L3 DATA frames are unchange
 
 `protocol_id` is a UTF-8 string (e.g. `/pp/rpc/chat/1.0.0`) carried in OPEN.
 
-L4 ids name **conversation kinds**, not product features — complete set and “when to mint a new id” gate: [L4_PROTOCOL_KINDS.md](https://github.com/people-post/pp-browser/blob/main/docs/contracts/L4_PROTOCOL_KINDS.md) ([A028](https://github.com/people-post/pp-browser/blob/main/projects/adp/DECISIONS.md#a028--l4-protocol-kinds--seven-conversation-shapes)).
+L4 ids name **conversation kinds**, not product features — complete set and “when to mint a new id” gate: [L4_PROTOCOL_KINDS.md](https://github.com/people-post/pp-dude/blob/main/docs/contracts/L4_PROTOCOL_KINDS.md) ([A028](https://github.com/people-post/pp-dude/blob/main/projects/adp/DECISIONS.md#a028--l4-protocol-kinds--seven-conversation-shapes)).
 
 ## Channel classes
 
@@ -66,7 +66,7 @@ All multi-byte integers **little-endian** unless noted.
 | 4 | `Reset` | error code u32 |
 | 5 | `Frag` | fragmentation meta + chunk (Reliable bulk/large txn) |
 
-**LenUtf8:** `u32` LE byte count + UTF-8 (same profile as [WIRE_SCHEMAS § pp Binary Wire Profile](https://github.com/people-post/pp-browser/blob/main/docs/contracts/WIRE_SCHEMAS.md#pp-binary-wire-profile-d088) but LE length for L3).
+**LenUtf8:** `u32` LE byte count + UTF-8 (same profile as [WIRE_SCHEMAS § pp Binary Wire Profile](https://github.com/people-post/pp-dude/blob/main/docs/contracts/WIRE_SCHEMAS.md#pp-binary-wire-profile-d088) but LE length for L3).
 
 After the link opens the packet, the parser dispatches on `frame_type` and enforces per-channel ordering for Reliable.
 
@@ -105,7 +105,7 @@ Opened immediately after Session `Established`.
 - `local_peer_id`
 - `listen_multiaddrs[]`
 - `protocols[]` supported (includes circuit / media-relay protocol ids when hosted)
-- what the node runs ([N032](https://github.com/people-post/pp-browser/blob/main/projects/p2p-mesh/DECISIONS.md#n032--node-versions-claims-only-exclude-verification-promotes)): `amp_wire` (u8), `node_version` (len-prefixed UTF-8), `features[]` (string list). pp-node (and a desktop in the node role) fills `node_version` with its build's version; an app in the client role sends it empty. `RemoteCapability(peer_id)` reads a connected peer's.
+- what the node runs ([N032](https://github.com/people-post/pp-dude/blob/main/projects/p2p-mesh/DECISIONS.md#n032--node-versions-claims-only-exclude-verification-promotes)): `amp_wire` (u8), `node_version` (len-prefixed UTF-8), `features[]` (string list). pp-node (and a desktop in the node role) fills `node_version` with its build's version; an app in the client role sends it empty. `RemoteCapability(peer_id)` reads a connected peer's.
 
 A decoder ignores bytes past the fields it knows (a later version's). Until 2026-11-12 the node's claims went as a second message (leading byte `3`) so a peer before them could drop it; with no bridges pre-release they ride the payload.
 
@@ -184,7 +184,7 @@ The closed callback can run while the component's own lock is held (a write that
 
 ## Protocols on channels
 
-What runs on a channel is the embedder's, not this library's ([OWNERSHIP](../OWNERSHIP.md)). pp-browser's [AMP-CHANNEL](https://github.com/people-post/pp-browser/blob/main/docs/contracts/AMP-CHANNEL.md) keeps them: the map of `protocol_id`s to their L4 shapes ([§ L4 mapping](https://github.com/people-post/pp-browser/blob/main/docs/contracts/AMP-CHANNEL.md#l4-mapping-unchanged-payloads)), the app's call-media bundle with its path migration, failover and end of a call ([§ Call-media bundle](https://github.com/people-post/pp-browser/blob/main/docs/contracts/AMP-CHANNEL.md#call-media-bundle)), and pp-cpp-mesh's circuit tunnel requests ([§ Circuit tunnel (v1)](https://github.com/people-post/pp-browser/blob/main/docs/contracts/AMP-CHANNEL.md#circuit-tunnel-v1)). The kinds of conversation and the gate for a new `protocol_id`: pp-browser [L4_PROTOCOL_KINDS](https://github.com/people-post/pp-browser/blob/main/docs/contracts/L4_PROTOCOL_KINDS.md).
+What runs on a channel is the embedder's, not this library's ([OWNERSHIP](../OWNERSHIP.md)). pp-browser's [AMP-CHANNEL](https://github.com/people-post/pp-dude/blob/main/docs/contracts/AMP-CHANNEL.md) keeps them: the map of `protocol_id`s to their L4 shapes ([§ L4 mapping](https://github.com/people-post/pp-dude/blob/main/docs/contracts/AMP-CHANNEL.md#l4-mapping-unchanged-payloads)), the app's call-media bundle with its path migration, failover and end of a call ([§ Call-media bundle](https://github.com/people-post/pp-dude/blob/main/docs/contracts/AMP-CHANNEL.md#call-media-bundle)), and pp-cpp-mesh's circuit tunnel requests ([§ Circuit tunnel (v1)](https://github.com/people-post/pp-dude/blob/main/docs/contracts/AMP-CHANNEL.md#circuit-tunnel-v1)). The kinds of conversation and the gate for a new `protocol_id`: pp-browser [L4_PROTOCOL_KINDS](https://github.com/people-post/pp-dude/blob/main/docs/contracts/L4_PROTOCOL_KINDS.md).
 
 ## Nested Session carrier ([A024](../DECISIONS.md#a024--amp-call-media-over-circuit--nested-session))
 
@@ -205,7 +205,7 @@ For Amp **call-media** over circuit, the bridged channel is **not** the product 
 
 Each inner space keeps a replay window (best effort 128, reliable 1024): a relay between the ends could replay an inner packet, and the window turns it away. An inner frame is at most the nested link's budget (§ Fragmentation), so a sealed inner packet rides one outer DATA frame whole.
 
-A media-relay hop reachable only through a circuit is reached the same way: a nested Session, on which the hop's control channel and its data lane open as on a direct link (pp-cpp-mesh v7.0.0; the single adopted tunnel channel of D9 5c is gone). See [CALL_MEDIA_CIRCUIT.md](https://github.com/people-post/pp-browser/blob/main/projects/adp/CALL_MEDIA_CIRCUIT.md).
+A media-relay hop reachable only through a circuit is reached the same way: a nested Session, on which the hop's control channel and its data lane open as on a direct link (pp-cpp-mesh v7.0.0; the single adopted tunnel channel of D9 5c is gone). See [CALL_MEDIA_CIRCUIT.md](https://github.com/people-post/pp-dude/blob/main/projects/adp/CALL_MEDIA_CIRCUIT.md).
 
 ## Three objects (do not collapse)
 
@@ -217,7 +217,7 @@ A media-relay hop reachable only through a circuit is reached the same way: a ne
 
 ## Ownership hierarchy ([A027](../DECISIONS.md#a027--parent-only-destroy-l3l4-ownership-hierarchy))
 
-Mesh specialization of the repo-wide **parent-only destroy** rule ([OWNERSHIP.md](https://github.com/people-post/pp-browser/blob/main/docs/architecture/OWNERSHIP.md)). Only the **parent** may destroy a child. Children may **request** close; they must not drop the durable owner mid-dispatch.
+Mesh specialization of the repo-wide **parent-only destroy** rule ([OWNERSHIP.md](https://github.com/people-post/pp-dude/blob/main/docs/architecture/OWNERSHIP.md)). Only the **parent** may destroy a child. Children may **request** close; they must not drop the durable owner mid-dispatch.
 
 ```text
 PeerLinkManager                 // owns PeerLink by key; elects/drops links (A026)
@@ -243,7 +243,7 @@ PeerLinkManager                 // owns PeerLink by key; elects/drops links (A02
 
 ## Threading
 
-`ChannelSession` is **io-thread affine**. Heavy work posts to worker pool ([THREADING.md](https://github.com/people-post/pp-browser/blob/main/docs/architecture/THREADING.md)).
+`ChannelSession` is **io-thread affine**. Heavy work posts to worker pool ([THREADING.md](https://github.com/people-post/pp-dude/blob/main/docs/architecture/THREADING.md)).
 
 ## Testing requirements
 
@@ -259,4 +259,4 @@ PeerLinkManager                 // owns PeerLink by key; elects/drops links (A02
 
 ## Related ADRs
 
-[A014](../DECISIONS.md#a014--one-association-per-peer-pair) · [A016](../DECISIONS.md#a016--channel-0--capability--identify-plane) · [A018](../DECISIONS.md#a018--fragmentation-at-l3-not-l1) · [A019](../DECISIONS.md#a019--circuit-relay--channel-tunnel) · [A020](https://github.com/people-post/pp-browser/blob/main/projects/adp/DECISIONS.md#a020--single-transport-entry-per-protocol) · [A026](../DECISIONS.md#a026--one-session-per-peerid-under-dual-dial-mesh-election) · [A027](../DECISIONS.md#a027--parent-only-destroy-l3l4-ownership-hierarchy)
+[A014](../DECISIONS.md#a014--one-association-per-peer-pair) · [A016](../DECISIONS.md#a016--channel-0--capability--identify-plane) · [A018](../DECISIONS.md#a018--fragmentation-at-l3-not-l1) · [A019](../DECISIONS.md#a019--circuit-relay--channel-tunnel) · [A020](https://github.com/people-post/pp-dude/blob/main/projects/adp/DECISIONS.md#a020--single-transport-entry-per-protocol) · [A026](../DECISIONS.md#a026--one-session-per-peerid-under-dual-dial-mesh-election) · [A027](../DECISIONS.md#a027--parent-only-destroy-l3l4-ownership-hierarchy)
