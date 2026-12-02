@@ -22,7 +22,9 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2022, macos-15]
 
-    runs-on: ${{ matrix.os }}
+    # macOS runs on our Mac (the org's LocalMac runners: CI_MAC_BUILD_LABELS; hosted macos-15 when unset), except a
+    # fork PR's: its code would run on that Mac as its user.
+    runs-on: ${{ matrix.os != 'macos-15' && matrix.os || ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_MAC_BUILD_LABELS || '"macos-15"') || 'macos-15') }}
 
     steps:
       - uses: actions/checkout@v4
@@ -54,6 +56,23 @@ jobs:
           if (-not (Test-Path "$nasmDir\nasm.exe")) { throw "nasm is not installed (Chocolatey and nasm.us both failed)" }
           echo $nasmDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
+      # Our Mac keeps a compiler cache on its own disk between runs (shared by the repos it builds: CCACHE_BASEDIR makes
+      # the same sources hit across them); hosted runners build without one.
+      - name: Compiler cache (our Mac)
+        if: runner.environment == 'self-hosted' && runner.os == 'macOS'
+        shell: bash
+        run: |
+          if command -v ccache >/dev/null; then
+            {
+              echo "CCACHE_DIR=$HOME/.cache/pp-ci-ccache"
+              echo "CCACHE_BASEDIR=${{ github.workspace }}"
+              echo "CCACHE_MAXSIZE=8G"
+              echo "CCACHE_COMPRESSLEVEL=5"
+              echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
+              echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+            } >> "$GITHUB_ENV"
+          fi
+
       - name: Configure
         shell: bash
         run: |
@@ -71,7 +90,13 @@ jobs:
 
       - name: Test
         shell: bash
-        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+        run: |
+          if [ "${{ runner.environment }}" = self-hosted ]; then
+            # A home of its own: on our Mac the runner is the Mac's user, whose ~/Library a test must not reach.
+            export HOME="$RUNNER_TEMP/test-home"
+            mkdir -p "$HOME"
+          fi
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error
 
   # AddressSanitizer + LeakSanitizer + UBSan over the whole suite. Use-after-frees and ownership
   # cycles pass every other job silently: a handshake failure wrote into a freed handshake, and
