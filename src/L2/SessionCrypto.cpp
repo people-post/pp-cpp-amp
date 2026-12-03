@@ -19,8 +19,8 @@ std::array<uint8_t, kAeadNonceSize> SessionCrypto::PacketNonce(const Direction d
   return nonce;
 }
 
-Roe<void> SessionCrypto::SealPacket(const pp::crypto::ByteVector& key, const Direction direction, const uint32_t session_epoch,
-                                    const adp::PacketSpace space, const uint32_t number,
+Roe<void> SessionCrypto::SealPacket(const pp::crypto::ByteVector& key, const Direction direction,
+                                    const uint32_t session_epoch, const adp::PacketSpace space, const uint32_t number,
                                     const std::span<const uint8_t> header, const std::span<const uint8_t> plaintext,
                                     std::vector<uint8_t>& out) {
   const auto nonce = PacketNonce(direction, space, session_epoch, number);

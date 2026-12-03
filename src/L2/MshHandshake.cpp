@@ -93,8 +93,10 @@ Roe<void> VerifyPayload(const MshPayload& payload) {
   return Roe<void>();
 }
 
-Roe<pp::crypto::ByteVector> CombineMasterIkm(const pp::crypto::ByteVector& client_ss, const pp::crypto::ByteVector& server_ss) {
-  if (client_ss.size() != pp::crypto::kMlKem768SharedSecretBytes || server_ss.size() != pp::crypto::kMlKem768SharedSecretBytes) {
+Roe<pp::crypto::ByteVector> CombineMasterIkm(const pp::crypto::ByteVector& client_ss,
+                                             const pp::crypto::ByteVector& server_ss) {
+  if (client_ss.size() != pp::crypto::kMlKem768SharedSecretBytes ||
+      server_ss.size() != pp::crypto::kMlKem768SharedSecretBytes) {
     return Error("amp msh: bad kem shared secret size");
   }
   pp::crypto::ByteVector out;
@@ -104,7 +106,8 @@ Roe<pp::crypto::ByteVector> CombineMasterIkm(const pp::crypto::ByteVector& clien
   return out;
 }
 
-Roe<pp::crypto::ByteVector> FinishedMac(const pp::crypto::ByteVector& master_ikm, const pp::crypto::ByteVector& transcript_hash) {
+Roe<pp::crypto::ByteVector> FinishedMac(const pp::crypto::ByteVector& master_ikm,
+                                        const pp::crypto::ByteVector& transcript_hash) {
   pp::crypto::EnsureSodiumInit();
   unsigned char prk[crypto_kdf_hkdf_sha256_KEYBYTES];
   if (crypto_kdf_hkdf_sha256_extract(prk, reinterpret_cast<const unsigned char*>(kAmpHkdfSalt),
@@ -140,7 +143,8 @@ Roe<std::vector<uint8_t>> MshHandshake::BuildFinished(const pp::crypto::ByteVect
   return MshMessages::EncodeFinished(finished);
 }
 
-Roe<void> MshHandshake::VerifyFinished(const pp::crypto::ByteVector& master_ikm, const std::vector<pp::crypto::ByteVector>& transcript_parts,
+Roe<void> MshHandshake::VerifyFinished(const pp::crypto::ByteVector& master_ikm,
+                                       const std::vector<pp::crypto::ByteVector>& transcript_parts,
                                        std::span<const uint8_t> finished_wire) {
   auto finished = MshMessages::DecodeFinished(finished_wire);
   if (!finished) {
@@ -197,7 +201,8 @@ Roe<MshEstablished> MshHandshake::Run(const MshIdentity& initiator, const MshIde
   if (!client_payload) {
     return client_payload.error();
   }
-  auto client_ss = ::pp::crypto::MlKem::Decapsulate(responder_kem->ephemeral_secret, client_payload_struct->kem_ciphertext);
+  auto client_ss =
+      ::pp::crypto::MlKem::Decapsulate(responder_kem->ephemeral_secret, client_payload_struct->kem_ciphertext);
   if (!client_ss) {
     return client_ss.error();
   }
@@ -210,7 +215,8 @@ Roe<MshEstablished> MshHandshake::Run(const MshIdentity& initiator, const MshIde
   if (!server_payload) {
     return server_payload.error();
   }
-  auto server_ss = ::pp::crypto::MlKem::Decapsulate(initiator_kem->ephemeral_secret, server_payload_struct->kem_ciphertext);
+  auto server_ss =
+      ::pp::crypto::MlKem::Decapsulate(initiator_kem->ephemeral_secret, server_payload_struct->kem_ciphertext);
   if (!server_ss) {
     return server_ss.error();
   }

@@ -23,9 +23,9 @@ public:
                               adp::PacketSpace space, uint32_t number, std::span<const uint8_t> header,
                               std::span<const uint8_t> plaintext, std::vector<uint8_t>& out);
 
-  static Roe<std::vector<uint8_t>> OpenPacket(const pp::crypto::ByteVector& key, Direction direction, uint32_t session_epoch,
-                                              adp::PacketSpace space, uint32_t number, std::span<const uint8_t> header,
-                                              std::span<const uint8_t> sealed);
+  static Roe<std::vector<uint8_t>> OpenPacket(const pp::crypto::ByteVector& key, Direction direction,
+                                              uint32_t session_epoch, adp::PacketSpace space, uint32_t number,
+                                              std::span<const uint8_t> header, std::span<const uint8_t> sealed);
 };
 
 } // namespace pp::amp

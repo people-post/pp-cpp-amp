@@ -27,8 +27,10 @@ Roe<pp::crypto::ByteVector> RandomNonce() {
   return nonce;
 }
 
-Roe<pp::crypto::ByteVector> CombineMasterIkm(const pp::crypto::ByteVector& client_ss, const pp::crypto::ByteVector& server_ss) {
-  if (client_ss.size() != pp::crypto::kMlKem768SharedSecretBytes || server_ss.size() != pp::crypto::kMlKem768SharedSecretBytes) {
+Roe<pp::crypto::ByteVector> CombineMasterIkm(const pp::crypto::ByteVector& client_ss,
+                                             const pp::crypto::ByteVector& server_ss) {
+  if (client_ss.size() != pp::crypto::kMlKem768SharedSecretBytes ||
+      server_ss.size() != pp::crypto::kMlKem768SharedSecretBytes) {
     return Error("amp msh adp: bad kem shared secret size");
   }
   pp::crypto::ByteVector out;
@@ -265,7 +267,8 @@ Roe<void> MshAdpHandshake::HandleMsh(const MshMessageType type, const std::span<
         remote_payload_ = std::move(*parsed);
         AppendPart(transcript_, std::vector<uint8_t>(body.begin(), body.end()));
 
-        auto client_ss = ::pp::crypto::MlKem::Decapsulate(local_kem_->ephemeral_secret, remote_payload_->kem_ciphertext);
+        auto client_ss =
+            ::pp::crypto::MlKem::Decapsulate(local_kem_->ephemeral_secret, remote_payload_->kem_ciphertext);
         if (!client_ss) {
           return Fail(client_ss.error().message);
         }

@@ -21,7 +21,8 @@ public:
 
   static Roe<std::vector<uint8_t>> BuildFinished(const pp::crypto::ByteVector& master_ikm,
                                                  const std::vector<pp::crypto::ByteVector>& transcript_parts);
-  static Roe<void> VerifyFinished(const pp::crypto::ByteVector& master_ikm, const std::vector<pp::crypto::ByteVector>& transcript_parts,
+  static Roe<void> VerifyFinished(const pp::crypto::ByteVector& master_ikm,
+                                  const std::vector<pp::crypto::ByteVector>& transcript_parts,
                                   std::span<const uint8_t> finished_wire);
 };
 

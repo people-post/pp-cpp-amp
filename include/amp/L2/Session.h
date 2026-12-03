@@ -19,7 +19,8 @@ namespace pp::amp {
  */
 class Session : public adp::IPacketProtection {
 public:
-  static Roe<Session> FromMaterial(SessionMaterial material, pp::crypto::ByteVector master_ikm, pp::crypto::ByteVector transcript_hash);
+  static Roe<Session> FromMaterial(SessionMaterial material, pp::crypto::ByteVector master_ikm,
+                                   pp::crypto::ByteVector transcript_hash);
 
   const SessionMaterial& Material() const { return material_; }
 

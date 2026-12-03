@@ -20,11 +20,12 @@ public:
                                  std::span<uint8_t> ciphertext_out);
 
   static Roe<pp::crypto::ByteVector> Decrypt(const pp::crypto::ByteVector& session_key, std::span<const uint8_t> nonce,
-                                 std::span<const uint8_t> ciphertext, std::span<const uint8_t> aad);
+                                             std::span<const uint8_t> ciphertext, std::span<const uint8_t> aad);
 
-  static Roe<AeadBlob> Encrypt(const pp::crypto::ByteVector& session_key, const pp::crypto::ByteVector& plaintext, const pp::crypto::ByteVector& aad,
-                               const pp::crypto::ByteVector& nonce);
-  static Roe<pp::crypto::ByteVector> Decrypt(const pp::crypto::ByteVector& session_key, const AeadBlob& blob, const pp::crypto::ByteVector& aad);
+  static Roe<AeadBlob> Encrypt(const pp::crypto::ByteVector& session_key, const pp::crypto::ByteVector& plaintext,
+                               const pp::crypto::ByteVector& aad, const pp::crypto::ByteVector& nonce);
+  static Roe<pp::crypto::ByteVector> Decrypt(const pp::crypto::ByteVector& session_key, const AeadBlob& blob,
+                                             const pp::crypto::ByteVector& aad);
   static Roe<pp::crypto::ByteVector> GenerateNonce();
 };
 

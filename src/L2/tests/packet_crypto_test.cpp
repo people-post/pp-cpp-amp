@@ -102,9 +102,9 @@ TEST(PacketCryptoTest, AnotherSpaceNumberEpochOrDirectionDoesNotOpen) {
 
 TEST(PacketCryptoTest, AnotherKeyDoesNotOpen) {
   const auto sealed = Seal(CountingKey(), Direction::InitiatorToResponder, 1, PacketSpace::Reliable, 7);
-  EXPECT_FALSE(
-      static_cast<bool>(SessionCrypto::OpenPacket(pp::crypto::ByteVector(kSessionKeyBytes, 0x6b), Direction::InitiatorToResponder,
-                                                  1, PacketSpace::Reliable, 7, kHeader, sealed)));
+  EXPECT_FALSE(static_cast<bool>(SessionCrypto::OpenPacket(pp::crypto::ByteVector(kSessionKeyBytes, 0x6b),
+                                                           Direction::InitiatorToResponder, 1, PacketSpace::Reliable, 7,
+                                                           kHeader, sealed)));
 }
 
 // The clear header is the associated data: a changed type, connection id or number byte fails the tag.
