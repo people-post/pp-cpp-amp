@@ -19,13 +19,13 @@ public:
   static std::array<uint8_t, kAeadNonceSize> PacketNonce(Direction direction, adp::PacketSpace space,
                                                          uint32_t session_epoch, uint32_t number);
 
-  static Roe<void> SealPacket(const pp::crypto::ByteVector& key, Direction direction, uint32_t session_epoch,
+  static Roe<void> SealPacket(const ByteVector& key, Direction direction, uint32_t session_epoch,
                               adp::PacketSpace space, uint32_t number, std::span<const uint8_t> header,
                               std::span<const uint8_t> plaintext, std::vector<uint8_t>& out);
 
-  static Roe<std::vector<uint8_t>> OpenPacket(const pp::crypto::ByteVector& key, Direction direction,
-                                              uint32_t session_epoch, adp::PacketSpace space, uint32_t number,
-                                              std::span<const uint8_t> header, std::span<const uint8_t> sealed);
+  static Roe<std::vector<uint8_t>> OpenPacket(const ByteVector& key, Direction direction, uint32_t session_epoch,
+                                              adp::PacketSpace space, uint32_t number, std::span<const uint8_t> header,
+                                              std::span<const uint8_t> sealed);
 };
 
 } // namespace pp::amp

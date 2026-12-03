@@ -14,7 +14,7 @@ namespace pp::amp {
 namespace {
 
 MshIdentity MakeIdentity() {
-  auto keys = pp::crypto::MlDsa::GenerateKeyPair();
+  auto keys = crypto::MlDsa::GenerateKeyPair();
   if (!keys) {
     throw std::runtime_error("keygen failed");
   }
@@ -34,7 +34,7 @@ std::vector<uint8_t> RebindPayloadToOtherKemKey(const MshIdentity& identity, std
   if (!payload) {
     throw std::runtime_error("decode payload failed");
   }
-  auto other_kem = pp::crypto::MlKem::GenerateKeyPair();
+  auto other_kem = crypto::MlKem::GenerateKeyPair();
   if (!other_kem) {
     throw std::runtime_error("kem keygen failed");
   }
@@ -43,7 +43,7 @@ std::vector<uint8_t> RebindPayloadToOtherKemKey(const MshIdentity& identity, std
   if (!sign_msg) {
     throw std::runtime_error("sign message failed");
   }
-  auto sig = pp::crypto::MlDsa::Sign(identity.ml_dsa_secret_key, *sign_msg);
+  auto sig = crypto::MlDsa::Sign(identity.ml_dsa_secret_key, *sign_msg);
   if (!sig) {
     throw std::runtime_error("sign failed");
   }

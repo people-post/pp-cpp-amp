@@ -16,24 +16,23 @@ namespace pp::amp {
 
 namespace {
 
-void AppendPart(std::vector<pp::crypto::ByteVector>& transcript, const std::vector<uint8_t>& wire) {
+void AppendPart(std::vector<ByteVector>& transcript, const std::vector<uint8_t>& wire) {
   transcript.emplace_back(wire.begin(), wire.end());
 }
 
-Roe<pp::crypto::ByteVector> RandomNonce() {
-  pp::crypto::EnsureSodiumInit();
-  pp::crypto::ByteVector nonce(kHandshakeNonceBytes);
+Roe<ByteVector> RandomNonce() {
+  crypto::EnsureSodiumInit();
+  ByteVector nonce(kHandshakeNonceBytes);
   randombytes_buf(nonce.data(), nonce.size());
   return nonce;
 }
 
-Roe<pp::crypto::ByteVector> CombineMasterIkm(const pp::crypto::ByteVector& client_ss,
-                                             const pp::crypto::ByteVector& server_ss) {
-  if (client_ss.size() != pp::crypto::kMlKem768SharedSecretBytes ||
-      server_ss.size() != pp::crypto::kMlKem768SharedSecretBytes) {
+Roe<ByteVector> CombineMasterIkm(const ByteVector& client_ss, const ByteVector& server_ss) {
+  if (client_ss.size() != crypto::kMlKem768SharedSecretBytes ||
+      server_ss.size() != crypto::kMlKem768SharedSecretBytes) {
     return Error("amp msh adp: bad kem shared secret size");
   }
-  pp::crypto::ByteVector out;
+  ByteVector out;
   out.reserve(client_ss.size() + server_ss.size());
   out.insert(out.end(), client_ss.begin(), client_ss.end());
   out.insert(out.end(), server_ss.begin(), server_ss.end());
@@ -45,7 +44,7 @@ Roe<void> VerifyPayload(const MshPayload& payload) {
   if (!sign_msg) {
     return sign_msg.error();
   }
-  auto ok = pp::crypto::MlDsa::Verify(payload.identity_public_key, *sign_msg, payload.identity_signature);
+  auto ok = crypto::MlDsa::Verify(payload.identity_public_key, *sign_msg, payload.identity_signature);
   if (!ok) {
     return ok.error();
   }
@@ -79,10 +78,10 @@ Roe<std::vector<uint8_t>> MshAdpHandshake::EncodeHello(const MshMessageType type
   return MshMessages::EncodeHello(type, hello);
 }
 
-Roe<MshPayload> MshAdpHandshake::BuildLocalPayload(const KemState& kem, const pp::crypto::ByteVector& remote_kem_pk,
-                                                   pp::crypto::ByteVector& shared_secret_out) {
-  if (identity_.ml_dsa_public_key.size() != pp::crypto::kMlDsa65PublicKeyBytes ||
-      identity_.ml_dsa_secret_key.size() != pp::crypto::kMlDsa65SecretKeyBytes) {
+Roe<MshPayload> MshAdpHandshake::BuildLocalPayload(const KemState& kem, const ByteVector& remote_kem_pk,
+                                                   ByteVector& shared_secret_out) {
+  if (identity_.ml_dsa_public_key.size() != crypto::kMlDsa65PublicKeyBytes ||
+      identity_.ml_dsa_secret_key.size() != crypto::kMlDsa65SecretKeyBytes) {
     return Error("amp msh adp: bad identity key sizes");
   }
   auto encap = ::pp::crypto::MlKem::Encapsulate(remote_kem_pk);
@@ -94,7 +93,7 @@ Roe<MshPayload> MshAdpHandshake::BuildLocalPayload(const KemState& kem, const pp
   if (!sign_msg) {
     return sign_msg.error();
   }
-  auto sig = pp::crypto::MlDsa::Sign(identity_.ml_dsa_secret_key, *sign_msg);
+  auto sig = crypto::MlDsa::Sign(identity_.ml_dsa_secret_key, *sign_msg);
   if (!sig) {
     return sig.error();
   }
@@ -273,7 +272,7 @@ Roe<void> MshAdpHandshake::HandleMsh(const MshMessageType type, const std::span<
           return Fail(client_ss.error().message);
         }
 
-        pp::crypto::ByteVector server_ss;
+        ByteVector server_ss;
         auto server_payload_struct = BuildLocalPayload(*local_kem_, remote_hello_->kem_public_key, server_ss);
         if (!server_payload_struct) {
           return Fail(server_payload_struct.error().message);
@@ -334,7 +333,7 @@ Roe<void> MshAdpHandshake::HandleMsh(const MshMessageType type, const std::span<
       remote_hello_ = std::move(*parsed);
       AppendPart(transcript_, std::vector<uint8_t>(body.begin(), body.end()));
 
-      pp::crypto::ByteVector client_ss;
+      ByteVector client_ss;
       auto client_payload_struct = BuildLocalPayload(*local_kem_, remote_hello_->kem_public_key, client_ss);
       if (!client_payload_struct) {
         return Fail(client_payload_struct.error().message);

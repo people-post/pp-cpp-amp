@@ -18,7 +18,7 @@ adp::AssocId PreSessionAssocId() {
   return id;
 }
 
-std::string IdentityPublicKeyFingerprint(const pp::crypto::ByteVector& identity_public_key) {
+std::string IdentityPublicKeyFingerprint(const ByteVector& identity_public_key) {
   if (identity_public_key.empty()) {
     return {};
   }

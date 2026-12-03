@@ -13,8 +13,8 @@ namespace {
 
 using adp::PacketSpace;
 
-pp::crypto::ByteVector CountingKey() {
-  pp::crypto::ByteVector key(kSessionKeyBytes);
+ByteVector CountingKey() {
+  ByteVector key(kSessionKeyBytes);
   for (size_t i = 0; i < key.size(); ++i) {
     key[i] = static_cast<uint8_t>(i);
   }
@@ -34,7 +34,7 @@ std::string Hex(const std::vector<uint8_t>& bytes) {
   return out;
 }
 
-std::vector<uint8_t> Seal(const pp::crypto::ByteVector& key, Direction direction, uint32_t epoch, PacketSpace space,
+std::vector<uint8_t> Seal(const ByteVector& key, Direction direction, uint32_t epoch, PacketSpace space,
                           uint32_t number, const std::vector<uint8_t>& header = kHeader) {
   std::vector<uint8_t> out;
   EXPECT_TRUE(static_cast<bool>(SessionCrypto::SealPacket(key, direction, epoch, space, number, header, kPlain, out)));
@@ -89,7 +89,7 @@ TEST(PacketCryptoTest, NoncesNeverRepeatAcrossDirectionsSpacesEpochsAndNumbers) 
 }
 
 TEST(PacketCryptoTest, AnotherSpaceNumberEpochOrDirectionDoesNotOpen) {
-  const pp::crypto::ByteVector key = CountingKey();
+  const ByteVector key = CountingKey();
   const auto sealed = Seal(key, Direction::InitiatorToResponder, 1, PacketSpace::Reliable, 7);
   const auto opens = [&](Direction direction, uint32_t epoch, PacketSpace space, uint32_t number) {
     return static_cast<bool>(SessionCrypto::OpenPacket(key, direction, epoch, space, number, kHeader, sealed));
@@ -102,14 +102,14 @@ TEST(PacketCryptoTest, AnotherSpaceNumberEpochOrDirectionDoesNotOpen) {
 
 TEST(PacketCryptoTest, AnotherKeyDoesNotOpen) {
   const auto sealed = Seal(CountingKey(), Direction::InitiatorToResponder, 1, PacketSpace::Reliable, 7);
-  EXPECT_FALSE(static_cast<bool>(SessionCrypto::OpenPacket(pp::crypto::ByteVector(kSessionKeyBytes, 0x6b),
-                                                           Direction::InitiatorToResponder, 1, PacketSpace::Reliable, 7,
-                                                           kHeader, sealed)));
+  EXPECT_FALSE(
+      static_cast<bool>(SessionCrypto::OpenPacket(ByteVector(kSessionKeyBytes, 0x6b), Direction::InitiatorToResponder,
+                                                  1, PacketSpace::Reliable, 7, kHeader, sealed)));
 }
 
 // The clear header is the associated data: a changed type, connection id or number byte fails the tag.
 TEST(PacketCryptoTest, ATamperedHeaderOrBodyDoesNotOpen) {
-  const pp::crypto::ByteVector key = CountingKey();
+  const ByteVector key = CountingKey();
   const auto sealed = Seal(key, Direction::InitiatorToResponder, 1, PacketSpace::Reliable, 7);
   for (size_t i = 0; i < kHeader.size(); ++i) {
     auto header = kHeader;
@@ -135,11 +135,11 @@ TEST(PacketCryptoTest, KnownAnswer) {
   EXPECT_EQ(Hex(sealed), "98f1e8271b3d9bb0439c625ad7631fbc53b5ae");
 }
 
-pp::crypto::ByteVector Ikm() {
-  return pp::crypto::ByteVector(32, 0x42);
+ByteVector Ikm() {
+  return ByteVector(32, 0x42);
 }
-pp::crypto::ByteVector Transcript() {
-  return pp::crypto::ByteVector(32, 0x24);
+ByteVector Transcript() {
+  return ByteVector(32, 0x24);
 }
 
 std::pair<Session, Session> SessionPair() {

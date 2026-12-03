@@ -12,9 +12,9 @@ namespace pp::amp {
 
 struct MshAdpEstablished {
   SessionMaterial local_material;
-  pp::crypto::ByteVector master_ikm;
-  pp::crypto::ByteVector transcript_hash;
-  pp::crypto::ByteVector remote_identity_public_key;
+  ByteVector master_ikm;
+  ByteVector transcript_hash;
+  ByteVector remote_identity_public_key;
 };
 
 /** One-sided MSH v1 driver over ADP Reliable payloads. */
@@ -65,14 +65,14 @@ public:
 
 private:
   struct KemState {
-    pp::crypto::ByteVector ephemeral_secret;
-    pp::crypto::ByteVector ephemeral_public;
+    ByteVector ephemeral_secret;
+    ByteVector ephemeral_public;
   };
 
   Roe<KemState> NewEphemeralKem();
   Roe<std::vector<uint8_t>> EncodeHello(MshMessageType type, const KemState& kem);
-  Roe<MshPayload> BuildLocalPayload(const KemState& kem, const pp::crypto::ByteVector& remote_kem_pk,
-                                    pp::crypto::ByteVector& shared_secret_out);
+  Roe<MshPayload> BuildLocalPayload(const KemState& kem, const ByteVector& remote_kem_pk,
+                                    ByteVector& shared_secret_out);
   Roe<void> SendMessage(MshMessageType type, std::span<const uint8_t> body);
   /** Marks the handshake complete, then runs on_complete_ (which may destroy `this`). */
   Roe<void> Finish(Roe<MshAdpEstablished> outcome);
@@ -96,15 +96,15 @@ private:
   std::optional<MshHello> remote_hello_;
   std::optional<uint8_t> remote_hello_version_;
   std::optional<MshPayload> remote_payload_;
-  std::vector<pp::crypto::ByteVector> transcript_;
-  pp::crypto::ByteVector client_ss_;
-  pp::crypto::ByteVector master_ikm_;
+  std::vector<ByteVector> transcript_;
+  ByteVector client_ss_;
+  ByteVector master_ikm_;
   /** Over a carrier only: the last message sent, its type and body. */
   std::optional<MshMessageType> last_type_;
-  pp::crypto::ByteVector last_body_;
+  ByteVector last_body_;
   /** Responder: the last message it answered. */
   std::optional<MshMessageType> answered_type_;
-  pp::crypto::ByteVector answered_body_;
+  ByteVector answered_body_;
 };
 
 } // namespace pp::amp

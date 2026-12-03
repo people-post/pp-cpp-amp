@@ -76,8 +76,8 @@ struct MeshLinkFixture {
     }
     f.ep_b->SetAcceptEnabled(true);
 
-    auto alice_keys = pp::crypto::MlDsa::GenerateKeyPair();
-    auto bob_keys = pp::crypto::MlDsa::GenerateKeyPair();
+    auto alice_keys = crypto::MlDsa::GenerateKeyPair();
+    auto bob_keys = crypto::MlDsa::GenerateKeyPair();
     if (!alice_keys || !bob_keys) {
       return Error("mesh link test: keygen failed");
     }
@@ -91,13 +91,11 @@ struct MeshLinkFixture {
     // fixture's fixed dial-key labels to their real identities so existing "QmBob"/"QmAlice"
     // dial keys keep authenticating as themselves.
     PeerLinkConfig config_a;
-    config_a.peer_id_from_identity = [bob_pub =
-                                          f.bob.ml_dsa_public_key](const pp::crypto::ByteVector& pk) -> std::string {
+    config_a.peer_id_from_identity = [bob_pub = f.bob.ml_dsa_public_key](const ByteVector& pk) -> std::string {
       return pk == bob_pub ? "QmBob" : IdentityPublicKeyFingerprint(pk);
     };
     PeerLinkConfig config_b;
-    config_b.peer_id_from_identity = [alice_pub =
-                                          f.alice.ml_dsa_public_key](const pp::crypto::ByteVector& pk) -> std::string {
+    config_b.peer_id_from_identity = [alice_pub = f.alice.ml_dsa_public_key](const ByteVector& pk) -> std::string {
       return pk == alice_pub ? "QmAlice" : IdentityPublicKeyFingerprint(pk);
     };
     if (tune) {
@@ -645,7 +643,7 @@ TEST(MeshLinkTest, AFullTableEvictsItsLongestIdleInboundLink) {
   ASSERT_TRUE(static_cast<bool>(fixture));
   const std::string bob = *FormatAdpMultiaddr(fixture->addr_b, "QmBob");
   // Carol: a second client, with her own identity and address, on the same network.
-  auto carol_keys = pp::crypto::MlDsa::GenerateKeyPair();
+  auto carol_keys = crypto::MlDsa::GenerateKeyPair();
   ASSERT_TRUE(carol_keys);
   MshIdentity carol;
   carol.ml_dsa_secret_key = std::move(carol_keys->secret_key);
@@ -653,8 +651,7 @@ TEST(MeshLinkTest, AFullTableEvictsItsLongestIdleInboundLink) {
   auto io_c = std::make_shared<adp::MemoryDatagramIo>(fixture->hub, adp::IpEndpoint::V4(10, 0, 0, 3, 3000));
   adp::Endpoint ep_c(io_c, fixture->clock);
   PeerLinkConfig config_c;
-  config_c.peer_id_from_identity =
-      [bob_pub = fixture->bob.ml_dsa_public_key](const pp::crypto::ByteVector& pk) -> std::string {
+  config_c.peer_id_from_identity = [bob_pub = fixture->bob.ml_dsa_public_key](const ByteVector& pk) -> std::string {
     return pk == bob_pub ? "QmBob" : IdentityPublicKeyFingerprint(pk);
   };
   PeerLinkManager mgr_c(ep_c, carol, "QmCarol", config_c);
@@ -1934,14 +1931,13 @@ TEST(MeshLinkTest, ServerAtMaxLinksAdmitsANewPeerOnceTheLastOneClosed) {
   // A second client from another address and identity.
   auto io_c = std::make_shared<adp::MemoryDatagramIo>(fixture->hub, adp::IpEndpoint::V4(10, 0, 0, 3, 3000));
   adp::Endpoint ep_c(io_c, fixture->clock);
-  auto carol_keys = pp::crypto::MlDsa::GenerateKeyPair();
+  auto carol_keys = crypto::MlDsa::GenerateKeyPair();
   ASSERT_TRUE(static_cast<bool>(carol_keys));
   MshIdentity carol;
   carol.ml_dsa_secret_key = std::move(carol_keys->secret_key);
   carol.ml_dsa_public_key = std::move(carol_keys->public_key);
   PeerLinkConfig config_c;
-  config_c.peer_id_from_identity =
-      [bob_pub = fixture->bob.ml_dsa_public_key](const pp::crypto::ByteVector& pk) -> std::string {
+  config_c.peer_id_from_identity = [bob_pub = fixture->bob.ml_dsa_public_key](const ByteVector& pk) -> std::string {
     return pk == bob_pub ? "QmBob" : IdentityPublicKeyFingerprint(pk);
   };
   PeerLinkManager mgr_c(ep_c, carol, "QmCarol", config_c);
@@ -2768,8 +2764,8 @@ TEST(AmpStackTest, CreateAndAssociateViaStacks) {
   auto io_a = std::make_shared<adp::MemoryDatagramIo>(hub, addr_a);
   auto io_b = std::make_shared<adp::MemoryDatagramIo>(hub, addr_b);
 
-  auto alice_keys = pp::crypto::MlDsa::GenerateKeyPair();
-  auto bob_keys = pp::crypto::MlDsa::GenerateKeyPair();
+  auto alice_keys = crypto::MlDsa::GenerateKeyPair();
+  auto bob_keys = crypto::MlDsa::GenerateKeyPair();
   ASSERT_TRUE(static_cast<bool>(alice_keys));
   ASSERT_TRUE(static_cast<bool>(bob_keys));
 
@@ -2842,8 +2838,8 @@ TEST(MeshLinkTest, EnsureAssociationOverMemoryIoIpv6) {
   auto ep_b = std::make_unique<adp::Endpoint>(io_b, clock);
   ep_b->SetAcceptEnabled(true);
 
-  auto alice_keys = pp::crypto::MlDsa::GenerateKeyPair();
-  auto bob_keys = pp::crypto::MlDsa::GenerateKeyPair();
+  auto alice_keys = crypto::MlDsa::GenerateKeyPair();
+  auto bob_keys = crypto::MlDsa::GenerateKeyPair();
   ASSERT_TRUE(static_cast<bool>(alice_keys));
   ASSERT_TRUE(static_cast<bool>(bob_keys));
   MshIdentity alice;
@@ -2854,7 +2850,7 @@ TEST(MeshLinkTest, EnsureAssociationOverMemoryIoIpv6) {
   bob.ml_dsa_public_key = std::move(bob_keys->public_key);
 
   PeerLinkConfig config_a;
-  config_a.peer_id_from_identity = [bob_pub = bob.ml_dsa_public_key](const pp::crypto::ByteVector& pk) -> std::string {
+  config_a.peer_id_from_identity = [bob_pub = bob.ml_dsa_public_key](const ByteVector& pk) -> std::string {
     return pk == bob_pub ? "QmBob6" : IdentityPublicKeyFingerprint(pk);
   };
   PeerLinkManager mgr_a(*ep_a, alice, "QmAlice6", config_a);

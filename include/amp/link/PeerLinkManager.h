@@ -402,7 +402,7 @@ private:
   /** Runs inside the nested link's establish_cb_ — `provisional_key` by value (caller's capture dies with the link). */
   void FinishNestedCarrier(std::string provisional_key, LinkHandle handle, LinkRoe result);
   void HandleInboundCarrierChannel(PeerLink& via_link, uint32_t channel_id);
-  std::string DeriveRemotePeerId(const pp::crypto::ByteVector& identity_public_key) const;
+  std::string DeriveRemotePeerId(const ByteVector& identity_public_key) const;
   bool AdoptInboundOrDropDuplicate(PeerLink& inbound);
   /** Rebind dial alias for a live LinkId (index-only; replaces map-key RekeyLink). */
   void BindDialAlias(LinkId id, DialKey to_key);

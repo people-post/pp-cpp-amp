@@ -9,7 +9,7 @@ namespace pp::amp {
 namespace {
 
 MshIdentity MakeIdentity() {
-  auto keys = pp::crypto::MlDsa::GenerateKeyPair();
+  auto keys = crypto::MlDsa::GenerateKeyPair();
   if (!keys) {
     throw std::runtime_error(keys.error().message);
   }
@@ -48,8 +48,8 @@ TEST(MshHandshakeTest, TamperedFinishedFails) {
   auto established = MshHandshake::Run(alice_id, bob_id);
   ASSERT_TRUE(static_cast<bool>(established));
 
-  std::vector<pp::crypto::ByteVector> transcript = {pp::crypto::ByteVector{1, 2, 3}};
-  pp::crypto::ByteVector master(32, 9);
+  std::vector<ByteVector> transcript = {ByteVector{1, 2, 3}};
+  ByteVector master(32, 9);
   auto finished = MshHandshake::BuildFinished(master, transcript);
   ASSERT_TRUE(static_cast<bool>(finished));
   (*finished)[finished->size() - 1] ^= 0xFF;

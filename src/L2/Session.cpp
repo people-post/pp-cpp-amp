@@ -6,13 +6,12 @@
 
 namespace pp::amp {
 
-Session::Session(SessionMaterial material, pp::crypto::ByteVector master_ikm, pp::crypto::ByteVector transcript_hash)
+Session::Session(SessionMaterial material, ByteVector master_ikm, ByteVector transcript_hash)
     : material_(std::move(material)),
       master_ikm_(std::move(master_ikm)),
       transcript_hash_(std::move(transcript_hash)) {}
 
-Roe<Session> Session::FromMaterial(SessionMaterial material, pp::crypto::ByteVector master_ikm,
-                                   pp::crypto::ByteVector transcript_hash) {
+Roe<Session> Session::FromMaterial(SessionMaterial material, ByteVector master_ikm, ByteVector transcript_hash) {
   if (material.k_assoc.size() != kAssocKeyBytes || material.k_send.size() != kSessionKeyBytes ||
       material.k_recv.size() != kSessionKeyBytes) {
     return Error("amp session: bad key sizes");

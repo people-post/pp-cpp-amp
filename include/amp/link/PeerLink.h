@@ -35,7 +35,7 @@ struct PeerLinkHostPorts {
   /** Wall/clock for handshake start and mux timers. */
   std::function<int64_t()> now_ms;
   /** Derive authenticated PeerId from MSH identity public key (empty → fingerprint fallback). */
-  std::function<std::string(const pp::crypto::ByteVector& identity_public_key)> derive_peer_id;
+  std::function<std::string(const ByteVector& identity_public_key)> derive_peer_id;
   /**
    * After mux attach: return false if this link lost dual-dial election and must demote.
    * Host schedules drop; PeerLink does not call DropLink itself.
@@ -106,7 +106,7 @@ public:
   /** Came up through a punch (BurstDial) — set by the manager at establish. */
   bool Punched() const { return punched_; }
   void MarkPunched() { punched_ = true; }
-  const pp::crypto::ByteVector& RemoteIdentityPublicKey() const { return remote_identity_public_key_; }
+  const ByteVector& RemoteIdentityPublicKey() const { return remote_identity_public_key_; }
   adp::Connection* ConnectionOrNull() { return connection_.get(); }
   const adp::Connection* ConnectionOrNull() const { return connection_.get(); }
   ChannelMux* Mux() { return mux_.get(); }
@@ -278,7 +278,7 @@ private:
   uint32_t generation_ = 0;
   std::string peer_key_;
   std::string remote_peer_id_;
-  pp::crypto::ByteVector remote_identity_public_key_;
+  ByteVector remote_identity_public_key_;
   bool outbound_;
   std::shared_ptr<adp::Connection> connection_;
   std::shared_ptr<ChannelSession> carrier_;
@@ -318,8 +318,8 @@ private:
   adp::ReplayWindow carrier_rx_be_{kCarrierBestEffortReplayWindow, /*slide_on_gap=*/true};
   adp::ReplayWindow carrier_rx_rel_{kCarrierReliableReplayWindow, /*slide_on_gap=*/true};
   std::unique_ptr<ChannelMux> mux_;
-  pp::crypto::ByteVector master_ikm_;
-  pp::crypto::ByteVector transcript_hash_;
+  ByteVector master_ikm_;
+  ByteVector transcript_hash_;
   CompleteCb establish_cb_;
 
   MshMessageType msh_chunk_type_{};

@@ -32,14 +32,14 @@ enum class Direction : uint8_t {
 };
 
 struct MshIdentity {
-  pp::crypto::ByteVector ml_dsa_secret_key;
-  pp::crypto::ByteVector ml_dsa_public_key;
+  ByteVector ml_dsa_secret_key;
+  ByteVector ml_dsa_public_key;
 };
 
 struct SessionMaterial {
-  pp::crypto::ByteVector k_assoc;
-  pp::crypto::ByteVector k_send;
-  pp::crypto::ByteVector k_recv;
+  ByteVector k_assoc;
+  ByteVector k_send;
+  ByteVector k_recv;
   uint32_t session_epoch = 1;
   bool initiator = false;
 };
