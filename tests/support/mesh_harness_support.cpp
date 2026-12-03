@@ -11,7 +11,7 @@ namespace pbr::test {
 namespace {
 
 pp::Roe<std::string> DeriveTestPeerIdStub(const pp::amp::ByteVector& identity_public_key) {
-  if (identity_public_key.size() != pp::kMlDsa65PublicKeyBytes) {
+  if (identity_public_key.size() != pp::crypto::kMlDsa65PublicKeyBytes) {
     return pp::Error("invalid ML-DSA-65 public key size for test peer id");
   }
   unsigned char hash[crypto_generichash_BYTES_MIN];

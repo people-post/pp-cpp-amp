@@ -12,17 +12,17 @@ namespace {
 
 MshHello MakeHello() {
   MshHello hello;
-  hello.kem_public_key = ByteVector(pp::kMlKem768PublicKeyBytes, 0xAB);
+  hello.kem_public_key = ByteVector(crypto::kMlKem768PublicKeyBytes, 0xAB);
   hello.nonce = ByteVector(kHandshakeNonceBytes, 0xCD);
   return hello;
 }
 
 MshPayload MakePayload() {
   MshPayload payload;
-  payload.kem_ciphertext = ByteVector(pp::kMlKem768CiphertextBytes, 0x11);
-  payload.identity_public_key = ByteVector(pp::kMlDsa65PublicKeyBytes, 0x22);
-  payload.static_kem_public_key = ByteVector(pp::kMlKem768PublicKeyBytes, 0x33);
-  payload.identity_signature = ByteVector(pp::kMlDsa65SignatureBytes, 0x44);
+  payload.kem_ciphertext = ByteVector(crypto::kMlKem768CiphertextBytes, 0x11);
+  payload.identity_public_key = ByteVector(crypto::kMlDsa65PublicKeyBytes, 0x22);
+  payload.static_kem_public_key = ByteVector(crypto::kMlKem768PublicKeyBytes, 0x33);
+  payload.identity_signature = ByteVector(crypto::kMlDsa65SignatureBytes, 0x44);
   return payload;
 }
 
@@ -144,9 +144,9 @@ TEST(MshWireTest, RejectBadFieldSizesOnEncode) {
 
 TEST(MshWireTest, BuildIdentitySignMessageRequiresFullKemKey) {
   EXPECT_FALSE(static_cast<bool>(MshMessages::BuildIdentitySignMessage(ByteVector(8, 0x01))));
-  auto ok = MshMessages::BuildIdentitySignMessage(ByteVector(pp::kMlKem768PublicKeyBytes, 0x02));
+  auto ok = MshMessages::BuildIdentitySignMessage(ByteVector(crypto::kMlKem768PublicKeyBytes, 0x02));
   ASSERT_TRUE(static_cast<bool>(ok));
-  EXPECT_EQ(ok->size(), std::strlen(kAmpIdentityBindPrefix) + pp::kMlKem768PublicKeyBytes);
+  EXPECT_EQ(ok->size(), std::strlen(kAmpIdentityBindPrefix) + crypto::kMlKem768PublicKeyBytes);
 }
 
 } // namespace

@@ -6,24 +6,25 @@
 
 namespace pp::amp {
 
-static_assert(kSessionKeyBytes == XChaCha20Poly1305::kKeyBytes);
-static_assert(kAeadNonceSize == XChaCha20Poly1305::kNonceBytes);
+static_assert(kSessionKeyBytes == crypto::XChaCha20Poly1305::kKeyBytes);
+static_assert(kAeadNonceSize == crypto::XChaCha20Poly1305::kNonceBytes);
 
 Roe<ByteVector> SessionAead::GenerateNonce() {
-  return XChaCha20Poly1305::RandomNonce();
+  return crypto::XChaCha20Poly1305::RandomNonce();
 }
 
 Roe<size_t> SessionAead::EncryptInto(const ByteVector& session_key, const std::span<const uint8_t> plaintext,
                                      const std::span<const uint8_t> aad, const std::span<const uint8_t> nonce,
                                      const std::span<uint8_t> ciphertext_out) {
-  return XChaCha20Poly1305::SealInto(session_key, nonce, plaintext, aad, ciphertext_out);
+  return crypto::XChaCha20Poly1305::SealInto(session_key, nonce, plaintext, aad, ciphertext_out);
 }
 
 Roe<ByteVector> SessionAead::Decrypt(const ByteVector& session_key, const std::span<const uint8_t> nonce,
                                      const std::span<const uint8_t> ciphertext, const std::span<const uint8_t> aad) {
-  ByteVector plaintext(
-      ciphertext.size() >= XChaCha20Poly1305::kTagBytes ? ciphertext.size() - XChaCha20Poly1305::kTagBytes : 0);
-  auto length = XChaCha20Poly1305::OpenInto(session_key, nonce, ciphertext, aad, plaintext);
+  ByteVector plaintext(ciphertext.size() >= crypto::XChaCha20Poly1305::kTagBytes
+                           ? ciphertext.size() - crypto::XChaCha20Poly1305::kTagBytes
+                           : 0);
+  auto length = crypto::XChaCha20Poly1305::OpenInto(session_key, nonce, ciphertext, aad, plaintext);
   if (!length) {
     return length.error();
   }
@@ -35,7 +36,7 @@ Roe<AeadBlob> SessionAead::Encrypt(const ByteVector& session_key, const ByteVect
                                    const ByteVector& nonce) {
   AeadBlob blob;
   blob.nonce = nonce;
-  blob.ciphertext.resize(plaintext.size() + XChaCha20Poly1305::kTagBytes);
+  blob.ciphertext.resize(plaintext.size() + crypto::XChaCha20Poly1305::kTagBytes);
   auto len = EncryptInto(session_key, plaintext, aad, nonce, blob.ciphertext);
   if (!len) {
     return len.error();

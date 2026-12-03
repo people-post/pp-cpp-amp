@@ -10,20 +10,20 @@ namespace pp::amp {
 namespace {
 
 MshPayload MakeSignedPayload() {
-  auto keys = pp::MlDsa::GenerateKeyPair();
-  auto kem = pp::MlKem::GenerateKeyPair();
+  auto keys = crypto::MlDsa::GenerateKeyPair();
+  auto kem = crypto::MlKem::GenerateKeyPair();
   if (!keys || !kem) {
     throw std::runtime_error("keygen failed");
   }
   MshPayload payload;
-  payload.kem_ciphertext = ByteVector(pp::kMlKem768CiphertextBytes, 0x01);
+  payload.kem_ciphertext = ByteVector(crypto::kMlKem768CiphertextBytes, 0x01);
   payload.identity_public_key = keys->public_key;
   payload.static_kem_public_key = kem->public_key;
   auto sign_msg = MshMessages::BuildIdentitySignMessage(payload.static_kem_public_key);
   if (!sign_msg) {
     throw std::runtime_error("sign message failed");
   }
-  auto sig = pp::MlDsa::Sign(keys->secret_key, *sign_msg);
+  auto sig = crypto::MlDsa::Sign(keys->secret_key, *sign_msg);
   if (!sig) {
     throw std::runtime_error("sign failed");
   }
@@ -38,7 +38,7 @@ TEST(MshEdgeTest, InvalidIdentitySignatureRejected) {
 
   auto sign_msg = MshMessages::BuildIdentitySignMessage(payload.static_kem_public_key);
   ASSERT_TRUE(static_cast<bool>(sign_msg));
-  auto ok = pp::MlDsa::Verify(payload.identity_public_key, *sign_msg, payload.identity_signature);
+  auto ok = crypto::MlDsa::Verify(payload.identity_public_key, *sign_msg, payload.identity_signature);
   ASSERT_TRUE(static_cast<bool>(ok));
   EXPECT_FALSE(*ok);
 }

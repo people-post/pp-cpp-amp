@@ -8,7 +8,7 @@ namespace pp::adp {
 
 namespace {
 
-std::array<uint8_t, kHmacBytes> Truncate(const HmacSha256::Tag& full) {
+std::array<uint8_t, kHmacBytes> Truncate(const crypto::HmacSha256::Tag& full) {
   std::array<uint8_t, kHmacBytes> tag{};
   std::memcpy(tag.data(), full.data(), kHmacBytes);
   return tag;
@@ -20,11 +20,11 @@ HmacBinder::HmacBinder(PeerKey key) : key_(key), mac_(key_.bytes) {}
 
 void HmacBinder::SetKey(PeerKey key) {
   key_ = key;
-  mac_ = HmacSha256(key_.bytes);
+  mac_ = crypto::HmacSha256(key_.bytes);
 }
 
 std::array<uint8_t, kHmacBytes> HmacBinder::ComputeTag(const PeerKey& key, std::span<const uint8_t> mac_input) {
-  return Truncate(HmacSha256::Compute(key.bytes, mac_input));
+  return Truncate(crypto::HmacSha256::Compute(key.bytes, mac_input));
 }
 
 Roe<std::vector<uint8_t>> HmacBinder::Seal(const std::span<const uint8_t> header_and_payload) const {

@@ -8,7 +8,7 @@
 
 namespace pp::amp {
 
-using ByteVector = pp::ByteVector;
+using ByteVector = pp::crypto::ByteVector;
 using pp::Error;
 using pp::Roe;
 

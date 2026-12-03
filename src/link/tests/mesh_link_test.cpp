@@ -76,8 +76,8 @@ struct MeshLinkFixture {
     }
     f.ep_b->SetAcceptEnabled(true);
 
-    auto alice_keys = pp::MlDsa::GenerateKeyPair();
-    auto bob_keys = pp::MlDsa::GenerateKeyPair();
+    auto alice_keys = crypto::MlDsa::GenerateKeyPair();
+    auto bob_keys = crypto::MlDsa::GenerateKeyPair();
     if (!alice_keys || !bob_keys) {
       return Error("mesh link test: keygen failed");
     }
@@ -643,7 +643,7 @@ TEST(MeshLinkTest, AFullTableEvictsItsLongestIdleInboundLink) {
   ASSERT_TRUE(static_cast<bool>(fixture));
   const std::string bob = *FormatAdpMultiaddr(fixture->addr_b, "QmBob");
   // Carol: a second client, with her own identity and address, on the same network.
-  auto carol_keys = pp::MlDsa::GenerateKeyPair();
+  auto carol_keys = crypto::MlDsa::GenerateKeyPair();
   ASSERT_TRUE(carol_keys);
   MshIdentity carol;
   carol.ml_dsa_secret_key = std::move(carol_keys->secret_key);
@@ -1931,7 +1931,7 @@ TEST(MeshLinkTest, ServerAtMaxLinksAdmitsANewPeerOnceTheLastOneClosed) {
   // A second client from another address and identity.
   auto io_c = std::make_shared<adp::MemoryDatagramIo>(fixture->hub, adp::IpEndpoint::V4(10, 0, 0, 3, 3000));
   adp::Endpoint ep_c(io_c, fixture->clock);
-  auto carol_keys = pp::MlDsa::GenerateKeyPair();
+  auto carol_keys = crypto::MlDsa::GenerateKeyPair();
   ASSERT_TRUE(static_cast<bool>(carol_keys));
   MshIdentity carol;
   carol.ml_dsa_secret_key = std::move(carol_keys->secret_key);
@@ -2764,8 +2764,8 @@ TEST(AmpStackTest, CreateAndAssociateViaStacks) {
   auto io_a = std::make_shared<adp::MemoryDatagramIo>(hub, addr_a);
   auto io_b = std::make_shared<adp::MemoryDatagramIo>(hub, addr_b);
 
-  auto alice_keys = pp::MlDsa::GenerateKeyPair();
-  auto bob_keys = pp::MlDsa::GenerateKeyPair();
+  auto alice_keys = crypto::MlDsa::GenerateKeyPair();
+  auto bob_keys = crypto::MlDsa::GenerateKeyPair();
   ASSERT_TRUE(static_cast<bool>(alice_keys));
   ASSERT_TRUE(static_cast<bool>(bob_keys));
 
@@ -2838,8 +2838,8 @@ TEST(MeshLinkTest, EnsureAssociationOverMemoryIoIpv6) {
   auto ep_b = std::make_unique<adp::Endpoint>(io_b, clock);
   ep_b->SetAcceptEnabled(true);
 
-  auto alice_keys = pp::MlDsa::GenerateKeyPair();
-  auto bob_keys = pp::MlDsa::GenerateKeyPair();
+  auto alice_keys = crypto::MlDsa::GenerateKeyPair();
+  auto bob_keys = crypto::MlDsa::GenerateKeyPair();
   ASSERT_TRUE(static_cast<bool>(alice_keys));
   ASSERT_TRUE(static_cast<bool>(bob_keys));
   MshIdentity alice;

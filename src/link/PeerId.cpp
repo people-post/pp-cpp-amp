@@ -5,7 +5,7 @@
 namespace pp::amp {
 
 std::string PeerIdFromIdentityKey(const ByteVector& identity_public_key) {
-  auto peer_id = pp::PeerIdFromMlDsaPublicKey(identity_public_key);
+  auto peer_id = crypto::PeerIdFromMlDsaPublicKey(identity_public_key);
   return peer_id ? std::move(*peer_id) : std::string{};
 }
 

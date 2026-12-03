@@ -398,8 +398,8 @@ bool RunOsUdpAmp(const int warmup, const int iters) {
     auto ep_b = std::make_unique<pp::adp::Endpoint>(io_b, clock);
     ep_b->SetAcceptEnabled(true);
 
-    auto alice_keys = pp::MlDsa::GenerateKeyPair();
-    auto bob_keys = pp::MlDsa::GenerateKeyPair();
+    auto alice_keys = crypto::MlDsa::GenerateKeyPair();
+    auto bob_keys = crypto::MlDsa::GenerateKeyPair();
     if (!alice_keys || !bob_keys) {
       std::fprintf(stderr, "OsUdpAmp key generation failed\n");
       return false;

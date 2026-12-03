@@ -35,7 +35,7 @@ Roe<ByteVector> DeriveLabel(const ByteVector& prk, const char* label, uint32_t s
 } // namespace
 
 Roe<ByteVector> SessionKeys::TranscriptHash(const std::vector<ByteVector>& transcript_parts) {
-  pp::EnsureSodiumInit();
+  crypto::EnsureSodiumInit();
   crypto_hash_sha256_state state;
   crypto_hash_sha256_init(&state);
   for (const auto& part : transcript_parts) {
@@ -54,7 +54,7 @@ Roe<SessionMaterial> SessionKeys::Derive(std::span<const uint8_t> master_ikm, st
   if (transcript_hash.size() != crypto_hash_sha256_BYTES) {
     return Error("amp: bad transcript hash size");
   }
-  pp::EnsureSodiumInit();
+  crypto::EnsureSodiumInit();
 
   ByteVector ikm;
   ikm.reserve(master_ikm.size() + transcript_hash.size());

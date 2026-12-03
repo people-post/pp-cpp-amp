@@ -14,8 +14,8 @@ pp::Roe<std::unique_ptr<AmpMeshHarness>> AmpMeshHarness::Create() {
   harness->ep_b = std::make_unique<pp::adp::Endpoint>(harness->io_b, harness->clock);
   harness->ep_b->SetAcceptEnabled(true);
 
-  auto alice_keys = pp::MlDsa::GenerateKeyPair();
-  auto bob_keys = pp::MlDsa::GenerateKeyPair();
+  auto alice_keys = pp::crypto::MlDsa::GenerateKeyPair();
+  auto bob_keys = pp::crypto::MlDsa::GenerateKeyPair();
   if (!alice_keys || !bob_keys) {
     return pp::Error("amp mesh harness: keygen failed");
   }

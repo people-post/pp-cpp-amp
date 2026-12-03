@@ -27,7 +27,7 @@ public:
 private:
   PeerKey key_;
   /** key_'s HMAC with its pads hashed once (pp-cpp-crypto, BoringSSL). */
-  HmacSha256 mac_;
+  crypto::HmacSha256 mac_;
 };
 
 } // namespace pp::adp

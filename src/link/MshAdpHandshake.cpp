@@ -21,14 +21,15 @@ void AppendPart(std::vector<ByteVector>& transcript, const std::vector<uint8_t>&
 }
 
 Roe<ByteVector> RandomNonce() {
-  pp::EnsureSodiumInit();
+  crypto::EnsureSodiumInit();
   ByteVector nonce(kHandshakeNonceBytes);
   randombytes_buf(nonce.data(), nonce.size());
   return nonce;
 }
 
 Roe<ByteVector> CombineMasterIkm(const ByteVector& client_ss, const ByteVector& server_ss) {
-  if (client_ss.size() != pp::kMlKem768SharedSecretBytes || server_ss.size() != pp::kMlKem768SharedSecretBytes) {
+  if (client_ss.size() != crypto::kMlKem768SharedSecretBytes ||
+      server_ss.size() != crypto::kMlKem768SharedSecretBytes) {
     return Error("amp msh adp: bad kem shared secret size");
   }
   ByteVector out;
@@ -43,7 +44,7 @@ Roe<void> VerifyPayload(const MshPayload& payload) {
   if (!sign_msg) {
     return sign_msg.error();
   }
-  auto ok = pp::MlDsa::Verify(payload.identity_public_key, *sign_msg, payload.identity_signature);
+  auto ok = crypto::MlDsa::Verify(payload.identity_public_key, *sign_msg, payload.identity_signature);
   if (!ok) {
     return ok.error();
   }
@@ -56,7 +57,7 @@ Roe<void> VerifyPayload(const MshPayload& payload) {
 } // namespace
 
 Roe<MshAdpHandshake::KemState> MshAdpHandshake::NewEphemeralKem() {
-  auto keys = ::pp::MlKem::GenerateKeyPair();
+  auto keys = ::pp::crypto::MlKem::GenerateKeyPair();
   if (!keys) {
     return keys.error();
   }
@@ -79,11 +80,11 @@ Roe<std::vector<uint8_t>> MshAdpHandshake::EncodeHello(const MshMessageType type
 
 Roe<MshPayload> MshAdpHandshake::BuildLocalPayload(const KemState& kem, const ByteVector& remote_kem_pk,
                                                    ByteVector& shared_secret_out) {
-  if (identity_.ml_dsa_public_key.size() != pp::kMlDsa65PublicKeyBytes ||
-      identity_.ml_dsa_secret_key.size() != pp::kMlDsa65SecretKeyBytes) {
+  if (identity_.ml_dsa_public_key.size() != crypto::kMlDsa65PublicKeyBytes ||
+      identity_.ml_dsa_secret_key.size() != crypto::kMlDsa65SecretKeyBytes) {
     return Error("amp msh adp: bad identity key sizes");
   }
-  auto encap = ::pp::MlKem::Encapsulate(remote_kem_pk);
+  auto encap = ::pp::crypto::MlKem::Encapsulate(remote_kem_pk);
   if (!encap) {
     return encap.error();
   }
@@ -92,7 +93,7 @@ Roe<MshPayload> MshAdpHandshake::BuildLocalPayload(const KemState& kem, const By
   if (!sign_msg) {
     return sign_msg.error();
   }
-  auto sig = pp::MlDsa::Sign(identity_.ml_dsa_secret_key, *sign_msg);
+  auto sig = crypto::MlDsa::Sign(identity_.ml_dsa_secret_key, *sign_msg);
   if (!sig) {
     return sig.error();
   }
@@ -265,7 +266,8 @@ Roe<void> MshAdpHandshake::HandleMsh(const MshMessageType type, const std::span<
         remote_payload_ = std::move(*parsed);
         AppendPart(transcript_, std::vector<uint8_t>(body.begin(), body.end()));
 
-        auto client_ss = ::pp::MlKem::Decapsulate(local_kem_->ephemeral_secret, remote_payload_->kem_ciphertext);
+        auto client_ss =
+            ::pp::crypto::MlKem::Decapsulate(local_kem_->ephemeral_secret, remote_payload_->kem_ciphertext);
         if (!client_ss) {
           return Fail(client_ss.error().message);
         }
@@ -364,7 +366,7 @@ Roe<void> MshAdpHandshake::HandleMsh(const MshMessageType type, const std::span<
       remote_payload_ = std::move(*parsed);
       AppendPart(transcript_, std::vector<uint8_t>(body.begin(), body.end()));
 
-      auto server_ss = ::pp::MlKem::Decapsulate(local_kem_->ephemeral_secret, remote_payload_->kem_ciphertext);
+      auto server_ss = ::pp::crypto::MlKem::Decapsulate(local_kem_->ephemeral_secret, remote_payload_->kem_ciphertext);
       if (!server_ss) {
         return Fail(server_ss.error().message);
       }
