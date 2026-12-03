@@ -9,7 +9,7 @@ namespace pp::amp {
 namespace {
 
 MshIdentity MakeIdentity() {
-  auto keys = pp::MlDsa::GenerateKeyPair();
+  auto keys = pp::crypto::MlDsa::GenerateKeyPair();
   if (!keys) {
     throw std::runtime_error(keys.error().message);
   }

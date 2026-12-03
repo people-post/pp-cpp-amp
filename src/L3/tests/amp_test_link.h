@@ -21,8 +21,8 @@ struct AmpTestLink {
   AmpTestPeer responder;
 
   static Roe<std::unique_ptr<AmpTestLink>> Create() {
-    auto alice_keys = pp::MlDsa::GenerateKeyPair();
-    auto bob_keys = pp::MlDsa::GenerateKeyPair();
+    auto alice_keys = pp::crypto::MlDsa::GenerateKeyPair();
+    auto bob_keys = pp::crypto::MlDsa::GenerateKeyPair();
     if (!alice_keys || !bob_keys) {
       return Error("test link: keygen failed");
     }

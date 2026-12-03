@@ -39,7 +39,7 @@ adp::PeerKey PreSessionPeerKey();
 adp::AssocId PreSessionAssocId();
 
 /** Stable hex fingerprint for an ML-DSA identity public key (link indexing). */
-std::string IdentityPublicKeyFingerprint(const ByteVector& identity_public_key);
+std::string IdentityPublicKeyFingerprint(const pp::crypto::ByteVector& identity_public_key);
 
 enum class PeerLinkPhase {
   Unavailable,
@@ -94,7 +94,7 @@ struct PeerLinkConfig {
    */
   std::chrono::milliseconds network_change_grace{2000};
   /** When set, derives remote PeerId string from authenticated MSH identity key. */
-  std::function<std::string(const ByteVector& identity_public_key)> peer_id_from_identity;
+  std::function<std::string(const pp::crypto::ByteVector& identity_public_key)> peer_id_from_identity;
 
   /** ADP transport tuning for every link's connection (docs/TUNING.md). */
   adp::AdpTuning adp;

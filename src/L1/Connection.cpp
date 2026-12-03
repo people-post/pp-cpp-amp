@@ -53,7 +53,7 @@ Connection::Roe<std::shared_ptr<Connection>> Connection::Open(Endpoint& endpoint
     if (zero) {
       // CSPRNG, not clock/pointer/counter mixing: an id guessable from wall time let a
       // third party address a UDP datagram at someone else's live association.
-      pp::EnsureSodiumInit();
+      pp::crypto::EnsureSodiumInit();
       randombytes_buf(params.id.bytes.data(), params.id.bytes.size());
     }
   }

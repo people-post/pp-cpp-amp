@@ -15,23 +15,23 @@ namespace pp::amp {
 namespace {
 
 struct KemState {
-  ByteVector ephemeral_secret;
-  ByteVector ephemeral_public;
+  pp::crypto::ByteVector ephemeral_secret;
+  pp::crypto::ByteVector ephemeral_public;
 };
 
-void AppendPart(std::vector<ByteVector>& transcript, const std::vector<uint8_t>& wire) {
+void AppendPart(std::vector<pp::crypto::ByteVector>& transcript, const std::vector<uint8_t>& wire) {
   transcript.emplace_back(wire.begin(), wire.end());
 }
 
-Roe<ByteVector> RandomNonce() {
-  pp::EnsureSodiumInit();
-  ByteVector nonce(kHandshakeNonceBytes);
+Roe<pp::crypto::ByteVector> RandomNonce() {
+  pp::crypto::EnsureSodiumInit();
+  pp::crypto::ByteVector nonce(kHandshakeNonceBytes);
   randombytes_buf(nonce.data(), nonce.size());
   return nonce;
 }
 
 Roe<KemState> NewEphemeralKem() {
-  auto keys = ::pp::MlKem::GenerateKeyPair();
+  auto keys = ::pp::crypto::MlKem::GenerateKeyPair();
   if (!keys) {
     return keys.error();
   }
@@ -53,12 +53,12 @@ Roe<std::vector<uint8_t>> EncodeHello(const MshMessageType type, const KemState&
 }
 
 Roe<MshPayload> BuildPayload(const MshIdentity& identity, const KemState& kem,
-                             const ByteVector& remote_ephemeral_public) {
-  if (identity.ml_dsa_public_key.size() != pp::kMlDsa65PublicKeyBytes ||
-      identity.ml_dsa_secret_key.size() != pp::kMlDsa65SecretKeyBytes) {
+                             const pp::crypto::ByteVector& remote_ephemeral_public) {
+  if (identity.ml_dsa_public_key.size() != pp::crypto::kMlDsa65PublicKeyBytes ||
+      identity.ml_dsa_secret_key.size() != pp::crypto::kMlDsa65SecretKeyBytes) {
     return Error("amp msh: bad identity key sizes");
   }
-  auto encap = ::pp::MlKem::Encapsulate(remote_ephemeral_public);
+  auto encap = ::pp::crypto::MlKem::Encapsulate(remote_ephemeral_public);
   if (!encap) {
     return encap.error();
   }
@@ -66,7 +66,7 @@ Roe<MshPayload> BuildPayload(const MshIdentity& identity, const KemState& kem,
   if (!sign_msg) {
     return sign_msg.error();
   }
-  auto sig = pp::MlDsa::Sign(identity.ml_dsa_secret_key, *sign_msg);
+  auto sig = pp::crypto::MlDsa::Sign(identity.ml_dsa_secret_key, *sign_msg);
   if (!sig) {
     return sig.error();
   }
@@ -83,7 +83,7 @@ Roe<void> VerifyPayload(const MshPayload& payload) {
   if (!sign_msg) {
     return sign_msg.error();
   }
-  auto ok = pp::MlDsa::Verify(payload.identity_public_key, *sign_msg, payload.identity_signature);
+  auto ok = pp::crypto::MlDsa::Verify(payload.identity_public_key, *sign_msg, payload.identity_signature);
   if (!ok) {
     return ok.error();
   }
@@ -93,30 +93,30 @@ Roe<void> VerifyPayload(const MshPayload& payload) {
   return Roe<void>();
 }
 
-Roe<ByteVector> CombineMasterIkm(const ByteVector& client_ss, const ByteVector& server_ss) {
-  if (client_ss.size() != pp::kMlKem768SharedSecretBytes || server_ss.size() != pp::kMlKem768SharedSecretBytes) {
+Roe<pp::crypto::ByteVector> CombineMasterIkm(const pp::crypto::ByteVector& client_ss, const pp::crypto::ByteVector& server_ss) {
+  if (client_ss.size() != pp::crypto::kMlKem768SharedSecretBytes || server_ss.size() != pp::crypto::kMlKem768SharedSecretBytes) {
     return Error("amp msh: bad kem shared secret size");
   }
-  ByteVector out;
+  pp::crypto::ByteVector out;
   out.reserve(client_ss.size() + server_ss.size());
   out.insert(out.end(), client_ss.begin(), client_ss.end());
   out.insert(out.end(), server_ss.begin(), server_ss.end());
   return out;
 }
 
-Roe<ByteVector> FinishedMac(const ByteVector& master_ikm, const ByteVector& transcript_hash) {
-  pp::EnsureSodiumInit();
+Roe<pp::crypto::ByteVector> FinishedMac(const pp::crypto::ByteVector& master_ikm, const pp::crypto::ByteVector& transcript_hash) {
+  pp::crypto::EnsureSodiumInit();
   unsigned char prk[crypto_kdf_hkdf_sha256_KEYBYTES];
   if (crypto_kdf_hkdf_sha256_extract(prk, reinterpret_cast<const unsigned char*>(kAmpHkdfSalt),
                                      std::strlen(kAmpHkdfSalt), master_ikm.data(), master_ikm.size()) != 0) {
     return Error("amp msh: finished hkdf extract failed");
   }
-  ByteVector finished_key(kSessionKeyBytes);
+  pp::crypto::ByteVector finished_key(kSessionKeyBytes);
   if (crypto_kdf_hkdf_sha256_expand(finished_key.data(), finished_key.size(), kAmpFinishedInfo,
                                     std::strlen(kAmpFinishedInfo), prk) != 0) {
     return Error("amp msh: finished hkdf expand failed");
   }
-  ByteVector mac(kFinishedMacBytes);
+  pp::crypto::ByteVector mac(kFinishedMacBytes);
   if (crypto_auth_hmacsha256(mac.data(), transcript_hash.data(), transcript_hash.size(), finished_key.data()) != 0) {
     return Error("amp msh: finished hmac failed");
   }
@@ -125,8 +125,8 @@ Roe<ByteVector> FinishedMac(const ByteVector& master_ikm, const ByteVector& tran
 
 } // namespace
 
-Roe<std::vector<uint8_t>> MshHandshake::BuildFinished(const ByteVector& master_ikm,
-                                                      const std::vector<ByteVector>& transcript_parts) {
+Roe<std::vector<uint8_t>> MshHandshake::BuildFinished(const pp::crypto::ByteVector& master_ikm,
+                                                      const std::vector<pp::crypto::ByteVector>& transcript_parts) {
   auto transcript_hash = SessionKeys::TranscriptHash(transcript_parts);
   if (!transcript_hash) {
     return transcript_hash.error();
@@ -140,7 +140,7 @@ Roe<std::vector<uint8_t>> MshHandshake::BuildFinished(const ByteVector& master_i
   return MshMessages::EncodeFinished(finished);
 }
 
-Roe<void> MshHandshake::VerifyFinished(const ByteVector& master_ikm, const std::vector<ByteVector>& transcript_parts,
+Roe<void> MshHandshake::VerifyFinished(const pp::crypto::ByteVector& master_ikm, const std::vector<pp::crypto::ByteVector>& transcript_parts,
                                        std::span<const uint8_t> finished_wire) {
   auto finished = MshMessages::DecodeFinished(finished_wire);
   if (!finished) {
@@ -185,7 +185,7 @@ Roe<MshEstablished> MshHandshake::Run(const MshIdentity& initiator, const MshIde
     return server_hello.error();
   }
 
-  std::vector<ByteVector> transcript;
+  std::vector<pp::crypto::ByteVector> transcript;
   AppendPart(transcript, *client_hello);
   AppendPart(transcript, *server_hello);
 
@@ -197,7 +197,7 @@ Roe<MshEstablished> MshHandshake::Run(const MshIdentity& initiator, const MshIde
   if (!client_payload) {
     return client_payload.error();
   }
-  auto client_ss = ::pp::MlKem::Decapsulate(responder_kem->ephemeral_secret, client_payload_struct->kem_ciphertext);
+  auto client_ss = ::pp::crypto::MlKem::Decapsulate(responder_kem->ephemeral_secret, client_payload_struct->kem_ciphertext);
   if (!client_ss) {
     return client_ss.error();
   }
@@ -210,7 +210,7 @@ Roe<MshEstablished> MshHandshake::Run(const MshIdentity& initiator, const MshIde
   if (!server_payload) {
     return server_payload.error();
   }
-  auto server_ss = ::pp::MlKem::Decapsulate(initiator_kem->ephemeral_secret, server_payload_struct->kem_ciphertext);
+  auto server_ss = ::pp::crypto::MlKem::Decapsulate(initiator_kem->ephemeral_secret, server_payload_struct->kem_ciphertext);
   if (!server_ss) {
     return server_ss.error();
   }

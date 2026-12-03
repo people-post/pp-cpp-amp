@@ -28,19 +28,19 @@ inline constexpr int32_t kMshErrUnsupportedVersion = 1;
 
 struct MshHello {
   uint8_t version = kMshVersion;
-  ByteVector kem_public_key;
-  ByteVector nonce;
+  pp::crypto::ByteVector kem_public_key;
+  pp::crypto::ByteVector nonce;
 };
 
 struct MshPayload {
-  ByteVector kem_ciphertext;
-  ByteVector identity_public_key;
-  ByteVector static_kem_public_key;
-  ByteVector identity_signature;
+  pp::crypto::ByteVector kem_ciphertext;
+  pp::crypto::ByteVector identity_public_key;
+  pp::crypto::ByteVector static_kem_public_key;
+  pp::crypto::ByteVector identity_signature;
 };
 
 struct MshFinished {
-  ByteVector mac;
+  pp::crypto::ByteVector mac;
 };
 
 class MshMessages {
@@ -57,7 +57,7 @@ public:
   static Roe<std::vector<uint8_t>> EncodeFinished(const MshFinished& finished);
   static Roe<MshFinished> DecodeFinished(std::span<const uint8_t> wire);
 
-  static Roe<ByteVector> BuildIdentitySignMessage(const ByteVector& static_kem_public_key);
+  static Roe<pp::crypto::ByteVector> BuildIdentitySignMessage(const pp::crypto::ByteVector& static_kem_public_key);
 };
 
 } // namespace pp::amp

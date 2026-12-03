@@ -11,11 +11,11 @@ namespace pp::amp {
 
 namespace {
 
-Roe<ByteVector> ReadFixed(std::span<const uint8_t>& wire, size_t n) {
+Roe<pp::crypto::ByteVector> ReadFixed(std::span<const uint8_t>& wire, size_t n) {
   if (wire.size() < n) {
     return Error("amp msh: truncated fixed field");
   }
-  ByteVector out(wire.begin(), wire.begin() + static_cast<std::ptrdiff_t>(n));
+  pp::crypto::ByteVector out(wire.begin(), wire.begin() + static_cast<std::ptrdiff_t>(n));
   wire = wire.subspan(n);
   return out;
 }
@@ -40,11 +40,11 @@ Roe<void> ExpectType(std::span<const uint8_t>& wire, MshMessageType expected) {
 
 } // namespace
 
-Roe<ByteVector> MshMessages::BuildIdentitySignMessage(const ByteVector& static_kem_public_key) {
-  if (static_kem_public_key.size() != pp::kMlKem768PublicKeyBytes) {
+Roe<pp::crypto::ByteVector> MshMessages::BuildIdentitySignMessage(const pp::crypto::ByteVector& static_kem_public_key) {
+  if (static_kem_public_key.size() != pp::crypto::kMlKem768PublicKeyBytes) {
     return Error("amp msh: bad static kem pk size");
   }
-  ByteVector msg;
+  pp::crypto::ByteVector msg;
   const std::string prefix = kAmpIdentityBindPrefix;
   msg.insert(msg.end(), prefix.begin(), prefix.end());
   msg.insert(msg.end(), static_kem_public_key.begin(), static_kem_public_key.end());
@@ -55,7 +55,7 @@ Roe<std::vector<uint8_t>> MshMessages::EncodeHello(const MshMessageType type, co
   if (hello.version != kMshVersion) {
     return Error("amp msh: bad hello version");
   }
-  if (hello.kem_public_key.size() != pp::kMlKem768PublicKeyBytes) {
+  if (hello.kem_public_key.size() != pp::crypto::kMlKem768PublicKeyBytes) {
     return Error("amp msh: bad kem pk size");
   }
   if (hello.nonce.size() != kHandshakeNonceBytes) {
@@ -92,7 +92,7 @@ Roe<MshHello> MshMessages::DecodeHello(const MshMessageType expected, std::span<
     return Error(kMshErrUnsupportedVersion, "amp msh: unsupported hello version " + std::to_string(hello.version) +
                                                 " (we speak " + std::to_string(kMshVersion) + ")");
   }
-  auto kem_pk = ReadFixed(span, pp::kMlKem768PublicKeyBytes);
+  auto kem_pk = ReadFixed(span, pp::crypto::kMlKem768PublicKeyBytes);
   if (!kem_pk) {
     return kem_pk.error();
   }
@@ -109,16 +109,16 @@ Roe<MshHello> MshMessages::DecodeHello(const MshMessageType expected, std::span<
 }
 
 Roe<std::vector<uint8_t>> MshMessages::EncodePayload(const MshMessageType type, const MshPayload& payload) {
-  if (payload.kem_ciphertext.size() != pp::kMlKem768CiphertextBytes) {
+  if (payload.kem_ciphertext.size() != pp::crypto::kMlKem768CiphertextBytes) {
     return Error("amp msh: bad kem ct size");
   }
-  if (payload.identity_public_key.size() != pp::kMlDsa65PublicKeyBytes) {
+  if (payload.identity_public_key.size() != pp::crypto::kMlDsa65PublicKeyBytes) {
     return Error("amp msh: bad identity pk size");
   }
-  if (payload.static_kem_public_key.size() != pp::kMlKem768PublicKeyBytes) {
+  if (payload.static_kem_public_key.size() != pp::crypto::kMlKem768PublicKeyBytes) {
     return Error("amp msh: bad static kem pk size");
   }
-  if (payload.identity_signature.size() != pp::kMlDsa65SignatureBytes) {
+  if (payload.identity_signature.size() != pp::crypto::kMlDsa65SignatureBytes) {
     return Error("amp msh: bad identity sig size");
   }
   std::vector<uint8_t> out;
@@ -137,19 +137,19 @@ Roe<MshPayload> MshMessages::DecodePayload(const MshMessageType expected, std::s
     return typed.error();
   }
   MshPayload payload;
-  auto kem_ct = ReadFixed(span, pp::kMlKem768CiphertextBytes);
+  auto kem_ct = ReadFixed(span, pp::crypto::kMlKem768CiphertextBytes);
   if (!kem_ct) {
     return kem_ct.error();
   }
-  auto id_pk = ReadFixed(span, pp::kMlDsa65PublicKeyBytes);
+  auto id_pk = ReadFixed(span, pp::crypto::kMlDsa65PublicKeyBytes);
   if (!id_pk) {
     return id_pk.error();
   }
-  auto static_pk = ReadFixed(span, pp::kMlKem768PublicKeyBytes);
+  auto static_pk = ReadFixed(span, pp::crypto::kMlKem768PublicKeyBytes);
   if (!static_pk) {
     return static_pk.error();
   }
-  auto sig = ReadFixed(span, pp::kMlDsa65SignatureBytes);
+  auto sig = ReadFixed(span, pp::crypto::kMlDsa65SignatureBytes);
   if (!sig) {
     return sig.error();
   }

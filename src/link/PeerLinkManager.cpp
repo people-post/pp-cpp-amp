@@ -588,7 +588,7 @@ bool PeerLinkManager::AdoptInboundOrDropDuplicate(PeerLink& candidate) {
   return true;
 }
 
-std::string PeerLinkManager::DeriveRemotePeerId(const ByteVector& identity_public_key) const {
+std::string PeerLinkManager::DeriveRemotePeerId(const pp::crypto::ByteVector& identity_public_key) const {
   std::lock_guard lock(strand_mu_);
   if (book_.Config().peer_id_from_identity) {
     return book_.Config().peer_id_from_identity(identity_public_key);
@@ -2123,7 +2123,7 @@ LinkStatsView PeerLinkManager::BuildLinkStatsView() {
 PeerLinkHostPorts PeerLinkManager::MakeHostPorts() {
   return PeerLinkHostPorts{
       .now_ms = [this]() { return endpoint_.GetClock().NowMs(); },
-      .derive_peer_id = [this](const ByteVector& pk) { return DeriveRemotePeerId(pk); },
+      .derive_peer_id = [this](const pp::crypto::ByteVector& pk) { return DeriveRemotePeerId(pk); },
       .on_established = [this](PeerLink& link) { return OnLinkEstablished(link); },
       // PeerLink only schedules its own drop when it loses dual-dial election.
       .schedule_drop = [this](LinkHandle link) { ScheduleDropLink(link, LinkDropReason::DualDialLost); },

@@ -9,7 +9,7 @@ namespace pp::amp {
 namespace {
 
 MshIdentity MakeIdentity() {
-  auto keys = pp::MlDsa::GenerateKeyPair();
+  auto keys = pp::crypto::MlDsa::GenerateKeyPair();
   if (!keys) {
     throw std::runtime_error(keys.error().message);
   }
@@ -21,9 +21,9 @@ MshIdentity MakeIdentity() {
 
 SessionMaterial MakeValidMaterial() {
   SessionMaterial material;
-  material.k_assoc = ByteVector(kAssocKeyBytes, 0x01);
-  material.k_send = ByteVector(kSessionKeyBytes, 0x02);
-  material.k_recv = ByteVector(kSessionKeyBytes, 0x03);
+  material.k_assoc = pp::crypto::ByteVector(kAssocKeyBytes, 0x01);
+  material.k_send = pp::crypto::ByteVector(kSessionKeyBytes, 0x02);
+  material.k_recv = pp::crypto::ByteVector(kSessionKeyBytes, 0x03);
   material.session_epoch = 1;
   material.initiator = true;
   return material;
@@ -46,17 +46,17 @@ Roe<std::vector<uint8_t>> OpenOne(const Session& session, const uint32_t number,
 TEST(SessionEdgeTest, FromMaterialRejectsBadKeySizes) {
   auto material = MakeValidMaterial();
   material.k_send.clear();
-  ByteVector master(32, 0x11);
-  ByteVector transcript(32, 0x22);
+  pp::crypto::ByteVector master(32, 0x11);
+  pp::crypto::ByteVector transcript(32, 0x22);
   EXPECT_FALSE(static_cast<bool>(Session::FromMaterial(material, master, transcript)));
 }
 
 TEST(SessionEdgeTest, FromMaterialRejectsEmptyMasterOrTranscript) {
   auto material = MakeValidMaterial();
-  ByteVector master(32, 0x11);
-  ByteVector transcript(32, 0x22);
-  EXPECT_FALSE(static_cast<bool>(Session::FromMaterial(material, ByteVector{}, transcript)));
-  EXPECT_FALSE(static_cast<bool>(Session::FromMaterial(material, master, ByteVector{})));
+  pp::crypto::ByteVector master(32, 0x11);
+  pp::crypto::ByteVector transcript(32, 0x22);
+  EXPECT_FALSE(static_cast<bool>(Session::FromMaterial(material, pp::crypto::ByteVector{}, transcript)));
+  EXPECT_FALSE(static_cast<bool>(Session::FromMaterial(material, master, pp::crypto::ByteVector{})));
 }
 
 TEST(SessionEdgeTest, AssocKeyMatchesMaterial) {

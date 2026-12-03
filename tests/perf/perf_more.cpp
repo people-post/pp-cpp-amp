@@ -539,7 +539,7 @@ bool RunD1Multi(const int warmup, const int drive_iters) {
     auto hub_ep = std::make_unique<pp::adp::Endpoint>(hub_io, clock);
     hub_ep->SetAcceptEnabled(true);
 
-    auto hub_keys = pp::MlDsa::GenerateKeyPair();
+    auto hub_keys = pp::crypto::MlDsa::GenerateKeyPair();
     if (!hub_keys) {
       return false;
     }
@@ -574,7 +574,7 @@ bool RunD1Multi(const int warmup, const int drive_iters) {
                                                 static_cast<uint8_t>(1 + (i % 200)), static_cast<uint16_t>(10000 + i));
       c.io = std::make_shared<pp::adp::MemoryDatagramIo>(hub, addr);
       c.ep = std::make_unique<pp::adp::Endpoint>(c.io, clock);
-      auto keys = pp::MlDsa::GenerateKeyPair();
+      auto keys = pp::crypto::MlDsa::GenerateKeyPair();
       if (!keys) {
         return false;
       }
@@ -818,7 +818,7 @@ bool RunD2(const int warmup, const int iters) {
     auto hub_ep = std::make_unique<pp::adp::Endpoint>(hub_io, clock);
     hub_ep->SetAcceptEnabled(true);
 
-    auto hub_keys = pp::MlDsa::GenerateKeyPair();
+    auto hub_keys = pp::crypto::MlDsa::GenerateKeyPair();
     if (!hub_keys) {
       return false;
     }
@@ -861,7 +861,7 @@ bool RunD2(const int warmup, const int iters) {
       const auto addr = pp::adp::IpEndpoint::V4(10, 8, 1, static_cast<uint8_t>(i + 1), static_cast<uint16_t>(8100 + i));
       c.io = std::make_shared<pp::adp::MemoryDatagramIo>(hub, addr);
       c.ep = std::make_unique<pp::adp::Endpoint>(c.io, clock);
-      auto keys = pp::MlDsa::GenerateKeyPair();
+      auto keys = pp::crypto::MlDsa::GenerateKeyPair();
       if (!keys) {
         return false;
       }
