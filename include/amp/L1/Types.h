@@ -282,4 +282,30 @@ struct Message {
 using MessageHandler = std::function<void(const Message&)>;
 using PathChangeHandler = std::function<void(const IpEndpoint& from, const IpEndpoint& to)>;
 
+/**
+ * Traffic totals for one Endpoint since it was made (all its associations; no per-peer split).
+ * Read from any thread with `Endpoint::Stats()`, or a host's `MeshRuntime::DatagramStats()` (docs/HOST_API.md).
+ */
+struct EndpointStats {
+  uint64_t tx_datagrams = 0;
+  uint64_t tx_bytes = 0;
+  uint64_t rx_datagrams = 0;
+  uint64_t rx_bytes = 0;
+  /** Received datagrams dropped before any association took them (bad HMAC / decode, unknown). */
+  uint64_t rx_rejected = 0;
+  /** Reliable data packets sent (first sends only). */
+  uint64_t reliable_sent = 0;
+  uint64_t retransmits = 0;
+  /** Reliable packets given up after the retransmit cap (never acked). */
+  uint64_t reliable_lost = 0;
+  /** Round trips measured (Ack of a never-retransmitted Reliable packet — Karn) and their sum. */
+  uint64_t rtt_samples = 0;
+  uint64_t rtt_sum_ms = 0;
+  /**
+   * Receives that failed with an error other than "nothing ready" (the socket's, or the IO's own: no socket, a
+   * socket the poll saw hung up). Each is also handed to the receive error observer (SetReceiveErrorObserver).
+   */
+  uint64_t rx_errors = 0;
+};
+
 } // namespace pp::adp
