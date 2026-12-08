@@ -12,6 +12,7 @@
 #include "amp/L3/ChannelPolicy.h"
 #include "amp/L3/ChannelSession.h"
 #include "amp/link/LinkIdentity.h"
+#include "crypto/Types.h"
 #include "common/Lifetime.h"
 #include "common/SerialExecutor.h"
 
@@ -319,6 +320,40 @@ public:
   std::shared_ptr<ChannelSession> BindChannel(const DialKey& peer_key, uint32_t channel_id, ChannelPolicy policy,
                                               ChannelSession::FrameHandler on_frame,
                                               ChannelSession::ClosedCallback on_closed = {});
+  /**
+   * Bind a channel on the one link `link` names: what an inbound-channel handler uses (its ProtocolHandler is given the
+   * handle), since a channel is numbered per link and two links to one peer (direct and relayed) can carry the same
+   * number. Empty when that link is gone or has no mux.
+   */
+  std::shared_ptr<ChannelSession> BindChannel(LinkHandle link, uint32_t channel_id, ChannelPolicy policy,
+                                              ChannelSession::FrameHandler on_frame,
+                                              ChannelSession::ClosedCallback on_closed = {});
+  /** A channel's state on the one link `link` names; nullopt when that link is gone or has no mux. */
+  std::optional<ChannelState> GetChannelState(LinkHandle link, uint32_t channel_id);
+  /** The ML-DSA public key the peer on `link` proved in its handshake; empty when that link is gone. */
+  pp::crypto::ByteVector RemoteIdentity(LinkHandle link);
+
+  // What hosts used to reach through Links() and GetEndpoint() (docs/HOST_API.md, step 3b).
+
+  /**
+   * A gate on new inbound associations, asked on the io lane before any handshake work; false refuses the newcomer at
+   * once (its dialer takes it as a refusal). Empty: every newcomer goes on to the handshake. Any thread.
+   */
+  void SetInboundAdmission(std::function<bool()> admit);
+  /** Inbound associations the admission gate refused, since start. Any thread. */
+  uint64_t InboundRefusedByAdmission() const;
+  /** Links in the link table now. Any thread. */
+  size_t CountLinks() const;
+  /**
+   * Who is told our listen addresses in the capability offer: asked on the io lane with the remote PeerId (empty when
+   * not known); must be cheap and thread-safe. Empty: every peer.
+   */
+  using ListenAddrDisclosure = std::function<bool(const std::string& remote_peer_id)>;
+  void SetListenAddrDisclosure(ListenAddrDisclosure disclosure);
+  /** Whether this node takes inbound associations (a relay or a node does; one that only dials need not). */
+  void SetAcceptInbound(bool accept);
+  /** This node's socket traffic since it was made (datagrams, bytes, retransmits, round trips). Any thread. */
+  adp::EndpointStats DatagramStats() const;
   LinkSnapshotEx SnapshotByDialKey(const DialKey& key) const;
   LinkSnapshotEx SnapshotByPeerId(const std::string& peer_id, TransportClass prefer = TransportClass::Adp) const;
   PeerLinkSnapshot GetLinkSnapshot(const DialKey& peer_key) const;

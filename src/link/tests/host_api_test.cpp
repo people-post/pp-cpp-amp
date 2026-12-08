@@ -1,0 +1,199 @@
+#include "amp/L3/ChannelPolicy.h"
+#include "amp/link/MeshRuntime.h"
+#include "support/mesh_test_harness.h"
+
+#include <gtest/gtest.h>
+#include <sodium.h>
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+// The host API's return values (docs/HOST_API.md, step 3b): what a host used to reach through Links(), WithLiveLink,
+// FindLink, Mux() and GetEndpoint(), asked of MeshRuntime alone. Every test here uses MeshRuntime and nothing below it.
+
+namespace pbr::test {
+namespace {
+
+using pp::amp::ChannelState;
+using pp::amp::ControlJsonChannelPolicy;
+using pp::amp::LinkHandle;
+using pp::amp::PeerLinkManager;
+
+constexpr const char* kProtocol = "/test/host-api/1.0.0";
+
+std::unique_ptr<AmpMeshHarness> Harness() {
+  EXPECT_GE(sodium_init(), 0);
+  auto created = AmpMeshHarness::Create();
+  EXPECT_TRUE(created.isOk());
+  return std::move(created.value());
+}
+
+struct DialResult {
+  /** True connected, false refused or failed; nullopt when the dial had not finished within the budget. */
+  std::optional<bool> ok;
+  /** Virtual time it took (the budget when it did not finish). */
+  int64_t took_ms = 0;
+};
+
+/** A dials B, driving both and moving the virtual clock 10 ms a round, for at most `budget_ms` of virtual time. */
+DialResult Dial(AmpMeshHarness& h, const int64_t budget_ms = 9000) {
+  DialResult out;
+  if (!h.runtime_a->RegisterEndpoint("b", h.ma_b)) {
+    out.ok = false;
+    return out;
+  }
+  h.runtime_a->EnsureAssociation("b", [&](PeerLinkManager::LinkRoe r) { out.ok = static_cast<bool>(r); });
+  while (out.took_ms < budget_ms && !out.ok.has_value()) {
+    h.runtime_a->Drive();
+    h.runtime_b->Drive();
+    h.clock->Advance(10);
+    out.took_ms += 10;
+  }
+  return out;
+}
+
+void DriveBoth(AmpMeshHarness& h, const int rounds = 50) {
+  for (int i = 0; i < rounds; ++i) {
+    h.runtime_a->Drive();
+    h.runtime_b->Drive();
+  }
+}
+
+LinkHandle Stale(LinkHandle link) {
+  ++link.generation;
+  return link;
+}
+
+// DhtServer read the asker's key inside WithLiveLink; a host now asks for it by the link's handle.
+TEST(HostApiTest, RemoteIdentityIsTheKeyThePeerProvedAndNothingOnceTheLinkIsGone) {
+  auto h = Harness();
+  ASSERT_EQ(Dial(*h).ok, std::optional<bool>(true));
+  const auto link = h->runtime_a->PublishedLinkByDialKey("b");
+  ASSERT_TRUE(link.has_value());
+
+  EXPECT_EQ(h->runtime_a->RemoteIdentity(*link), h->bob.ml_dsa_public_key);
+  EXPECT_TRUE(h->runtime_a->RemoteIdentity(Stale(*link)).empty()) << "another generation of the link is not this one";
+
+  EXPECT_GT(h->runtime_a->RequestDropLink("b"), 0u);
+  DriveBoth(*h);
+  EXPECT_TRUE(h->runtime_a->RemoteIdentity(*link).empty()) << "a dropped link has no identity to give";
+}
+
+// An inbound-channel handler binds by the handle it is given (channels are numbered per link), and a channel's state
+// is asked of the runtime, not read off the link's mux.
+TEST(HostApiTest, AChannelBoundOnItsLinkCarriesDataAndReportsItsState) {
+  auto h = Harness();
+  std::shared_ptr<pp::amp::ChannelSession> served;
+  std::vector<uint8_t> received;
+  h->runtime_b->SetProtocolHandler(kProtocol, [&](LinkHandle link, const std::string&, uint32_t channel) {
+    served =
+        h->runtime_b->BindChannel(link, channel, ControlJsonChannelPolicy(), [&](pp::Roe<std::vector<uint8_t>> body) {
+          if (body) {
+            received = std::move(*body);
+          }
+          return true;
+        });
+  });
+  ASSERT_EQ(Dial(*h).ok, std::optional<bool>(true));
+
+  std::optional<uint32_t> channel;
+  h->runtime_a->OpenChannel("b", kProtocol, ControlJsonChannelPolicy(), [&](PeerLinkManager::ChannelRoe r) {
+    ASSERT_TRUE(r.isOk()) << r.error().message;
+    channel = r.value();
+  });
+  h->PumpUntil([&] { return channel.has_value(); });
+  ASSERT_TRUE(channel.has_value());
+  const auto link = h->runtime_a->PublishedLinkByDialKey("b");
+  ASSERT_TRUE(link.has_value());
+  h->PumpUntil([&] { return h->runtime_a->GetChannelState(*link, *channel) == ChannelState::Open; });
+  ASSERT_EQ(h->runtime_a->GetChannelState(*link, *channel), ChannelState::Open);
+  ASSERT_NE(served, nullptr) << "B's handler bound the channel by its link";
+
+  auto ours = h->runtime_a->BindChannel(*link, *channel, ControlJsonChannelPolicy(),
+                                        [](pp::Roe<std::vector<uint8_t>>) { return true; });
+  ASSERT_NE(ours, nullptr);
+  const std::vector<uint8_t> hello = {'h', 'i'};
+  ASSERT_TRUE(ours->EnqueueOutbound(hello));
+  h->PumpUntil([&] { return received == hello; });
+  EXPECT_EQ(received, hello);
+
+  EXPECT_EQ(h->runtime_a->GetChannelState(*link, 0xFFFFu), ChannelState::Closed) << "a channel the link never had";
+  EXPECT_FALSE(h->runtime_a->GetChannelState(Stale(*link), *channel).has_value()) << "no such link: no state";
+  EXPECT_EQ(h->runtime_a->BindChannel(Stale(*link), *channel, ControlJsonChannelPolicy(),
+                                      [](pp::Roe<std::vector<uint8_t>>) { return true; }),
+            nullptr);
+}
+
+// MeshHost set the gate and read its count through Links(); both are the runtime's now, with the link count.
+TEST(HostApiTest, TheAdmissionGateRefusesNewcomersAtOnceAndCountsThem) {
+  auto h = Harness();
+  EXPECT_EQ(h->runtime_b->CountLinks(), 0u);
+  h->runtime_b->SetInboundAdmission([] { return false; });
+  const DialResult refused = Dial(*h);
+  EXPECT_EQ(refused.ok, std::optional<bool>(false));
+  EXPECT_LT(refused.took_ms, 1000) << "refused at once, not at the dial timeout";
+  EXPECT_GE(h->runtime_b->InboundRefusedByAdmission(), 1u);
+  EXPECT_FALSE(h->runtime_a->IsConnected("b"));
+
+  h->runtime_b->SetInboundAdmission({}); // every newcomer goes on to the handshake
+  h->runtime_a->ClearDialBackoff("b");
+  EXPECT_EQ(Dial(*h).ok, std::optional<bool>(true));
+  EXPECT_GE(h->runtime_a->CountLinks(), 1u);
+  EXPECT_GE(h->runtime_b->CountLinks(), 1u);
+}
+
+// A relay or node turned accepting on through GetEndpoint(); a node that does not accept is not reached until it does.
+TEST(HostApiTest, ANodeThatTakesNoInboundAssociationsIsNotReachedUntilItDoes) {
+  auto h = Harness();
+  h->runtime_b->SetAcceptInbound(false);
+  EXPECT_NE(Dial(*h, 2000).ok, std::optional<bool>(true)) << "no answer from B";
+  EXPECT_FALSE(h->runtime_a->IsConnected("b"));
+  EXPECT_EQ(h->runtime_b->CountLinks(), 0u);
+
+  h->runtime_b->SetAcceptInbound(true);
+  h->runtime_a->ClearDialBackoff("b");
+  EXPECT_EQ(Dial(*h).ok, std::optional<bool>(true));
+}
+
+// MeshHost set who is told our listen addresses through Links(); the peer sees them in our capability offer or not.
+TEST(HostApiTest, ListenAddressesGoOnlyToPeersTheDisclosureRuleAllows) {
+  for (const bool tell_b : {false, true}) {
+    auto h = Harness();
+    h->runtime_a->SetLocalListenMultiaddrs({h->ma_a});
+    h->runtime_a->SetListenAddrDisclosure(
+        [&, tell_b](const std::string& remote_peer_id) { return tell_b && remote_peer_id == h->peer_id_b; });
+    std::optional<pp::amp::CapabilityPayload> seen_by_b;
+    h->runtime_b->SetCapabilityHandler(
+        [&](LinkHandle, const std::string&, const pp::amp::CapabilityPayload& remote) { seen_by_b = remote; });
+    ASSERT_EQ(Dial(*h).ok, std::optional<bool>(true));
+    h->PumpUntil([&] { return seen_by_b.has_value(); });
+    ASSERT_TRUE(seen_by_b.has_value());
+    EXPECT_EQ(seen_by_b->local_peer_id, h->peer_id_a);
+    if (tell_b) {
+      EXPECT_EQ(seen_by_b->listen_multiaddrs, std::vector<std::string>{h->ma_a});
+    } else {
+      EXPECT_TRUE(seen_by_b->listen_multiaddrs.empty()) << "a peer the rule leaves out is not told where we listen";
+    }
+  }
+}
+
+// pp-node's metrics read the socket's counters through GetEndpoint().Stats(); the runtime gives the same numbers.
+TEST(HostApiTest, DatagramStatsAreTheSocketsOwnCounters) {
+  auto h = Harness();
+  ASSERT_EQ(Dial(*h).ok, std::optional<bool>(true));
+  DriveBoth(*h);
+  const pp::adp::EndpointStats a = h->runtime_a->DatagramStats();
+  const pp::adp::EndpointStats b = h->runtime_b->DatagramStats();
+  EXPECT_GT(a.tx_datagrams, 0u);
+  EXPECT_GT(a.rx_datagrams, 0u);
+  EXPECT_GT(b.tx_datagrams, 0u);
+  EXPECT_GT(b.rx_datagrams, 0u);
+  EXPECT_EQ(a.tx_datagrams, h->ep_a->Stats().tx_datagrams);
+  EXPECT_EQ(b.rx_bytes, h->ep_b->Stats().rx_bytes);
+}
+
+} // namespace
+} // namespace pbr::test

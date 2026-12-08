@@ -1,6 +1,8 @@
 #include "amp/link/MeshRuntime.h"
 
+#include "amp/L3/ChannelMux.h"
 #include "amp/link/AdpMultiaddr.h"
+#include "amp/link/PeerLink.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -954,6 +956,56 @@ std::shared_ptr<ChannelSession> MeshRuntime::BindChannel(const DialKey& peer_key
                                                          ChannelSession::ClosedCallback on_closed) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   return links_.BindChannel(peer_key, channel_id, std::move(policy), std::move(on_frame), std::move(on_closed));
+}
+
+std::shared_ptr<ChannelSession> MeshRuntime::BindChannel(const LinkHandle link, const uint32_t channel_id,
+                                                         ChannelPolicy policy, ChannelSession::FrameHandler on_frame,
+                                                         ChannelSession::ClosedCallback on_closed) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  return links_.BindChannelOnLink(link, channel_id, std::move(policy), std::move(on_frame), std::move(on_closed));
+}
+
+std::optional<ChannelState> MeshRuntime::GetChannelState(const LinkHandle link, const uint32_t channel_id) {
+  std::optional<ChannelState> state;
+  (void)links_.WithLiveLink(link, [&](PeerLink& live) {
+    if (const ChannelMux* mux = live.Mux()) {
+      state = mux->State(channel_id);
+    }
+  });
+  return state;
+}
+
+pp::crypto::ByteVector MeshRuntime::RemoteIdentity(const LinkHandle link) {
+  pp::crypto::ByteVector key;
+  (void)links_.WithLiveLink(link, [&](PeerLink& live) { key = live.RemoteIdentityPublicKey(); });
+  return key;
+}
+
+void MeshRuntime::SetInboundAdmission(std::function<bool()> admit) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  links_.SetInboundAdmission(std::move(admit));
+}
+
+uint64_t MeshRuntime::InboundRefusedByAdmission() const {
+  return links_.InboundRefusedByAdmission();
+}
+
+size_t MeshRuntime::CountLinks() const {
+  return links_.CountLinks();
+}
+
+void MeshRuntime::SetListenAddrDisclosure(ListenAddrDisclosure disclosure) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  links_.SetListenAddrDisclosure(std::move(disclosure));
+}
+
+void MeshRuntime::SetAcceptInbound(const bool accept) {
+  IoLaneMutex::SetupScope setup;                           // setup or teardown: may wait off the lane (#816 step 5)
+  WithIoLock([&] { endpoint_.SetAcceptEnabled(accept); }); // the lane reads it on every new association
+}
+
+adp::EndpointStats MeshRuntime::DatagramStats() const {
+  return endpoint_.Stats();
 }
 
 LinkSnapshotEx MeshRuntime::SnapshotByDialKey(const DialKey& key) const {
