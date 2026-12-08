@@ -949,6 +949,16 @@ void MeshRuntime::WhenChannelOpenIn(const DialKey& peer_key, uint32_t channel_id
   links_.WhenChannelOpenIn(peer_key, channel_id, remaining, std::move(done));
 }
 
+void MeshRuntime::AwaitChannelOpen(const DialKey& peer_key, const uint32_t channel_id,
+                                   const std::chrono::milliseconds remaining, ChannelOpenCb done) {
+  links_.AwaitChannelOpen(peer_key, channel_id, remaining, std::move(done));
+}
+
+void MeshRuntime::AwaitChannelOpen(const LinkHandle link, const uint32_t channel_id,
+                                   const std::chrono::milliseconds remaining, ChannelOpenCb done) {
+  links_.AwaitChannelOpenOnLink(link, channel_id, remaining, std::move(done));
+}
+
 std::shared_ptr<ChannelSession> MeshRuntime::BindChannel(const DialKey& peer_key, uint32_t channel_id,
                                                          ChannelPolicy policy, ChannelSession::FrameHandler on_frame,
                                                          ChannelSession::ClosedCallback on_closed) {
@@ -1122,6 +1132,7 @@ void MeshRuntime::BurstDial(const std::vector<std::string>& multiaddrs, std::chr
   if (addrs.empty()) {
     BurstDialResult early;
     early.error = "no peer_addrs";
+    early.code = PeerLinkManager::Err::EndpointNotRegistered;
     settle(std::move(early), std::move(on_done), nullptr, nullptr);
     return;
   }
@@ -1133,6 +1144,7 @@ void MeshRuntime::BurstDial(const std::vector<std::string>& multiaddrs, std::chr
     std::vector<std::string> peer_ids;
     std::vector<std::string> multiaddrs;
     std::string last_error;
+    std::optional<PeerLinkManager::Err> last_code;
     BurstDialCb on_done;
   };
   auto state = std::make_shared<State>();
@@ -1184,6 +1196,7 @@ void MeshRuntime::BurstDial(const std::vector<std::string>& multiaddrs, std::chr
       }
       if (!result) {
         state->last_error = result.error().message;
+        state->last_code = result.error().GetCode();
       }
     });
   }
@@ -1191,6 +1204,7 @@ void MeshRuntime::BurstDial(const std::vector<std::string>& multiaddrs, std::chr
   if (state->keys.empty()) {
     BurstDialResult fail;
     fail.error = state->last_error.empty() ? "no peer_addrs" : state->last_error;
+    fail.code = state->last_code.value_or(PeerLinkManager::Err::EndpointNotRegistered);
     finish(std::move(fail));
     return;
   }
@@ -1201,6 +1215,7 @@ void MeshRuntime::BurstDial(const std::vector<std::string>& multiaddrs, std::chr
     }
     BurstDialResult fail;
     fail.error = state->last_error.empty() ? "punch burst window expired" : state->last_error;
+    fail.code = state->last_code.value_or(PeerLinkManager::Err::DialTimeout);
     if (!state->multiaddrs.empty()) {
       fail.dialed = state->multiaddrs.back();
     }

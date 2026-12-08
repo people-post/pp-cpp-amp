@@ -1887,7 +1887,8 @@ void PeerLinkManager::TickChannelOpenWaitersLocked(const int64_t now) {
       }
       const uint32_t ch = waiter.channel_id;
       bool open = false;
-      bool refused = waiter.link.valid() && !link; // the bound link is gone; its channel went with it
+      const bool link_gone = waiter.link.valid() && !link; // the bound link is gone; its channel went with it
+      bool refused = false;
       if (link && link->Mux() && link->Phase() == PeerLinkPhase::Connected && ch != 0) {
         const auto state = link->Mux()->State(ch);
         open = state == ChannelState::Open;
@@ -1895,13 +1896,19 @@ void PeerLinkManager::TickChannelOpenWaitersLocked(const int64_t now) {
         // it will not open, so fail now instead of at the deadline.
         refused = state == ChannelState::Closed;
       }
+      std::optional<ChannelOpenErr> outcome;
       if (open) {
+        outcome = ChannelOpenErr::Ok;
+      } else if (link_gone) {
+        outcome = ChannelOpenErr::LinkGone;
+      } else if (refused) {
+        outcome = ChannelOpenErr::Refused;
+      } else if (waiter.deadline_ms > 0 && now >= waiter.deadline_ms) {
+        outcome = ChannelOpenErr::Timeout;
+      }
+      if (outcome) {
         if (waiter.done) {
-          completions.push_back([done = std::move(waiter.done)]() mutable { done(true); });
-        }
-      } else if (refused || (waiter.deadline_ms > 0 && now >= waiter.deadline_ms)) {
-        if (waiter.done) {
-          completions.push_back([done = std::move(waiter.done)]() mutable { done(false); });
+          completions.push_back([done = std::move(waiter.done), how = *outcome]() mutable { done(how); });
         }
       } else {
         remaining.push_back(std::move(waiter));
@@ -2432,17 +2439,69 @@ void PeerLinkManager::WhenChannelOpen(const DialKey& peer_key, uint32_t channel_
   // when converting from a steady_clock wall deadline — never pass steady epoch ms here.
   // Pin to the link the key resolves to now — the one OpenChannel just used. Re-resolving each
   // Tick could move to another link to the peer (a direct link landing) and poll the wrong mux.
-  LinkHandle pinned;
-  if (const auto* live = ResolveConnectedLink(peer_key)) {
-    pinned = live->Handle();
-  }
-  channel_open_waiters_.push_back(ChannelOpenWaiter{peer_key, pinned, channel_id, deadline_ms, std::move(done)});
+  channel_open_waiters_.push_back(ChannelOpenWaiter{peer_key, PinChannelOpenLinkLocked(peer_key), channel_id,
+                                                    deadline_ms, BoolChannelOpenDone(std::move(done))});
 }
 
 void PeerLinkManager::WhenChannelOpenOnLink(const LinkHandle link, const uint32_t channel_id, const int64_t deadline_ms,
                                             std::function<void(bool ok)> done) {
   std::lock_guard lock(strand_mu_);
-  channel_open_waiters_.push_back(ChannelOpenWaiter{{}, link, channel_id, deadline_ms, std::move(done)});
+  channel_open_waiters_.push_back(
+      ChannelOpenWaiter{{}, link, channel_id, deadline_ms, BoolChannelOpenDone(std::move(done))});
+}
+
+void PeerLinkManager::AwaitChannelOpen(const DialKey& peer_key, const uint32_t channel_id,
+                                       const std::chrono::milliseconds remaining, ChannelOpenCb done) {
+  const int64_t deadline_ms = endpoint_.GetClock().NowMs() + std::max<int64_t>(remaining.count(), 0);
+  std::lock_guard lock(strand_mu_);
+  channel_open_waiters_.push_back(ChannelOpenWaiter{peer_key, PinChannelOpenLinkLocked(peer_key), channel_id,
+                                                    deadline_ms, CodedChannelOpenDone(channel_id, std::move(done))});
+}
+
+void PeerLinkManager::AwaitChannelOpenOnLink(const LinkHandle link, const uint32_t channel_id,
+                                             const std::chrono::milliseconds remaining, ChannelOpenCb done) {
+  const int64_t deadline_ms = endpoint_.GetClock().NowMs() + std::max<int64_t>(remaining.count(), 0);
+  std::lock_guard lock(strand_mu_);
+  channel_open_waiters_.push_back(
+      ChannelOpenWaiter{{}, link, channel_id, deadline_ms, CodedChannelOpenDone(channel_id, std::move(done))});
+}
+
+LinkHandle PeerLinkManager::PinChannelOpenLinkLocked(const DialKey& peer_key) {
+  if (const auto* live = ResolveConnectedLink(peer_key)) {
+    return live->Handle();
+  }
+  return {};
+}
+
+std::function<void(ChannelOpenErr)> PeerLinkManager::CodedChannelOpenDone(const uint32_t channel_id,
+                                                                          ChannelOpenCb done) {
+  return [channel_id, done = std::move(done)](const ChannelOpenErr outcome) {
+    if (!done) {
+      return;
+    }
+    switch (outcome) {
+      case ChannelOpenErr::Ok:
+        done(ChannelOpenRoe(channel_id));
+        return;
+      case ChannelOpenErr::Refused:
+        done(CodedFailure<ChannelOpenErr>::Of(outcome, "amp link manager: the peer refused the channel or ended it"));
+        return;
+      case ChannelOpenErr::LinkGone:
+        done(CodedFailure<ChannelOpenErr>::Of(outcome, "amp link manager: the channel's link is gone"));
+        return;
+      case ChannelOpenErr::Timeout:
+        done(CodedFailure<ChannelOpenErr>::Of(outcome, "amp link manager: the channel did not open in time"));
+        return;
+    }
+  };
+}
+
+std::function<void(ChannelOpenErr)> PeerLinkManager::BoolChannelOpenDone(std::function<void(bool)> done) {
+  return [done = std::move(done)](const ChannelOpenErr outcome) {
+    if (done) {
+      done(outcome == ChannelOpenErr::Ok);
+    }
+  };
 }
 
 void PeerLinkManager::WhenChannelOpenIn(const DialKey& peer_key, uint32_t channel_id,

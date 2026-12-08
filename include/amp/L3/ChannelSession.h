@@ -1,5 +1,7 @@
 #pragma once
 
+#include "common/CodedFailure.h"
+
 #include "amp/L3/ChannelMux.h"
 #include "amp/L3/ChannelPolicy.h"
 
@@ -43,6 +45,11 @@ public:
    * it. False once the session is closed; a write that fails closes it.
    */
   bool EnqueueOutbound(std::vector<uint8_t> body);
+  /**
+   * EnqueueOutbound with a coded result (ChannelSendErr): Closed when the session was closed already; TooLarge or Failed
+   * when the write failed, which closes the session as EnqueueOutbound does. EnqueueOutbound's bool form leaves at v8.
+   */
+  pp::CodedRoe<void, ChannelSendErr> Send(std::vector<uint8_t> body);
 
   /**
    * Once a session is closed — Close, CloseQuiet, Reset, the peer's CLOSE / RESET, a read

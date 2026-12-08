@@ -61,9 +61,19 @@ pp-cpp-core (`NodeMeshServices`). Each moves in its own CR031 step, while still 
 
 ## The rest of step 3
 
-- **3c, one coded result:** open, send and close report a code a program can switch on (`ChannelRoe` for open, a coded
-  send result, an enum plus the RESET code on close); `BurstDialResult` carries a dial's coded failure; one
-  `CodedFailure` with a layer category. Added beside today's forms, which leave at v8.
+- **3c, one coded result** (built; additions only — the old forms leave at v8):
+
+  | What | New | Old form |
+  |---|---|---|
+  | A channel opening | `MeshRuntime::AwaitChannelOpen` (by dial key or link handle): the channel's id, or `ChannelOpenErr` `Refused` / `LinkGone` / `Timeout` (`link/Types.h`) | `WhenChannelOpen` / `WhenChannelOpenIn` (bool) |
+  | A send | `ChannelSession::Send`: `ChannelSendErr` `Closed` / `TooLarge` / `Failed` (`L3/Types.h`); a failed write still closes the session | `EnqueueOutbound` (bool) |
+  | A channel's end | `DescribeChannelEnd(reason)` → `ChannelEnd`: a `ChannelEndReason` and, for a peer's RESET, its code (`L3/Types.h`); the reason strings stay the log names | Matching the strings; the closed callback switches to `ChannelEnd` at v8 |
+  | A burst dial | `BurstDialResult::code`: a dial's `PeerLinkManager::Err` (no address: `EndpointNotRegistered`; the window ran out: `DialTimeout`; else the last dial's) | `BurstDialResult::error` (text, stays) |
+  | A coded failure | `pp::adp::CodedFailure` / `pp::amp::CodedFailure` (and `CodedRoe`) are aliases of pp-cpp-common's `pp::CodedFailure`: one type everywhere. pp-cpp-amp now pins pp-cpp-common v1.8.0 | Two copies of the same template |
+
+  `PeerLinkManager::Err` gains no value: pp-cpp-mesh switches on it exhaustively, so a new one would break its build on
+  a minor. The new results have enums of their own. A layer category on `pp::CodedFailure` (so a wrapped error's layer
+  is not only in its bracketed text) needs a pp-cpp-common change and is left for later.
 - **3d, the budgets:** pre-session garbage per source and association (A-ADV-01), channel opens per peer (A-ADV-05),
   rekeys per peer (A-ADV-07), configured in `PeerLinkConfig`. **Built but off by default** in v7.x: pp-cpp-mesh's role
   presets (phone, desktop, serving node; CR031 step 4) turn them on; on by default at v8.
