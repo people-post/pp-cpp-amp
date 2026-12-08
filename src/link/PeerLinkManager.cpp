@@ -60,6 +60,7 @@ PeerLinkManager::PeerLinkManager(adp::Endpoint& endpoint, MshIdentity local_iden
       book_(std::move(config)),
       strand_mu_(owned_mu_) {
   endpoint_.SetTuning(book_.Config().adp);
+  endpoint_.SetPreSessionBudget(book_.Config().budgets.pre_session);
   endpoint_.SetAcceptKey(PreSessionPeerKey());
   InstallAcceptHandler();
 }
@@ -72,6 +73,7 @@ PeerLinkManager::PeerLinkManager(adp::Endpoint& endpoint, MshIdentity local_iden
       book_(std::move(config)),
       strand_mu_(strand_mu) {
   endpoint_.SetTuning(book_.Config().adp);
+  endpoint_.SetPreSessionBudget(book_.Config().budgets.pre_session);
   endpoint_.SetAcceptKey(PreSessionPeerKey());
   InstallAcceptHandler();
 }
@@ -471,10 +473,26 @@ size_t PeerLinkManager::CountConnectedLinksForPeerId(const std::string& peer_id)
   return n;
 }
 
+PeerLinkBudgetStats PeerLinkManager::BudgetStats() const {
+  const auto datagrams = endpoint_.Stats();
+  PeerLinkBudgetStats stats;
+  stats.over_source = datagrams.rx_over_source_budget;
+  stats.over_association = datagrams.rx_over_association_budget;
+  stats.opens_refused = opens_over_budget_.load(std::memory_order_relaxed);
+  stats.rekeys_held = rekeys_held_.load(std::memory_order_relaxed);
+  stats.rekey_acks_ignored = rekey_acks_ignored_.load(std::memory_order_relaxed);
+  return stats;
+}
+
 bool PeerLinkManager::OnLinkEstablished(PeerLink& link) {
+  const auto& budgets = book_.Config().budgets;
   if (auto* mux = link.Mux()) {
     mux->SetTuning(book_.Config().mux);
+    mux->SetOpenBudget(budgets.opens, [this] { opens_over_budget_.fetch_add(1, std::memory_order_relaxed); });
   }
+  link.SetRekeyBudget(
+      budgets.min_rekey_interval.count(), [this] { rekeys_held_.fetch_add(1, std::memory_order_relaxed); },
+      [this] { rekey_acks_ignored_.fetch_add(1, std::memory_order_relaxed); });
   std::lock_guard lock(strand_mu_);
   // Punched: our burst dial won (ephemeral burst key), or the peer's punch reached us while we were
   // bursting toward it (simultaneous open). Read before adopt may rekey the link.
@@ -1735,6 +1753,7 @@ void PeerLinkManager::SweepLinksLocked(const int64_t now) {
 
   std::vector<std::pair<LinkHandle, LinkDropReason>> evict;
   table_.ForEach([&](PeerLink& link) {
+    link.TickHeldRekey(now);
     if (auto* mux = link.Mux()) {
       // Sweeps stale FRAG partial-assembly state (Adv08 / N12) — production code never called
       // this before, so partials only ever left via a completed assembly.
@@ -1815,6 +1834,9 @@ int64_t PeerLinkManager::ComputeSweepDueLocked(const int64_t now) {
       if (const auto mux_due = mux->NextTickDueMs(now)) {
         note(*mux_due);
       }
+    }
+    if (const auto held = link.HeldRekeyDueMs()) {
+      note(*held);
     }
     if (link.IsCarrierBacked()) {
       if (link.Carrier() && link.Carrier()->IsClosed() && phase != PeerLinkPhase::Handshaking &&

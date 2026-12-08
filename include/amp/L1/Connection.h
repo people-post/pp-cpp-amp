@@ -231,6 +231,8 @@ private:
   AssocId id_{};
   HmacBinder binder_;
   std::shared_ptr<const IPacketProtection> protection_;
+  /** Plain datagrams taken before protection_ (PreSessionBudget::per_association). */
+  uint32_t plain_rx_before_keys_ = 0;
   /** Set by the first UpgradeBinder: the key the handshake's packets went out under. */
   std::optional<PeerKey> pre_upgrade_key_;
   IpEndpoint peer_{};

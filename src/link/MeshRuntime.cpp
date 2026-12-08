@@ -1000,6 +1000,10 @@ uint64_t MeshRuntime::InboundRefusedByAdmission() const {
   return links_.InboundRefusedByAdmission();
 }
 
+PeerLinkBudgetStats MeshRuntime::BudgetStats() const {
+  return links_.BudgetStats();
+}
+
 size_t MeshRuntime::CountLinks() const {
   return links_.CountLinks();
 }

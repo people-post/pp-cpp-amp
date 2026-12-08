@@ -165,6 +165,29 @@ void ChannelMux::SetTransportCredits(TransportCredits credits) {
   transport_credits_ = std::move(credits);
 }
 
+void ChannelMux::SetOpenBudget(const OpenBudget& budget, std::function<void()> on_over_budget) {
+  open_budget_ = budget;
+  on_open_over_budget_ = std::move(on_over_budget);
+  opens_in_window_ = 0;
+  open_window_ms_ = now_ms_();
+}
+
+bool ChannelMux::TakeOpenBudget() {
+  if (open_budget_.per_window == 0) {
+    return true;
+  }
+  const int64_t now = now_ms_();
+  if (now - open_window_ms_ >= open_budget_.window_ms) {
+    open_window_ms_ = now;
+    opens_in_window_ = 0;
+  }
+  if (opens_in_window_ >= open_budget_.per_window) {
+    return false;
+  }
+  ++opens_in_window_;
+  return true;
+}
+
 void ChannelMux::SetClock(std::function<int64_t()> now_ms) {
   now_ms_ = std::move(now_ms);
 }
@@ -434,6 +457,13 @@ Roe<void> ChannelMux::HandleOpen(ChannelFrame frame) {
     if (remote_id_is_odd == we_use_odd) {
       return RefuseOpen(frame, kOpenAckBadIdParity);
     }
+  }
+  if (frame.header.channel_id != kCapabilityChannelId && !TakeOpenBudget()) {
+    ++opens_over_budget_;
+    if (on_open_over_budget_) {
+      on_open_over_budget_();
+    }
+    return RefuseOpen(frame, kOpenAckTooManyChannels);
   }
   if (channels_.size() >= tuning_.max_concurrent_channels) {
     return RefuseOpen(frame, kOpenAckTooManyChannels);

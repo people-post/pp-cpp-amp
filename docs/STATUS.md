@@ -17,9 +17,7 @@ under [testing/](testing/TEST_MATRIX.md) except the rows below.
 | Item | What | From |
 |------|------|------|
 | **A-INT-10** (stretch) | An integration test of the handshake under loss: an MSH chunk lost and resent by ADP's reliable delivery. The fault matrix still starts its faults after the handshake ([FAULT_CASES](FAULT_CASES.md)) | [TEST_MATRIX](testing/TEST_MATRIX.md#failure-propagation-matrix); pp-browser CURRENT_STATE § Next 4 |
-| **A-ADV-01** pre-decrypt rate limit | Drop obvious pre-session garbage before the ML-KEM work, with per-source-IP and per-association counters: "required for production UDP" ([AMP-SESSION § Rate limiting](contracts/AMP-SESSION.md#rate-limiting-pre-decrypt)) | [TEST_MATRIX](testing/TEST_MATRIX.md#adversarial-sender-matrix-track-a-adv) |
-| **A-ADV-05** OPEN flood | A peer opening channels without end | [TEST_MATRIX](testing/TEST_MATRIX.md#adversarial-sender-matrix-track-a-adv) |
-| **A-ADV-07** rekey spam | A peer asking for rekeys without end | [TEST_MATRIX](testing/TEST_MATRIX.md#adversarial-sender-matrix-track-a-adv) |
+| **Budgets on by default** (v8) | A-ADV-01/05/07 are built ([HOST_API](HOST_API.md) 3d) but off in v7.x; pp-cpp-mesh's role presets turn them on first (CR031 step 4), then v8 makes them the default | [HOST_API](HOST_API.md); pp-dude CR031 |
 
 ## Left open by a decision (not planned)
 

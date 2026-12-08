@@ -32,9 +32,9 @@ Rekey receive path uses a **grace window ≤ 1 s** for the previous epoch ([AMP-
 | A-ADV-04 | Handshake `dial_timeout` enforced | `AmpIntegrationTest.AdversarialDialTimeoutAdv04` | done |
 | A-ADV-06 | Sealed AEAD garbage flood post-establish | `AmpIntegrationTest.AdversarialSealedGarbageFloodAdv06` | done |
 | A-ADV-08 | FRAG partial assembly bomb | `AmpIntegrationTest.AdversarialFragPartialBombAdv08` | done |
-| A-ADV-01 | Pre-decrypt rate limit | — | deferred |
-| A-ADV-05 | OPEN flood | — | deferred |
-| A-ADV-07 | Rekey spam | — | deferred |
+| A-ADV-01 | Pre-decrypt rate limit (per source, per association; budget off by default in v7.x) | `AmpIntegrationTest.AdversarialPreSessionFloodAdv01`, `PreSessionBudgetTest.*` | done |
+| A-ADV-05 | OPEN flood (budget off by default in v7.x) | `AmpIntegrationTest.AdversarialOpenFloodAdv05` | done |
+| A-ADV-07 | Rekey spam (budget off by default in v7.x) | `AmpIntegrationTest.AdversarialRekeySpamAdv07`, `AmpIntegrationTest.ARekeySoonerThanThePeersIntervalCompletesLateAdv07`, `AmpIntegrationTest.ARekeyAckNobodyAskedForIsIgnoredAdv07` | done |
 
 ## Session control wire (ch0)
 

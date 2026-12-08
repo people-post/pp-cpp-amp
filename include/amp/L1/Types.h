@@ -115,6 +115,27 @@ struct AdpTuning {
   /** A cold (no keepalive) connection silent this long is dead. */
   int64_t alive_timeout_ms = kAliveTimeoutMs;
 };
+/**
+ * Pre-session budget (A-ADV-01, docs/HOST_API.md "Budgets"): what an Endpoint takes from senders it has no keys for,
+ * before the handshake's ML-KEM work. Anyone can make a pre-session packet (its HMAC key is public), so these are the
+ * limits on strangers. Zero is no limit: off unless a host sets one (pp-cpp-mesh's role presets do; on at v8).
+ */
+struct PreSessionBudget {
+  /**
+   * Datagrams naming no association that one source may send per window (each may start one). A source is an IPv4
+   * address, or an IPv6 /64 (one host holds a whole /64); its ports do not count. 0: no limit.
+   */
+  uint32_t per_source = 0;
+  /** Sources counted in one window; datagrams from any further source wait for the next window. */
+  size_t max_sources = 4096;
+  int64_t window_ms = 1000;
+  /**
+   * Plain (pre-key) datagrams one association takes before it has keys. A handshake needs a few dozen; beyond the
+   * budget its datagrams are dropped unread and the handshake ends at its deadline. 0: no limit.
+   */
+  uint32_t per_association = 0;
+};
+
 /** Endpoint::Pump's default per-call datagram budget — see its doc comment. */
 inline constexpr size_t kDefaultPumpBudget = 256;
 
@@ -306,6 +327,9 @@ struct EndpointStats {
    * socket the poll saw hung up). Each is also handed to the receive error observer (SetReceiveErrorObserver).
    */
   uint64_t rx_errors = 0;
+  /** Datagrams dropped by the pre-session budget (PreSessionBudget): over a source's, or over an association's. */
+  uint64_t rx_over_source_budget = 0;
+  uint64_t rx_over_association_budget = 0;
 };
 
 } // namespace pp::adp

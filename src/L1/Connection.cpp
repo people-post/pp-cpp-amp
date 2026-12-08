@@ -469,6 +469,15 @@ void Connection::HandleDatagram(const IpEndpoint& from, std::span<const uint8_t>
     HandleAuthenticated(*opened, from, now_ms);
     return;
   }
+  if (!Sealing()) {
+    // A stranger's packet (the pre-session HMAC key is public): an association takes only so many (A-ADV-01).
+    const uint32_t budget = endpoint_->GetPreSessionBudget().per_association;
+    if (budget != 0 && plain_rx_before_keys_ >= budget) {
+      endpoint_->NoteOverAssociationBudget();
+      return;
+    }
+    ++plain_rx_before_keys_;
+  }
   if (!binder_.Verify(datagram)) {
     if (pre_upgrade_key_ && HmacBinder(*pre_upgrade_key_).Verify(datagram)) {
       if (auto decoded = WireCodec::Decode(datagram)) {

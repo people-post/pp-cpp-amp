@@ -130,6 +130,8 @@ Responder sends **Ack at the current epoch**, then both sides call `ApplyRekey`.
 
 **Invariant:** channels stay open across rekey; only keys and `session_epoch` change. After the grace window, stale epochs fail closed.
 
+**Rekey budget** (optional, local; `PeerLinkConfig::budgets.min_rekey_interval`): a responder may hold a request that comes sooner than its interval since the last rekey, and answer it when the interval ends; requests for the same epoch meanwhile come to one rekey. The asker sees a late Ack, never a refusal (no wire change). With the budget on, an Ack for an epoch this side did not request is ignored.
+
 ## Path migrate interaction
 
 L1 `SetPeerEndpoint` does **not** reset Session. Session keys and `session_epoch` are keyed by `(local_peer_id, remote_peer_id, assoc_id)`, not UDP 4-tuple.
@@ -137,6 +139,8 @@ L1 `SetPeerEndpoint` does **not** reset Session. Session keys and `session_epoch
 ## Rate limiting (pre-decrypt)
 
 Endpoint should drop obviously invalid pre-session garbage before expensive ML-KEM work. Per-source-IP and per-assoc counters — implementation detail; required for production UDP.
+
+Built as `PeerLinkConfig::budgets.pre_session` (pp-cpp-amp v7.1; off by default until v8, see [TUNING](../TUNING.md#budgets-peerlinkconfigbudgets)): datagrams naming no association are counted per source (an IPv4 address, an IPv6 /64) per window, before the HMAC; an association's plain datagrams before keys are counted per association. Over either, dropped unread.
 
 ## Session vs Association lifecycle
 

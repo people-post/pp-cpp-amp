@@ -107,6 +107,9 @@ public:
    * wire one, or its accept handler is slow to reject, conns_ cannot grow without bound.
    */
   void SetMaxAcceptedConnections(size_t max) { max_accepted_conns_ = max; }
+  /** What strangers may send before a handshake (A-ADV-01). Off by default; set before traffic starts. */
+  void SetPreSessionBudget(const PreSessionBudget& budget) { pre_session_budget_ = budget; }
+  const PreSessionBudget& GetPreSessionBudget() const { return pre_session_budget_; }
 
   /** Traffic totals so far. Any thread. */
   EndpointStats Stats() const;
@@ -122,6 +125,10 @@ public:
   void NoteRetransmit() { retransmits_.fetch_add(1, std::memory_order_relaxed); }
   void NoteReliableLost() { reliable_lost_.fetch_add(1, std::memory_order_relaxed); }
   void NoteRejected() { rx_rejected_.fetch_add(1, std::memory_order_relaxed); }
+  void NoteOverAssociationBudget() {
+    rx_rejected_.fetch_add(1, std::memory_order_relaxed);
+    rx_over_association_budget_.fetch_add(1, std::memory_order_relaxed);
+  }
   void NoteRttSample(int64_t rtt_ms);
 
 private:
@@ -130,6 +137,9 @@ private:
   void HandleForeignVersion(const IpEndpoint& from, std::span<const uint8_t> datagram);
   /** Rate-limited (kVersionNegotiationPerSecond); never more bytes than the datagram it answers. */
   void ReplyVersionNegotiation(const IpEndpoint& from, std::span<const uint8_t> datagram);
+
+  /** Count a datagram naming no association against its source's budget; false: over it (A-ADV-01). */
+  bool TakeSourceBudget(const IpEndpoint& from, int64_t now_ms);
 
   /** Send queued datagrams `order[first, last)` (one peer, in order) as GSO runs. */
   void SendRuns(const std::vector<size_t>& order, size_t first, size_t last);
@@ -158,6 +168,10 @@ private:
   size_t max_accepted_conns_ = 4096;
   int64_t negotiation_window_ms_ = 0;
   int negotiation_sent_in_window_ = 0;
+  PreSessionBudget pre_session_budget_{};
+  /** This window's datagrams naming no association, by source (TakeSourceBudget). */
+  std::unordered_map<IpEndpoint, uint32_t, IpEndpointHash> source_counts_;
+  int64_t source_window_ms_ = 0;
 
   std::atomic<uint64_t> tx_datagrams_{0};
   std::atomic<uint64_t> tx_bytes_{0};
@@ -170,6 +184,8 @@ private:
   std::atomic<uint64_t> rtt_samples_{0};
   std::atomic<uint64_t> rtt_sum_ms_{0};
   std::atomic<uint64_t> rx_errors_{0};
+  std::atomic<uint64_t> rx_over_source_budget_{0};
+  std::atomic<uint64_t> rx_over_association_budget_{0};
   RttObserver rtt_observer_;
   AdpTuning tuning_{};
 };

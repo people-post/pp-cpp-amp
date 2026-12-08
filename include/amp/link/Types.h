@@ -61,6 +61,34 @@ struct PeerLinkSnapshot {
   std::string multiaddr;
 };
 
+/**
+ * What a stranger or a peer may make this node do (docs/HOST_API.md "Budgets"). Built but off by default in v7.x:
+ * pp-cpp-mesh's role presets turn them on, and v8 does by default. What each refused is in BudgetStats.
+ */
+struct PeerLinkBudgets {
+  /** A-ADV-01: strangers' datagrams before any handshake, per source and per association. */
+  adp::PreSessionBudget pre_session;
+  /** A-ADV-05: a peer's channel opens. */
+  OpenBudget opens;
+  /**
+   * A-ADV-07: a peer's rekey requests are answered at most once per this long; one sooner waits until then (its
+   * asker's rekey completes late, never fails). With it on, a rekey ack nobody here asked for is ignored. 0: no limit.
+   */
+  std::chrono::milliseconds min_rekey_interval{0};
+};
+
+/** What the budgets (PeerLinkBudgets) turned away, since start. */
+struct PeerLinkBudgetStats {
+  /** Datagrams over a source's pre-session budget, or over an association's. */
+  uint64_t over_source = 0;
+  uint64_t over_association = 0;
+  /** Channel opens refused over a peer's open budget. */
+  uint64_t opens_refused = 0;
+  /** Peer rekey requests held for the rekey interval, and rekey acks nobody asked for. */
+  uint64_t rekeys_held = 0;
+  uint64_t rekey_acks_ignored = 0;
+};
+
 struct PeerLinkConfig {
   size_t max_links = 48;
   /**
@@ -101,6 +129,8 @@ struct PeerLinkConfig {
   adp::AdpTuning adp;
   /** Channel-mux tuning for every link (docs/TUNING.md). */
   MuxTuning mux;
+  /** Limits on strangers and peers (A-ADV-01/05/07); all off by default in v7.x. */
+  PeerLinkBudgets budgets;
 };
 
 /**

@@ -177,6 +177,15 @@ public:
   LinkRoe SendProbe(int64_t now_ms);
 
   void RequestSessionRekey(std::function<void(Roe<void>)> on_complete);
+  /**
+   * Answer the peer's rekey requests at most once per `min_interval_ms` (A-ADV-07); one sooner is held until then.
+   * `on_held` is told of each request held, `on_ack_ignored` of each ack nobody here asked for. 0: no limit.
+   */
+  void SetRekeyBudget(int64_t min_interval_ms, std::function<void()> on_held, std::function<void()> on_ack_ignored);
+  /** When a held rekey request is answered (the sweep's deadline); std::nullopt when none is held. */
+  std::optional<int64_t> HeldRekeyDueMs() const;
+  /** Answer a held rekey request once its interval has passed (the sweep). */
+  void TickHeldRekey(int64_t now_ms);
   void HandleSessionControl(std::span<const uint8_t> payload);
 
   /** Carrier-backed: resend unacked reliable-lane frames (Tick). */
@@ -330,6 +339,16 @@ private:
   size_t msh_chunk_bytes_ = 0;
 
   std::function<void(Roe<void>)> rekey_cb_;
+  /** Ack the peer's rekey request to `target_epoch` and apply it. */
+  void AnswerRekeyRequest(uint32_t target_epoch, int64_t now_ms);
+  /** The rekey budget (SetRekeyBudget): its interval, the last rekey applied, a request held for it. */
+  int64_t min_rekey_interval_ms_ = 0;
+  std::optional<int64_t> last_rekey_ms_;
+  std::optional<uint32_t> held_rekey_epoch_;
+  /** The epoch our own request asked for, until its ack (an ack for no request is ignored under the budget). */
+  std::optional<uint32_t> requested_rekey_epoch_;
+  std::function<void()> on_rekey_held_;
+  std::function<void()> on_rekey_ack_ignored_;
   int64_t handshake_started_ms_ = 0;
   Roe<std::optional<std::vector<uint8_t>>> PushMshChunk(MshMessageType type, uint16_t index, uint16_t count,
                                                         std::span<const uint8_t> chunk);
