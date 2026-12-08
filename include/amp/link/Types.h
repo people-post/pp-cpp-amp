@@ -1,6 +1,7 @@
 #pragma once
 
 #include "amp/L3/ChannelMux.h"
+#include "amp/link/CodedFailure.h"
 
 #include "amp/L1/Types.h"
 #include "amp/L2/Types.h"
@@ -108,5 +109,19 @@ struct PeerLinkConfig {
  * refuses an invalid config; call it directly when building PeerLinkManager by hand.
  */
 Roe<void> ValidatePeerLinkConfig(const PeerLinkConfig& config);
+
+/** Why waiting for a channel to open ended without it (MeshRuntime::AwaitChannelOpen; docs/HOST_API.md). */
+enum class ChannelOpenErr : int32_t {
+  Ok = 0,
+  /** The peer refused the open (no handler for the protocol, or another refusal) or the channel ended before it opened. */
+  Refused,
+  /** The link the channel was opened on is gone, and the channel with it. */
+  LinkGone,
+  /** The time ran out before the channel opened. */
+  Timeout,
+};
+/** The channel's id once it is open, or why it did not open. */
+using ChannelOpenRoe = CodedRoe<uint32_t, ChannelOpenErr>;
+using ChannelOpenCb = std::function<void(ChannelOpenRoe)>;
 
 } // namespace pp::amp

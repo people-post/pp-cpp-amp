@@ -70,6 +70,46 @@ const char* ChannelMux::PeerResetReason(const uint32_t code) {
   return it->second.c_str();
 }
 
+ChannelEnd DescribeChannelEnd(const char* reason) {
+  ChannelEnd end;
+  if (!reason) {
+    return end;
+  }
+  const std::string_view text(reason);
+  if (const auto code = ChannelMux::PeerResetCode(reason)) {
+    end.reason = ChannelEndReason::PeerReset;
+    end.reset_code = code;
+    return end;
+  }
+  if (text == kPeerResetCodeOther) {
+    end.reason = ChannelEndReason::PeerReset; // a code past the ones the reason table keeps: no code to give
+    return end;
+  }
+  static constexpr struct {
+    std::string_view text;
+    ChannelEndReason reason;
+  } kReasons[] = {
+      {"close", ChannelEndReason::Closed},
+      {"reset", ChannelEndReason::Reset},
+      {"peer_close", ChannelEndReason::PeerClosed},
+      {"open rejected", ChannelEndReason::OpenRefused},
+      {ChannelMux::kOpenRejectedNoHandler, ChannelEndReason::OpenRefusedNoHandler},
+      {ChannelMux::kReadTimeoutReason, ChannelEndReason::ReadTimeout},
+      {ChannelMux::kBadMessageReason, ChannelEndReason::BadMessage},
+      {ChannelMux::kUnknownFrameTypeReason, ChannelEndReason::UnknownFrameType},
+      {"write_failed", ChannelEndReason::WriteFailed},
+      {ChannelMux::kLinkDroppedReason, ChannelEndReason::LinkDropped},
+      {ChannelMux::kMuxDestroyedReason, ChannelEndReason::MuxDestroyed},
+  };
+  for (const auto& known : kReasons) {
+    if (text == known.text) {
+      end.reason = known.reason;
+      return end;
+    }
+  }
+  return end;
+}
+
 std::optional<uint32_t> ChannelMux::PeerResetCode(const char* reason) {
   if (!reason) {
     return std::nullopt;

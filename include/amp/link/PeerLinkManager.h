@@ -227,6 +227,15 @@ public:
   void WhenChannelOpenOnLink(LinkHandle link, uint32_t channel_id, int64_t deadline_ms,
                              std::function<void(bool ok)> done);
   /**
+   * WhenChannelOpenIn with a coded result: the channel's id once it is open, or why not — the peer refused it, the link
+   * it was opened on is gone, or `remaining` ran out (ChannelOpenErr). The bool forms leave at v8.
+   */
+  void AwaitChannelOpen(const DialKey& peer_key, uint32_t channel_id, std::chrono::milliseconds remaining,
+                        ChannelOpenCb done);
+  /** WhenChannelOpenOnLink with a coded result (AwaitChannelOpen). */
+  void AwaitChannelOpenOnLink(LinkHandle link, uint32_t channel_id, std::chrono::milliseconds remaining,
+                              ChannelOpenCb done);
+  /**
    * Bind ChannelSession under strand lock; returns empty if link/mux missing.
    * `peer_key` may be a dial alias or authenticated PeerId.
    */
@@ -512,8 +521,15 @@ private:
     LinkHandle link;
     uint32_t channel_id = 0;
     int64_t deadline_ms = 0;
-    std::function<void(bool)> done;
+    /** Told how the wait ended (Ok: the channel is open). */
+    std::function<void(ChannelOpenErr)> done;
   };
+  /** The key's live link now (pinned: re-resolving each tick could poll another link's mux), or none. */
+  LinkHandle PinChannelOpenLinkLocked(const DialKey& peer_key);
+  /** A ChannelOpenCb as a waiter's `done`. */
+  static std::function<void(ChannelOpenErr)> CodedChannelOpenDone(uint32_t channel_id, ChannelOpenCb done);
+  /** A bool callback as a waiter's `done` (the forms that leave at v8). */
+  static std::function<void(ChannelOpenErr)> BoolChannelOpenDone(std::function<void(bool)> done);
   std::vector<ChannelOpenWaiter> channel_open_waiters_;
   /** SweepDueMs: what the last walk found. */
   int64_t sweep_due_ms_ = kNotDue;

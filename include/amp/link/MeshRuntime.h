@@ -39,6 +39,11 @@ struct BurstDialResult {
   bool ok = false;
   std::string dialed;
   std::string error;
+  /**
+   * Why it failed, as a dial's code (none when ok): no address to dial is EndpointNotRegistered, the window running out
+   * with no answer is DialTimeout, else the last dial's own code. `error` stays its text.
+   */
+  std::optional<PeerLinkManager::Err> code;
 };
 
 /**
@@ -317,6 +322,14 @@ public:
   /** Remaining duration from Amp clock now → absolute deadline for WhenChannelOpen. */
   void WhenChannelOpenIn(const DialKey& peer_key, uint32_t channel_id, std::chrono::milliseconds remaining,
                          std::function<void(bool ok)> done);
+  /**
+   * The channel's id once it is open, or why not: the peer refused it, the link it was opened on is gone, or
+   * `remaining` ran out (ChannelOpenErr). Prefer it to WhenChannelOpen / WhenChannelOpenIn, which leave at v8.
+   */
+  void AwaitChannelOpen(const DialKey& peer_key, uint32_t channel_id, std::chrono::milliseconds remaining,
+                        ChannelOpenCb done);
+  /** AwaitChannelOpen for a channel on the one link `link` names (an inbound handler's, or OpenChannel's pinned one). */
+  void AwaitChannelOpen(LinkHandle link, uint32_t channel_id, std::chrono::milliseconds remaining, ChannelOpenCb done);
   std::shared_ptr<ChannelSession> BindChannel(const DialKey& peer_key, uint32_t channel_id, ChannelPolicy policy,
                                               ChannelSession::FrameHandler on_frame,
                                               ChannelSession::ClosedCallback on_closed = {});

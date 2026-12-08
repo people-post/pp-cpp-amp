@@ -3,6 +3,7 @@
 #include "amp/L1/Types.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace pp::amp {
@@ -64,5 +65,55 @@ inline adp::QosClass QosForClass(ChannelClass cls) {
       return adp::QosClass::Reliable;
   }
 }
+
+/** Why ChannelSession::Send did not send (docs/HOST_API.md). */
+enum class ChannelSendErr : int32_t {
+  Ok = 0,
+  /** The session was closed already (or never bound). */
+  Closed,
+  /** The payload is larger than the channel's policy allows (`max_message_bytes`); the session is closed, as before. */
+  TooLarge,
+  /** The write failed for another reason; the session is closed. */
+  Failed,
+};
+
+/** Why a channel ended, as a program reads it; the reason strings stay their log names (DescribeChannelEnd). */
+enum class ChannelEndReason : uint8_t {
+  /** This side closed it (ChannelSession::Close). */
+  Closed,
+  /** This side reset it (ChannelSession::Reset). */
+  Reset,
+  /** The peer closed it. */
+  PeerClosed,
+  /** The peer reset it; `ChannelEnd::reset_code` says with which code when it can. */
+  PeerReset,
+  /** The peer refused the open. */
+  OpenRefused,
+  /** The peer refused the open because it serves no handler for the protocol. */
+  OpenRefusedNoHandler,
+  /** Nothing arrived within the channel's read timeout. */
+  ReadTimeout,
+  /** The peer sent a message this side could not read. */
+  BadMessage,
+  /** The peer sent a frame type this release does not know, and this side reset the channel. */
+  UnknownFrameType,
+  /** A write failed (ChannelSession::Send's TooLarge or Failed), and the session closed. */
+  WriteFailed,
+  /** The link under the channel dropped. */
+  LinkDropped,
+  /** The channel's mux went away. */
+  MuxDestroyed,
+  /** A reason this release does not name. */
+  Other,
+};
+
+struct ChannelEnd {
+  ChannelEndReason reason = ChannelEndReason::Other;
+  /** PeerReset: the RESET code, when the reason carries one Amp can read (ChannelMux::PeerResetCode). */
+  std::optional<uint32_t> reset_code;
+};
+
+/** What a ChannelSession::ClosedCallback's `reason` means. Null or unknown reasons are Other. */
+ChannelEnd DescribeChannelEnd(const char* reason);
 
 } // namespace pp::amp
