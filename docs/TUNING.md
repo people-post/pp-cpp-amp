@@ -40,6 +40,21 @@ so Karn's rule never took a sample, the link never learned its round trip and re
 | `max_queued_bytes` | 32 MiB | Reliable bytes waiting for window space; sends beyond fail |
 | `frag_assembly_timeout_ms` | 30 000 | A fragmented message not completed in time is dropped (Reliable channels; a lossy — BestEffort — channel drops its own after `kLossyFragAssemblyTimeoutMs`, 1 s, and drops the oldest incomplete one past the 64-partial cap instead of failing the channel) |
 
+### Budgets (`PeerLinkConfig::budgets`)
+
+`PeerLinkBudgets`: what a stranger or a peer may make this node do ([HOST_API](HOST_API.md) 3d). Every limit is 0 (off)
+by default in v7.x; pp-cpp-mesh's role presets set them, and v8 turns them on by default.
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `pre_session.per_source` | 0 (off) | Datagrams naming no association one source may send per window (each may start one). A source is an IPv4 address or an IPv6 /64; ports do not count. Past it they are dropped before the HMAC and the handshake (A-ADV-01) |
+| `pre_session.max_sources` | 4 096 | Sources counted in one window; a further source waits for the next window (the count cannot grow without bound) |
+| `pre_session.window_ms` | 1 000 | The window `per_source` counts in |
+| `pre_session.per_association` | 0 (off) | Plain datagrams one association takes before it has keys; the rest are dropped unread. An honest handshake needs a few dozen |
+| `opens.per_window` | 0 (off) | Channel opens a peer may send per window; past it each is refused as "too many channels" (A-ADV-05) |
+| `opens.window_ms` | 1 000 | The window `opens.per_window` counts in |
+| `min_rekey_interval` | 0 (off) | A peer's rekey request sooner than this since the last rekey waits until then; with it on, a rekey ack nobody asked for is ignored (A-ADV-07) |
+
 The existing `PeerLinkConfig` fields (dial timeouts, keepalive intervals, link
 caps, `network_change_grace`) are tunable as before.
 Links behave like TCP connections (pp-ledger load-resilience LR005):
@@ -89,6 +104,8 @@ yourself when constructing `PeerLinkManager` directly.
 - `frag_assembly_timeout_ms >= rtx_interval_ms × max_rtx` — a fragment may need
   the whole retransmit budget.
 - `max_queued_bytes` holds at least one control message (64 KiB).
+- A budget that is on counts in a window: `pre_session.window_ms` and `pre_session.max_sources` > 0 when
+  `per_source` is set, `opens.window_ms` > 0 when `opens.per_window` is; `min_rekey_interval` >= 0.
 
 ## Between peers
 

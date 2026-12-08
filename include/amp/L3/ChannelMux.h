@@ -33,6 +33,17 @@ struct MuxTuning {
 };
 
 /**
+ * Channel opens one peer may send (A-ADV-05, docs/HOST_API.md "Budgets"). Zero is no limit: off unless a host sets
+ * one (pp-cpp-mesh's role presets do; on at v8). Each open past the budget is refused as kOpenAckTooManyChannels,
+ * which every release reads as a refusal (no wire change).
+ */
+struct OpenBudget {
+  /** Opens a peer may send per window, refused or not. 0: no limit. */
+  uint32_t per_window = 0;
+  int64_t window_ms = 1000;
+};
+
+/**
  * Multiplexes L3 channels over one AMP Session. Io-thread affine. Frames go to and come from its transport in the
  * clear: the link seals and opens them (with the session's keys, the packet number as nonce — A029 H1).
  */
@@ -57,6 +68,10 @@ public:
   void SetTransportCredits(TransportCredits credits);
   void SetClock(std::function<int64_t()> now_ms);
   void SetTuning(const MuxTuning& tuning) { tuning_ = tuning; }
+  /** Limit the peer's opens (A-ADV-05); `on_over_budget` is told of each open refused for it. */
+  void SetOpenBudget(const OpenBudget& budget, std::function<void()> on_over_budget = {});
+  /** Opens refused by the open budget so far. */
+  uint64_t OpensOverBudget() const { return opens_over_budget_; }
 
   /**
    * The largest encoded frame its transport carries in one packet (the link's budget, A029 H1): a payload that fits
@@ -259,6 +274,8 @@ private:
   Roe<void> AnswerUnknownFrame(const ChannelFrame& frame);
   Roe<void> DeliverPayload(ChannelRecord& channel, std::vector<uint8_t> payload);
   Roe<void> HandleOpen(ChannelFrame frame);
+  /** Count one of the peer's opens against the open budget; false: over it. */
+  bool TakeOpenBudget();
   Roe<void> RefuseOpen(const ChannelFrame& frame, uint8_t result);
   Roe<void> HandleOpenAck(ChannelFrame frame);
   void NotifyTerminal(ChannelRecord& channel, const char* reason);
@@ -273,6 +290,12 @@ private:
   std::deque<uint32_t> send_order_;
   size_t queued_bytes_ = 0;
   MuxTuning tuning_{};
+  OpenBudget open_budget_{};
+  std::function<void()> on_open_over_budget_;
+  /** The peer's opens in this window (open_window_ms_ on): the open budget's count. */
+  uint32_t opens_in_window_ = 0;
+  int64_t open_window_ms_ = 0;
+  uint64_t opens_over_budget_ = 0;
   std::function<int64_t()> now_ms_;
   std::unordered_map<uint32_t, ChannelRecord> channels_;
   std::unordered_map<uint32_t, DataHandler> pending_handlers_;

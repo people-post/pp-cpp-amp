@@ -178,6 +178,8 @@ EndpointStats Endpoint::Stats() const {
   s.rtt_samples = rtt_samples_.load(std::memory_order_relaxed);
   s.rtt_sum_ms = rtt_sum_ms_.load(std::memory_order_relaxed);
   s.rx_errors = rx_errors_.load(std::memory_order_relaxed);
+  s.rx_over_source_budget = rx_over_source_budget_.load(std::memory_order_relaxed);
+  s.rx_over_association_budget = rx_over_association_budget_.load(std::memory_order_relaxed);
   return s;
 }
 
@@ -264,6 +266,13 @@ void Endpoint::HandleDatagram(const IpEndpoint& from, std::span<const uint8_t> d
     NoteRejected();
     return;
   }
+  const int64_t now = clock_->NowMs();
+  // Before any work for it: the HMAC, the decode, and the association the handshake's ML-KEM work would follow.
+  if (!TakeSourceBudget(from, now)) {
+    NoteRejected();
+    rx_over_source_budget_.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
   HmacBinder binder(*accept_key_);
   if (!binder.Verify(datagram)) {
     NoteRejected();
@@ -279,7 +288,6 @@ void Endpoint::HandleDatagram(const IpEndpoint& from, std::span<const uint8_t> d
     return;
   }
   // Skew check before creating an association.
-  const int64_t now = clock_->NowMs();
   const uint32_t now_trunc = static_cast<uint32_t>(static_cast<uint64_t>(now) & 0xffffffffull);
   const int64_t delta = static_cast<int64_t>(static_cast<int32_t>(now_trunc - decoded->timestamp_ms));
   if (delta > tuning_.skew_ms || delta < -tuning_.skew_ms) {
@@ -293,6 +301,34 @@ void Endpoint::HandleDatagram(const IpEndpoint& from, std::span<const uint8_t> d
     accept_handler_(*accepted);
   }
   (*accepted)->HandleAuthenticated(*decoded, from, now);
+}
+
+bool Endpoint::TakeSourceBudget(const IpEndpoint& from, const int64_t now_ms) {
+  const auto& budget = pre_session_budget_;
+  if (budget.per_source == 0) {
+    return true;
+  }
+  if (now_ms - source_window_ms_ >= budget.window_ms) {
+    source_window_ms_ = now_ms;
+    source_counts_.clear();
+  }
+  IpEndpoint source = from;
+  source.port = 0;
+  if (source.family == IpEndpoint::Family::V6) {
+    std::fill(source.addr.begin() + 8, source.addr.end(), uint8_t{0}); // its /64
+  }
+  auto it = source_counts_.find(source);
+  if (it == source_counts_.end()) {
+    if (source_counts_.size() >= budget.max_sources) {
+      return false; // a flood from more sources than one window counts: the rest wait for the next window
+    }
+    it = source_counts_.emplace(source, 0).first;
+  }
+  if (it->second >= budget.per_source) {
+    return false;
+  }
+  ++it->second;
+  return true;
 }
 
 void Endpoint::HandleForeignVersion(const IpEndpoint& from, std::span<const uint8_t> datagram) {

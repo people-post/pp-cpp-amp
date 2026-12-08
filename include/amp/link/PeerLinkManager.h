@@ -333,6 +333,8 @@ public:
   void SetInboundAdmission(std::function<bool()> admit);
   /** Inbound associations the admission gate refused, since start. Any thread. */
   uint64_t InboundRefusedByAdmission() const { return inbound_refused_by_admission_.load(std::memory_order_relaxed); }
+  /** What the budgets (PeerLinkConfig::budgets) turned away, since start. Any thread. */
+  PeerLinkBudgetStats BudgetStats() const;
   /** Open L3 channels across every link, by protocol id (aggregate; io-thread or under the io lock). */
   std::unordered_map<std::string, size_t> CountOpenChannelsByProtocol() const;
   /**
@@ -507,6 +509,9 @@ private:
   std::vector<LinkHandle> pending_inbound_;
   std::function<bool()> inbound_admission_;
   std::atomic<uint64_t> inbound_refused_by_admission_{0};
+  std::atomic<uint64_t> opens_over_budget_{0};
+  std::atomic<uint64_t> rekeys_held_{0};
+  std::atomic<uint64_t> rekey_acks_ignored_{0};
   std::vector<std::pair<LinkHandle, LinkDropReason>> pending_drops_;
   /** After a failed dial, try next DialBook candidate once the link is dropped (Tick). */
   std::vector<std::string> pending_candidate_retry_;

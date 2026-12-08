@@ -3357,6 +3357,24 @@ TEST(PeerLinkConfigTest, RejectsCombinationsThatCannotWork) {
     c.adp.reliable_window = 512;
     c.adp.replay_window = 512;
   }));
+  // A budget that is on needs a window to count in (A-ADV-01/05/07).
+  EXPECT_TRUE(invalid([](PeerLinkConfig& c) { c.budgets.pre_session = {.per_source = 8, .window_ms = 0}; }));
+  EXPECT_TRUE(invalid([](PeerLinkConfig& c) { c.budgets.pre_session = {.per_source = 8, .max_sources = 0}; }));
+  EXPECT_TRUE(invalid([](PeerLinkConfig& c) { c.budgets.opens = {.per_window = 8, .window_ms = 0}; }));
+  EXPECT_TRUE(invalid([](PeerLinkConfig& c) { c.budgets.min_rekey_interval = std::chrono::milliseconds(-1); }));
+  EXPECT_FALSE(invalid([](PeerLinkConfig& c) {
+    c.budgets.pre_session = {.per_source = 8, .per_association = 64};
+    c.budgets.opens = {.per_window = 32};
+    c.budgets.min_rekey_interval = std::chrono::seconds(10);
+  }));
+}
+
+TEST(PeerLinkConfigTest, TheBudgetsAreOffByDefault) {
+  const PeerLinkBudgets budgets;
+  EXPECT_EQ(budgets.pre_session.per_source, 0u);
+  EXPECT_EQ(budgets.pre_session.per_association, 0u);
+  EXPECT_EQ(budgets.opens.per_window, 0u);
+  EXPECT_EQ(budgets.min_rekey_interval.count(), 0);
 }
 
 TEST(PeerLinkConfigTest, AmpStackRefusesInvalidConfig) {

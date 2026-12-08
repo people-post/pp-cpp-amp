@@ -355,6 +355,8 @@ public:
   void SetInboundAdmission(std::function<bool()> admit);
   /** Inbound associations the admission gate refused, since start. Any thread. */
   uint64_t InboundRefusedByAdmission() const;
+  /** What the budgets (PeerLinkConfig::budgets, A-ADV-01/05/07) turned away, since start. Any thread. */
+  PeerLinkBudgetStats BudgetStats() const;
   /** Links in the link table now. Any thread. */
   size_t CountLinks() const;
   /**

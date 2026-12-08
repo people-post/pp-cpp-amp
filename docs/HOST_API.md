@@ -74,7 +74,17 @@ pp-cpp-core (`NodeMeshServices`). Each moves in its own CR031 step, while still 
   `PeerLinkManager::Err` gains no value: pp-cpp-mesh switches on it exhaustively, so a new one would break its build on
   a minor. The new results have enums of their own. A layer category on `pp::CodedFailure` (so a wrapped error's layer
   is not only in its bracketed text) needs a pp-cpp-common change and is left for later.
-- **3d, the budgets:** pre-session garbage per source and association (A-ADV-01), channel opens per peer (A-ADV-05),
-  rekeys per peer (A-ADV-07), configured in `PeerLinkConfig`. **Built but off by default** in v7.x: pp-cpp-mesh's role
-  presets (phone, desktop, serving node; CR031 step 4) turn them on; on by default at v8.
+- **3d, the budgets:** `PeerLinkConfig::budgets` (`PeerLinkBudgets`, [TUNING](TUNING.md#budgets-peerlinkconfigbudgets)).
+  **Built but off by default** in v7.x (every limit 0): pp-cpp-mesh's role presets (phone, desktop, serving node; CR031
+  step 4) turn them on; on by default at v8. No wire change: an old peer reads each refusal as one it already knew.
+
+  | Budget | Threat | What happens past it |
+  |--------|--------|----------------------|
+  | `pre_session.per_source` | A-ADV-01: a stranger starting associations without end | Datagrams naming no association from one source (an IPv4 address, an IPv6 /64) past its count a window are dropped before the HMAC, the decode and the handshake |
+  | `pre_session.per_association` | A-ADV-01: garbage on one association before it has keys | Its further plain datagrams are dropped unread; the handshake ends at its deadline |
+  | `opens` | A-ADV-05: a peer opening channels without end | Each open past the count a window is refused (`kOpenAckTooManyChannels`); the link stays |
+  | `min_rekey_interval` | A-ADV-07: a peer asking for rekeys without end | A request sooner than the interval since the last rekey is held and answered when it ends (an honest asker completes late, never fails); with it on, a rekey ack nobody asked for is ignored |
+
+  What each turned away: `MeshRuntime::BudgetStats()` (`PeerLinkBudgetStats`), any thread; the datagram counts are in
+  `DatagramStats()` too. `ValidatePeerLinkConfig` refuses a budget that is on with no window to count in.
 - **The thread rule as a type** (later, after v8): the lock-taking calls take a token only the driver thread can mint.

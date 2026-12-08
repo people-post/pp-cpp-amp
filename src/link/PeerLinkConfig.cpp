@@ -33,6 +33,17 @@ Roe<void> ValidatePeerLinkConfig(const PeerLinkConfig& config) {
                  std::to_string(AmpChannelLimits::kMaxControlJsonFrameBytes) + " bytes)");
   }
   // A fragment may need the whole retransmit budget before it arrives.
+  const auto& budgets = config.budgets;
+  if (budgets.pre_session.per_source != 0 &&
+      (budgets.pre_session.window_ms <= 0 || budgets.pre_session.max_sources == 0)) {
+    return Error("amp config: budgets.pre_session needs window_ms > 0 and max_sources > 0");
+  }
+  if (budgets.opens.per_window != 0 && budgets.opens.window_ms <= 0) {
+    return Error("amp config: budgets.opens.window_ms must be > 0");
+  }
+  if (budgets.min_rekey_interval.count() < 0) {
+    return Error("amp config: budgets.min_rekey_interval must be >= 0");
+  }
   if (mux.frag_assembly_timeout_ms < adp.rtx_interval_ms * adp.max_rtx) {
     return Error("amp config: mux.frag_assembly_timeout_ms must be >= adp.rtx_interval_ms x adp.max_rtx");
   }

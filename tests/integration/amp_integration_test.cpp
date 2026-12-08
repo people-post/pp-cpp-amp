@@ -5,11 +5,18 @@
 #include "amp/link/Types.h"
 #include "support/amp_integration_harness.h"
 #include "amp/L2/SessionControl.h"
+#include "amp/L1/HmacBinder.h"
+#include "amp/L1/MemoryDatagramIo.h"
+#include "support/mesh_harness_support.h"
 
 #include <gtest/gtest.h>
 #include <sodium.h>
 
+#include <chrono>
+#include <functional>
+#include <memory>
 #include <optional>
+#include <vector>
 
 namespace pbr::test {
 namespace {
@@ -822,6 +829,174 @@ TEST_F(AmpIntegrationTest, AdversarialFragPartialBombAdv08) {
   h.AdvanceMs(pp::amp::kDefaultFragAssemblyTimeoutMs + 100);
   h.PumpBudget(5);
   EXPECT_TRUE(h.mgr_a().IsConnected("b"));
+}
+
+// The budgets (A-ADV-01/05/07, docs/HOST_API.md "Budgets"): off by default in v7.x, so each test turns its own on.
+
+/** A config with the budgets a test sets. */
+pp::amp::PeerLinkConfig BudgetedConfig(const std::function<void(pp::amp::PeerLinkBudgets&)>& set) {
+  auto config = AmpMeshTestLinkConfig();
+  set(config.budgets);
+  return config;
+}
+
+/** A pre-session packet for a new association `assoc`, as anyone can make one (its HMAC key is public). */
+std::vector<uint8_t> StrangersPacket(const uint8_t assoc, const int64_t now_ms) {
+  pp::adp::WirePacket pkt;
+  pkt.type = pp::adp::PacketType::PlainBestEffort;
+  pkt.assoc.bytes.fill(assoc);
+  pkt.seq = 1;
+  pkt.timestamp_ms = static_cast<uint32_t>(static_cast<uint64_t>(now_ms) & 0xffffffffull);
+  pkt.payload = {1, 2, 3};
+  auto encoded = pp::adp::WireCodec::Encode(pkt);
+  EXPECT_TRUE(static_cast<bool>(encoded));
+  auto sealed = pp::adp::HmacBinder(pp::amp::PreSessionPeerKey()).Seal(*encoded);
+  EXPECT_TRUE(static_cast<bool>(sealed));
+  return *sealed;
+}
+
+// A-ADV-01: a stranger's flood of new associations is cut at its source's budget, before any handshake work, while
+// an honest dial under the same budgets connects and stays up.
+TEST_F(AmpIntegrationTest, AdversarialPreSessionFloodAdv01) {
+  auto created = MakeAmpIntegrationHarness(
+      BudgetedConfig([](auto& b) { b.pre_session = {.per_source = 2, .window_ms = 1000, .per_association = 64}; }));
+  ASSERT_TRUE(static_cast<bool>(created));
+  auto& h = **created;
+  ASSERT_TRUE(h.Associate());
+
+  auto stranger = std::make_shared<pp::adp::MemoryDatagramIo>(h.hub, pp::adp::IpEndpoint::V4(10, 0, 0, 9, 9000));
+  for (uint8_t assoc = 1; assoc <= 50; ++assoc) {
+    ASSERT_TRUE(static_cast<bool>(stranger->SendTo(h.addr_b, StrangersPacket(assoc, h.clock->NowMs()))));
+  }
+  h.PumpBudget(5);
+  const auto stats = h.runtime_b->BudgetStats();
+  EXPECT_EQ(stats.over_source, 48u);
+  EXPECT_EQ(stats.over_association, 0u) << "the honest handshake stayed inside its association's budget";
+  EXPECT_TRUE(h.mgr_a().IsConnected("b"));
+}
+
+// A-ADV-05: a peer's opens past its budget are refused (as "too many channels", which every release reads as a
+// refusal); the link stays, and the next window opens again.
+TEST_F(AmpIntegrationTest, AdversarialOpenFloodAdv05) {
+  auto created = MakeAmpIntegrationHarness(BudgetedConfig([](auto& b) { b.opens = {.per_window = 4}; }));
+  ASSERT_TRUE(static_cast<bool>(created));
+  auto& h = **created;
+  ASSERT_TRUE(h.Associate());
+  h.AdvanceMs(1000); // a window of its own
+
+  auto ids = std::make_shared<std::vector<uint32_t>>();
+  for (int i = 0; i < 10; ++i) {
+    h.mgr_a().OpenChannel("b", "/test/flood/1.0.0", pp::amp::ControlJsonChannelPolicy(),
+                          [ids](pp::amp::PeerLinkManager::ChannelRoe r) {
+                            if (r) {
+                              ids->push_back(r.value());
+                            }
+                          });
+  }
+  h.PumpUntil([&] { return ids->size() == 10; });
+  ASSERT_EQ(ids->size(), 10u);
+  auto opened = std::make_shared<int>(0);
+  auto refused = std::make_shared<int>(0);
+  for (const uint32_t id : *ids) {
+    h.runtime_a->AwaitChannelOpen("b", id, std::chrono::seconds(5), [opened, refused](pp::amp::ChannelOpenRoe r) {
+      if (r) {
+        ++*opened;
+      } else if (r.error().GetCode() == pp::amp::ChannelOpenErr::Refused) {
+        ++*refused;
+      }
+    });
+  }
+  h.PumpUntil([&] { return *opened + *refused == 10; });
+  EXPECT_EQ(*opened, 4);
+  EXPECT_EQ(*refused, 6);
+  EXPECT_EQ(h.runtime_b->BudgetStats().opens_refused, 6u);
+  EXPECT_TRUE(h.mgr_a().IsConnected("b"));
+
+  h.AdvanceMs(1000);
+  EXPECT_TRUE(h.OpenChannel(HarnessSide::A, "b", "/test/flood/1.0.0", pp::amp::ControlJsonChannelPolicy()))
+      << "a new window";
+}
+
+/** A sends B a session control message of its own making on ch0, as a misbehaving peer would. */
+void SendSessionControl(AmpIntegrationHarness& h, const pp::amp::SessionControlKind kind, const uint32_t epoch) {
+  pp::amp::SessionRekeyMessage msg;
+  msg.kind = kind;
+  msg.target_epoch = epoch;
+  auto encoded = pp::amp::SessionControlCodec::Encode(msg);
+  ASSERT_TRUE(static_cast<bool>(encoded));
+  ASSERT_TRUE(static_cast<bool>(h.mgr_a().FindLink("b")->Mux()->SendData(pp::amp::kCapabilityChannelId, *encoded)));
+}
+
+// A-ADV-07: a peer asking for rekeys without end gets one per interval: its requests meanwhile are held (and, for
+// the same epoch, come to one rekey), never answered each.
+TEST_F(AmpIntegrationTest, AdversarialRekeySpamAdv07) {
+  auto created = MakeAmpIntegrationHarness(
+      BudgetedConfig([](auto& b) { b.min_rekey_interval = std::chrono::milliseconds(5000); }));
+  ASSERT_TRUE(static_cast<bool>(created));
+  auto& h = **created;
+  ASSERT_TRUE(h.Associate());
+  ASSERT_TRUE(h.RequestRekey(HarnessSide::A, "b")) << "the first rekey goes at once";
+  auto* link_b = h.mgr_b().FindLinkByPeerId(h.peer_id_a);
+  ASSERT_NE(link_b, nullptr);
+  const uint32_t epoch = link_b->GetSession()->Material().session_epoch;
+
+  for (int i = 0; i < 50; ++i) {
+    SendSessionControl(h, pp::amp::SessionControlKind::RekeyRequest, epoch + 1);
+  }
+  h.PumpUntil([&] { return h.runtime_b->BudgetStats().rekeys_held == 50; });
+  EXPECT_EQ(h.runtime_b->BudgetStats().rekeys_held, 50u);
+  EXPECT_EQ(link_b->GetSession()->Material().session_epoch, epoch) << "held, not answered";
+
+  h.AdvanceMs(5000);
+  h.PumpBudget(5);
+  EXPECT_EQ(link_b->GetSession()->Material().session_epoch, epoch + 1) << "answered once its interval passed";
+  h.AdvanceMs(5000);
+  h.PumpBudget(5);
+  EXPECT_EQ(link_b->GetSession()->Material().session_epoch, epoch + 1) << "fifty requests, one rekey";
+}
+
+// An honest peer rekeying sooner than the other's interval is not failed: its rekey completes when the interval ends.
+TEST_F(AmpIntegrationTest, ARekeySoonerThanThePeersIntervalCompletesLateAdv07) {
+  auto created = MakeAmpIntegrationHarness(
+      BudgetedConfig([](auto& b) { b.min_rekey_interval = std::chrono::milliseconds(5000); }));
+  ASSERT_TRUE(static_cast<bool>(created));
+  auto& h = **created;
+  ASSERT_TRUE(h.Associate());
+  ASSERT_TRUE(h.RequestRekey(HarnessSide::A, "b"));
+  auto* link_a = h.mgr_a().FindLink("b");
+  auto* link_b = h.mgr_b().FindLinkByPeerId(h.peer_id_a);
+  ASSERT_NE(link_b, nullptr);
+  const uint32_t epoch = link_a->GetSession()->Material().session_epoch;
+
+  auto result = std::make_shared<std::optional<bool>>();
+  link_a->RequestSessionRekey([result](pp::Roe<void> r) { *result = r.isOk(); });
+  h.PumpBudget(10);
+  EXPECT_FALSE(result->has_value()) << "held for the interval";
+  EXPECT_EQ(h.runtime_b->BudgetStats().rekeys_held, 1u);
+
+  h.AdvanceMs(5000);
+  h.PumpUntil([&] { return result->has_value(); });
+  EXPECT_EQ(*result, std::optional<bool>(true));
+  EXPECT_EQ(link_a->GetSession()->Material().session_epoch, epoch + 1);
+  EXPECT_EQ(link_b->GetSession()->Material().session_epoch, epoch + 1);
+}
+
+// With the rekey budget on, an ack nobody asked for does not move the keys (it would be the request's way around).
+TEST_F(AmpIntegrationTest, ARekeyAckNobodyAskedForIsIgnoredAdv07) {
+  auto created = MakeAmpIntegrationHarness(
+      BudgetedConfig([](auto& b) { b.min_rekey_interval = std::chrono::milliseconds(5000); }));
+  ASSERT_TRUE(static_cast<bool>(created));
+  auto& h = **created;
+  ASSERT_TRUE(h.Associate());
+  ASSERT_TRUE(h.WaitCh0Open(HarnessSide::A, "b"));
+  auto* link_b = h.mgr_b().FindLinkByPeerId(h.peer_id_a);
+  ASSERT_NE(link_b, nullptr);
+  const uint32_t epoch = link_b->GetSession()->Material().session_epoch;
+
+  SendSessionControl(h, pp::amp::SessionControlKind::RekeyAck, epoch + 1);
+  h.PumpUntil([&] { return h.runtime_b->BudgetStats().rekey_acks_ignored == 1; });
+  EXPECT_EQ(h.runtime_b->BudgetStats().rekey_acks_ignored, 1u);
+  EXPECT_EQ(link_b->GetSession()->Material().session_epoch, epoch);
 }
 
 // Regression: dialing a peer_id whose multiaddr resolves to a *different* peer's socket must

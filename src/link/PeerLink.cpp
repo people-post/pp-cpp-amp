@@ -802,20 +802,17 @@ void PeerLink::RequestSessionRekey(std::function<void(Roe<void>)> on_complete) {
     }
     return;
   }
-  rekey_cb_ = std::move(on_complete);
   SessionRekeyMessage msg;
   msg.kind = SessionControlKind::RekeyRequest;
   msg.target_epoch = session_->Material().session_epoch + 1;
   auto encoded = SessionControlCodec::Encode(msg);
   if (!encoded) {
-    rekey_cb_ = nullptr;
     if (on_complete) {
       on_complete(encoded.error());
     }
     return;
   }
   if (mux_->State(kCapabilityChannelId) != ChannelState::Open) {
-    rekey_cb_ = nullptr;
     if (on_complete) {
       on_complete(Error("amp link: ch0 not open"));
     }
@@ -823,10 +820,51 @@ void PeerLink::RequestSessionRekey(std::function<void(Roe<void>)> on_complete) {
   }
   const auto sent = mux_->SendData(kCapabilityChannelId, std::move(*encoded));
   if (!sent) {
-    rekey_cb_ = nullptr;
     if (on_complete) {
       on_complete(sent.error());
     }
+    return;
+  }
+  rekey_cb_ = std::move(on_complete);
+  requested_rekey_epoch_ = msg.target_epoch;
+}
+
+void PeerLink::SetRekeyBudget(const int64_t min_interval_ms, std::function<void()> on_held,
+                              std::function<void()> on_ack_ignored) {
+  min_rekey_interval_ms_ = min_interval_ms;
+  on_rekey_held_ = std::move(on_held);
+  on_rekey_ack_ignored_ = std::move(on_ack_ignored);
+}
+
+std::optional<int64_t> PeerLink::HeldRekeyDueMs() const {
+  if (!held_rekey_epoch_ || !last_rekey_ms_) {
+    return std::nullopt;
+  }
+  return *last_rekey_ms_ + min_rekey_interval_ms_;
+}
+
+void PeerLink::TickHeldRekey(const int64_t now_ms) {
+  const auto due = HeldRekeyDueMs();
+  if (!due || now_ms < *due) {
+    return;
+  }
+  const uint32_t target = *held_rekey_epoch_;
+  held_rekey_epoch_.reset();
+  if (phase_ != PeerLinkPhase::Connected || !mux_ || !session_ || target != session_->Material().session_epoch + 1) {
+    return; // the link went, or a rekey since took that epoch
+  }
+  AnswerRekeyRequest(target, now_ms);
+}
+
+void PeerLink::AnswerRekeyRequest(const uint32_t target_epoch, const int64_t now_ms) {
+  SessionRekeyMessage ack;
+  ack.kind = SessionControlKind::RekeyAck;
+  ack.target_epoch = target_epoch;
+  if (auto encoded = SessionControlCodec::Encode(ack)) {
+    (void)mux_->SendData(kCapabilityChannelId, std::move(*encoded));
+  }
+  if (session_->ApplyRekey(target_epoch, now_ms)) {
+    last_rekey_ms_ = now_ms;
   }
 }
 
@@ -845,13 +883,17 @@ void PeerLink::HandleSessionControl(const std::span<const uint8_t> payload) {
     if (decoded->target_epoch != expected) {
       return;
     }
-    SessionRekeyMessage ack;
-    ack.kind = SessionControlKind::RekeyAck;
-    ack.target_epoch = decoded->target_epoch;
-    if (auto encoded = SessionControlCodec::Encode(ack)) {
-      (void)mux_->SendData(kCapabilityChannelId, std::move(*encoded));
+    // The rekey budget (A-ADV-07): sooner than the interval since the last rekey, the request waits for it. A
+    // peer asking again for the same epoch meanwhile changes nothing; the sweep answers it once (TickHeldRekey).
+    if (min_rekey_interval_ms_ > 0 && last_rekey_ms_ && now_ms - *last_rekey_ms_ < min_rekey_interval_ms_) {
+      held_rekey_epoch_ = decoded->target_epoch;
+      if (on_rekey_held_) {
+        on_rekey_held_();
+      }
+      return;
     }
-    (void)session_->ApplyRekey(decoded->target_epoch, now_ms);
+    held_rekey_epoch_.reset();
+    AnswerRekeyRequest(decoded->target_epoch, now_ms);
     return;
   }
 
@@ -859,6 +901,14 @@ void PeerLink::HandleSessionControl(const std::span<const uint8_t> payload) {
     if (decoded->target_epoch != expected) {
       return;
     }
+    if (min_rekey_interval_ms_ > 0 && requested_rekey_epoch_ != decoded->target_epoch) {
+      // Nobody here asked for it: an ack is a peer's way to move our keys without the request's budget.
+      if (on_rekey_ack_ignored_) {
+        on_rekey_ack_ignored_();
+      }
+      return;
+    }
+    requested_rekey_epoch_.reset();
     if (auto applied = session_->ApplyRekey(decoded->target_epoch, now_ms); !applied) {
       if (rekey_cb_) {
         rekey_cb_(applied.error());
@@ -866,6 +916,7 @@ void PeerLink::HandleSessionControl(const std::span<const uint8_t> payload) {
       }
       return;
     }
+    last_rekey_ms_ = now_ms;
     if (rekey_cb_) {
       rekey_cb_(Roe<void>());
       rekey_cb_ = nullptr;
