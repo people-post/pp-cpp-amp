@@ -34,6 +34,7 @@ Consumers include headers as `#include "amp/L1/Clock.h"` (include root is `inclu
 | [docs/STATUS.md](docs/STATUS.md) | What is left to do |
 | [docs/OWNERSHIP.md](docs/OWNERSHIP.md) | Ownership boundary: what Amp shares, what is the product's L4 |
 | [docs/ADR_LINK_PLANE.md](docs/ADR_LINK_PLANE.md) | Link plane ADR |
+| [docs/ADR_HOST_API.md](docs/ADR_HOST_API.md) | What Amp provides a host (proposed: a node, one driver, a dial, a channel, a snapshot, budgets) |
 | [docs/ADR_STREAM_TRANSPORT.md](docs/ADR_STREAM_TRANSPORT.md) | Stream transport for networks without UDP (TCP / TLS / WebSocket, Bluetooth; proposed, not built) |
 | [docs/KEEPALIVE.md](docs/KEEPALIVE.md) | NAT / association keepalive |
 | [docs/TUNING.md](docs/TUNING.md) | Tunable transport policy (`PeerLinkConfig::adp` / `::mux`) |

@@ -21,6 +21,10 @@ under [testing/](testing/TEST_MATRIX.md) except the rows below.
 | **A-ADV-05** OPEN flood | A peer opening channels without end | [TEST_MATRIX](testing/TEST_MATRIX.md#adversarial-sender-matrix-track-a-adv) |
 | **A-ADV-07** rekey spam | A peer asking for rekeys without end | [TEST_MATRIX](testing/TEST_MATRIX.md#adversarial-sender-matrix-track-a-adv) |
 
+## Proposed
+
+Not accepted, so nothing here is scheduled. [ADR_HOST_API](ADR_HOST_API.md) (2026-12-07) says what a host is given and the sequence that gets there. Its step 4 is where A-ADV-01, A-ADV-05 and A-ADV-07 would land.
+
 ## Left open by a decision (not planned)
 
 - **Key-phase bit** in the packet's type byte, to tell which key a packet uses during a rekey's grace window instead of
