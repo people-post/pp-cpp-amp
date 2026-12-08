@@ -33,6 +33,7 @@ Consumers include headers as `#include "amp/L1/Clock.h"` (include root is `inclu
 | [docs/PERF_CASES.md](docs/PERF_CASES.md) | Performance case matrix and scaffold (`pp_amp_perf`) |
 | [docs/STATUS.md](docs/STATUS.md) | What is left to do |
 | [docs/OWNERSHIP.md](docs/OWNERSHIP.md) | Ownership boundary: what Amp shares, what is the product's L4 |
+| [docs/HOST_API.md](docs/HOST_API.md) | **The host API:** what a host is given (a node, one driver, a dial, a channel, a snapshot, budgets), which headers are supported, internal or testing, and what replaces each escape |
 | [docs/ADR_LINK_PLANE.md](docs/ADR_LINK_PLANE.md) | Link plane ADR |
 | [docs/ADR_STREAM_TRANSPORT.md](docs/ADR_STREAM_TRANSPORT.md) | Stream transport for networks without UDP (TCP / TLS / WebSocket, Bluetooth; proposed, not built) |
 | [docs/KEEPALIVE.md](docs/KEEPALIVE.md) | NAT / association keepalive |
