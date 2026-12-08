@@ -1,3 +1,4 @@
+// Testing (docs/HOST_API.md): a test double consumers' tests may use; not for product code.
 #pragma once
 
 #include "amp/L1/DatagramIo.h"

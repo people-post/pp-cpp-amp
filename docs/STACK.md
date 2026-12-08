@@ -225,7 +225,8 @@ Listen: one UDP socket per host (`Endpoint` demuxes many associations). Dial: cr
 
 ## Product entry
 
-**`MeshRuntime`** is the sole product-facing composer (ADR_LINK_PLANE):
+**`MeshRuntime`** is the sole product-facing composer (ADR_LINK_PLANE). What a host is given, and which headers are
+supported, internal or testing: [HOST_API](HOST_API.md). Its entry points:
 
 - Dial / channel: `EnsureAssociation`, `OpenChannel`, `WhenChannelOpenIn`, `BindChannel`
 - Snapshots: `SnapshotByDialKey`, `SnapshotByPeerId`, `IsReachable`, `IsConnected`
