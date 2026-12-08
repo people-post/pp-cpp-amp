@@ -38,20 +38,25 @@ struct DialResult {
   int64_t took_ms = 0;
 };
 
-/** A dials B, driving both and moving the virtual clock 10 ms a round, for at most `budget_ms` of virtual time. */
+/**
+ * A dials B, driving both and moving the virtual clock 10 ms a round, for at most `budget_ms` of virtual time. A dial
+ * still in flight when the budget ends completes later, into the shared result, never into this returned frame.
+ */
 DialResult Dial(AmpMeshHarness& h, const int64_t budget_ms = 9000) {
   DialResult out;
   if (!h.runtime_a->RegisterEndpoint("b", h.ma_b)) {
     out.ok = false;
     return out;
   }
-  h.runtime_a->EnsureAssociation("b", [&](PeerLinkManager::LinkRoe r) { out.ok = static_cast<bool>(r); });
-  while (out.took_ms < budget_ms && !out.ok.has_value()) {
+  auto answered = std::make_shared<std::optional<bool>>();
+  h.runtime_a->EnsureAssociation("b", [answered](PeerLinkManager::LinkRoe r) { *answered = static_cast<bool>(r); });
+  while (out.took_ms < budget_ms && !answered->has_value()) {
     h.runtime_a->Drive();
     h.runtime_b->Drive();
     h.clock->Advance(10);
     out.took_ms += 10;
   }
+  out.ok = *answered;
   return out;
 }
 
