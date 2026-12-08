@@ -49,9 +49,9 @@ the escapes leave at v8:
 | Inbound admission, link counts, refused counts, listen-address disclosure | `Links()` (pp-cpp-mesh `MeshHost`) | `SetInboundAdmission`, `CountLinks`, `InboundRefusedByAdmission`, `SetListenAddrDisclosure` |
 | A peer's identity key | `WithLiveLink` (pp-cpp-mesh `DhtServer`; pp-ledger) | `RemoteIdentity(LinkHandle)` |
 | Binding a channel on a known link | `BindChannelOnLink` | `BindChannel(LinkHandle, …)` |
-| A channel's state | `FindLink` then `Mux()->State` (punch, dial-back, relays, tests) | `ChannelState(LinkHandle, channel_id)` |
+| A channel's state | `FindLink` then `Mux()->State` (punch, dial-back, relays, tests) | `GetChannelState(LinkHandle, channel_id)` |
 | Accepting inbound associations | `GetEndpoint().SetAcceptEnabled` (relays, nodes) | `SetAcceptInbound` |
-| Datagram counters | `GetEndpoint().Stats()` (pp-node's metrics, tests) | `DatagramStats` |
+| Datagram counters | `GetEndpoint().Stats()` (pp-node's metrics, tests) | `DatagramStats` (its `EndpointStats` moves to the supported `L1/Types.h`) |
 | Listen addresses, advertised protocols, nested-carrier accept | `Links()` | Already on `MeshRuntime`: `SetLocalListenMultiaddrs`, `SetAdvertisedProtocols`, `EnableNestedCarrierAccept` |
 
 Callers today, outside this repo: pp-cpp-mesh (`MeshHost`, `DhtServer`, punch, dial-back, circuit, media relay, tests),
