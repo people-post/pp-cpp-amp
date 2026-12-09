@@ -69,3 +69,5 @@ Testing/
 .cache/
 
 .DS_Store
+tools/lab/__pycache__/
+lab-out/

@@ -6,6 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(PP_AMP_BUILD_TESTS "Build pp-cpp-amp unit and integration tests" OFF)
+option(PP_AMP_BUILD_LAB "Build the lab node (tools/lab: Amp's lab)" OFF)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 set(PP_AMP_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -25,6 +26,9 @@ if(PP_AMP_BUILD_TESTS)
 endif()
 
 add_subdirectory(src)
+if(PP_AMP_BUILD_LAB)
+  add_subdirectory(tools/lab)
+endif()
 
 if(PP_AMP_BUILD_TESTS)
   add_subdirectory(tests)

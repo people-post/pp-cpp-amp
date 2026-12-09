@@ -1,0 +1,63 @@
+name: lab-nightly
+
+# Amp's lab every night on main (tools/lab/README.md; pp-dude capability-repos CR031): every scenario three
+# times in the lab's container. A scenario that fails opens or updates an issue labelled lab-nightly (its failures,
+# and this run); one that passes again closes it. Never on pull requests — run it by hand for a change to the link
+# plane, the socket or NAT traversal.
+
+on:
+  schedule:
+    - cron: '13 8 * * *' # 08:13 UTC, past midnight in California
+  workflow_dispatch:
+    inputs:
+      scenarios:
+        description: 'Scenarios (space-separated; empty: all)'
+        default: ''
+      repeat:
+        description: 'Runs of each scenario'
+        default: '3'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lab-nightly
+  cancel-in-progress: false
+
+jobs:
+  lab:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write # one issue per failing scenario
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the lab node
+        run: |
+          cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DPP_AMP_BUILD_LAB=ON
+          cmake --build build -j 4 --target pp-amp-lab-node
+
+      - name: Run the lab
+        id: run
+        env:
+          SCENARIOS: ${{ inputs.scenarios || '' }}
+          REPEAT: ${{ inputs.repeat || '3' }}
+        run: |
+          # shellcheck disable=SC2086 # scenarios are words
+          LAB_OUT="${GITHUB_WORKSPACE}/lab-out" tools/lab/run.sh build/tools/lab/pp-amp-lab-node --repeat "$REPEAT" $SCENARIOS
+
+      - name: Keep the lab's logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab-nightly
+          path: lab-out
+          retention-days: 14
+
+      - name: Issues for failing scenarios
+        if: always() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 tools/lab/nightly_issues.py lab-out/summary.json
