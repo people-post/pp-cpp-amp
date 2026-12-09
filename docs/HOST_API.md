@@ -186,3 +186,17 @@ A library that also runs its own node (pp-ledger standalone) does the host's par
 advertising — and then takes its own runtime's guest, so it has one way in hosted or not. The runtime must outlive a
 guest and every port it made: a host stops its guests before its node. pp-cpp-mesh hands one out
 (`MeshHost::AmpGuest()`, v11.2), so a hosted library needs no `Amp()`.
+
+## A policy per class on a port (v7.7)
+
+Decided at CR031 step 8 (Hongwei, 2026-12-09; pp-dude capability-repos NETWORK_LAYERS § *Decided at step 8*). A
+call's control and media share one protocol id (`/pp/realtime/1.0.0`), told apart by the channel class each open
+carries on the wire. A port with one policy bound every inbound channel with it, which overwrote the class: the
+answerer's media went reliable, or its control lost its keepalive. **`Port(id, PortPolicies)`** (`AmpRuntime`,
+`AmpGuest`) takes a policy per class, each class once, the first the default:
+
+- **Serve** binds each inbound channel with its class's policy; a class the port has none for is reset at once and
+  never handed over. `PortChannel::cls` says the class.
+- **Open** without a class takes the first policy; `Open(peer | link, cls, …)` takes that class's, and answers
+  `Refused` at once for a class the port has none for. The channel it hands over says its class.
+- A port made with one policy (`Port(id, policy)`) behaves as before: every inbound channel is bound with it.

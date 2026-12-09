@@ -104,9 +104,11 @@ PortOpenErr PortOpenErrOf(const ChannelOpenErr err) {
 
 /** One Open: answered once, by whichever comes first — the open's end or the deadline. On the io lane. */
 struct ProtocolPort::Attempt {
-  Attempt(AmpRuntime& rt, PortOpenCb cb) : runtime(rt), done(std::move(cb)) {}
+  Attempt(AmpRuntime& rt, PortOpenCb cb, ChannelPolicy p) : runtime(rt), done(std::move(cb)), policy(std::move(p)) {}
   AmpRuntime& runtime;
   PortOpenCb done;
+  /** The policy the channel opens and binds with (its class the one the open names). */
+  const ChannelPolicy policy;
   bool answered = false;
   AmpRuntime::TimerId deadline_timer = 0;
 
@@ -128,8 +130,14 @@ struct ProtocolPort::Attempt {
   }
 };
 
-ProtocolPort::ProtocolPort(AmpRuntime& runtime, std::string protocol_id, ChannelPolicy policy)
-    : runtime_(runtime), protocol_id_(std::move(protocol_id)), policy_(std::move(policy)) {}
+ProtocolPort::ProtocolPort(AmpRuntime& runtime, std::string protocol_id, PortPolicies policies)
+    : runtime_(runtime), protocol_id_(std::move(protocol_id)), policies_(std::move(policies)) {}
+
+const ChannelPolicy* ProtocolPort::PolicyFor(const ChannelClass cls) const {
+  const auto found =
+      std::find_if(policies_.begin(), policies_.end(), [cls](const ChannelPolicy& p) { return p.cls == cls; });
+  return found != policies_.end() ? &*found : nullptr;
+}
 
 ProtocolPort::~ProtocolPort() {
   StopServing();
@@ -149,12 +157,24 @@ bool ProtocolPort::Serve(Inbound on_inbound) {
         if (!self || !on_inbound) {
           return;
         }
-        auto session =
-            self->runtime_.BindChannel(link, channel_id, self->policy_, [](Roe<std::vector<uint8_t>>) { return true; });
+        // The class the open named (on the wire): a port with a policy per class binds with that class's.
+        auto cls = self->Policy().cls;
+        (void)self->runtime_.WithLiveLink(link, [&](PeerLink& live) {
+          if (const auto* mux = live.Mux()) {
+            cls = mux->Class(channel_id);
+          }
+        });
+        const ChannelPolicy* policy = self->policies_.size() == 1 ? &self->Policy() : self->PolicyFor(cls);
+        auto session = self->runtime_.BindChannel(link, channel_id, policy ? *policy : self->Policy(),
+                                                  [](Roe<std::vector<uint8_t>>) { return true; });
         if (!session) {
           return; // the link went
         }
-        on_inbound(PortChannel{link, peer_id, std::move(session)});
+        if (!policy) {
+          session->Reset(); // a class this port has no policy for: refused, never handed over
+          return;
+        }
+        on_inbound(PortChannel{link, peer_id, std::move(session), cls});
       });
   return true;
 }
@@ -170,7 +190,35 @@ void ProtocolPort::StopServing() {
 
 void ProtocolPort::Open(const DialKey& peer, const std::chrono::milliseconds within, PortHandlers handlers,
                         PortOpenCb done) {
-  auto attempt = std::make_shared<Attempt>(runtime_, std::move(done));
+  OpenWith(peer, Policy(), within, std::move(handlers), std::move(done));
+}
+
+void ProtocolPort::Open(const LinkHandle link, const std::chrono::milliseconds within, PortHandlers handlers,
+                        PortOpenCb done) {
+  OpenWith(link, Policy(), within, std::move(handlers), std::move(done));
+}
+
+void ProtocolPort::Open(const DialKey& peer, const ChannelClass cls, const std::chrono::milliseconds within,
+                        PortHandlers handlers, PortOpenCb done) {
+  if (const ChannelPolicy* policy = PolicyFor(cls)) {
+    OpenWith(peer, *policy, within, std::move(handlers), std::move(done));
+  } else if (done) {
+    done(Fail(PortOpenErr::Refused, "amp port: no policy for that channel class"));
+  }
+}
+
+void ProtocolPort::Open(const LinkHandle link, const ChannelClass cls, const std::chrono::milliseconds within,
+                        PortHandlers handlers, PortOpenCb done) {
+  if (const ChannelPolicy* policy = PolicyFor(cls)) {
+    OpenWith(link, *policy, within, std::move(handlers), std::move(done));
+  } else if (done) {
+    done(Fail(PortOpenErr::Refused, "amp port: no policy for that channel class"));
+  }
+}
+
+void ProtocolPort::OpenWith(const DialKey& peer, const ChannelPolicy& policy, const std::chrono::milliseconds within,
+                            PortHandlers handlers, PortOpenCb done) {
+  auto attempt = std::make_shared<Attempt>(runtime_, std::move(done), policy);
   const int64_t deadline_ms = runtime_.NowMs() + std::max<int64_t>(within.count(), 0);
   attempt->deadline_timer = runtime_.PostAt(deadline_ms, [attempt]() {
     (void)attempt->Answer(Fail(PortOpenErr::Timeout, "amp port: the channel did not open in time"),
@@ -211,9 +259,9 @@ void ProtocolPort::Open(const DialKey& peer, const std::chrono::milliseconds wit
   });
 }
 
-void ProtocolPort::Open(const LinkHandle link, const std::chrono::milliseconds within, PortHandlers handlers,
-                        PortOpenCb done) {
-  auto attempt = std::make_shared<Attempt>(runtime_, std::move(done));
+void ProtocolPort::OpenWith(const LinkHandle link, const ChannelPolicy& policy, const std::chrono::milliseconds within,
+                            PortHandlers handlers, PortOpenCb done) {
+  auto attempt = std::make_shared<Attempt>(runtime_, std::move(done), policy);
   const int64_t deadline_ms = runtime_.NowMs() + std::max<int64_t>(within.count(), 0);
   attempt->deadline_timer = runtime_.PostAt(deadline_ms, [attempt]() {
     (void)attempt->Answer(Fail(PortOpenErr::Timeout, "amp port: the channel did not open in time"),
@@ -255,7 +303,7 @@ void ProtocolPort::OpenOnLink(const LinkHandle link, const int64_t deadline_ms, 
     return;
   }
   runtime_.OpenChannel(
-      link, protocol_id_, policy_,
+      link, protocol_id_, attempt->policy,
       [weak = weak_from_this(), link, deadline_ms, handlers = std::move(handlers), attempt](ChannelRoe opened) {
         if (!opened) {
           (void)attempt->Answer(FailFromLink(opened.error()));
@@ -275,7 +323,7 @@ void ProtocolPort::BindAndAwait(const LinkHandle link, const uint32_t channel_id
   // Bound at once: a frame the peer sends as it takes the channel finds its handler. The holder hears of the end
   // only once the channel opened; an open that fails is told through `done`.
   auto opened = std::make_shared<bool>(false);
-  auto session = runtime_.BindChannel(link, channel_id, policy_, handlers.on_frame,
+  auto session = runtime_.BindChannel(link, channel_id, attempt->policy, handlers.on_frame,
                                       [opened, on_closed = handlers.on_closed](const char* reason) {
                                         if (*opened && on_closed) {
                                           on_closed(reason);
@@ -305,7 +353,7 @@ void ProtocolPort::BindAndAwait(const LinkHandle link, const uint32_t channel_id
           return;
         }
         *opened = true;
-        (void)attempt->Answer(PortChannel{link, peer_id, session});
+        (void)attempt->Answer(PortChannel{link, peer_id, session, attempt->policy.cls});
       });
 }
 

@@ -39,6 +39,8 @@ public:
 
   /** A port for `protocol_id` (AmpRuntime::Port): serve it, open it on a peer's link, warm a peer. */
   std::shared_ptr<ProtocolPort> Port(const std::string& protocol_id, ChannelPolicy policy) const;
+  /** A port with a policy per channel class (AmpRuntime::Port; null when empty or a class is named twice). */
+  std::shared_ptr<ProtocolPort> Port(const std::string& protocol_id, PortPolicies policies) const;
 
   /** The lane (AmpRuntime::PostToIo, PostDeferred, PostAfter, CancelTimer, IoExecutor): any thread, never waits for a
    * drive turn but CancelTimer, which returns once the timer can no longer fire. */

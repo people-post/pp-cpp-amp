@@ -1,3 +1,4 @@
+#include "amp/L3/ChannelMux.h"
 #include "amp/L3/ChannelPolicy.h"
 #include "amp/link/AdpMultiaddr.h"
 #include "amp/link/AmpAdpCarrier.h"
@@ -322,6 +323,93 @@ TEST(ProtocolPortTest, EveryDialReasonHasAPortCode) {
   }
   EXPECT_EQ(pp::amp::PortOpenErrOf(pp::amp::ChannelOpenErr::RefusedNoHandler), PortOpenErr::RefusedNoHandler);
   EXPECT_EQ(pp::amp::PortOpenErrOf(pp::amp::ChannelOpenErr::Timeout), PortOpenErr::Timeout);
+}
+
+} // namespace
+} // namespace pbr::test
+
+namespace pbr::test {
+namespace {
+
+// A port with a policy per class (v7.7; pp-dude CR031 step 8): a call's control and media on one protocol id. B binds
+// each inbound channel with its own class's policy — before, every one took the port's single policy, so the media
+// went reliable (or the control lost its class).
+TEST(ProtocolPortTest, APortWithAPolicyPerClassBindsEachChannelWithItsOwn) {
+  auto h = Harness();
+  h->runtime_b->SetRefuseUnhandledOpens(true);
+  const pp::amp::PortPolicies call{ControlJsonChannelPolicy(), pp::amp::CallMediaChannelPolicy()};
+  auto served = h->runtime_b->Port(kEcho, call);
+  ASSERT_NE(served, nullptr);
+  auto got = std::make_shared<std::vector<PortChannel>>();
+  ASSERT_TRUE(served->Serve([got](PortChannel ch) {
+    ch.session->SetFrameHandler([](pp::Roe<std::vector<uint8_t>>) { return true; });
+    got->push_back(std::move(ch));
+  }));
+
+  ASSERT_TRUE(h->runtime_a->RegisterEndpoint("b", h->ma_b));
+  auto port = h->runtime_a->Port(kEcho, call);
+  ASSERT_NE(port, nullptr);
+  const auto control = Open(*h, *port, "b", 10s);
+  ASSERT_TRUE(control.has_value() && control->isOk()) << (control ? control->error().message : "no answer");
+  EXPECT_EQ(control->value().cls, pp::amp::ChannelClass::Control) << "an open without a class takes the first";
+
+  auto media = std::make_shared<std::optional<PortOpenRoe>>();
+  port->Open(control->value().link, pp::amp::ChannelClass::Realtime, 10s, {},
+             [media](PortOpenRoe r) { *media = std::move(r); });
+  RunUntil(*h, [&] { return media->has_value() && got->size() == 2; });
+  ASSERT_TRUE(media->has_value() && (*media)->isOk()) << (*media ? (*media)->error().message : "no answer");
+  EXPECT_EQ((*media)->value().cls, pp::amp::ChannelClass::Realtime);
+  EXPECT_EQ((*media)->value().link, control->value().link) << "on the link it named";
+
+  ASSERT_EQ(got->size(), 2u);
+  for (const PortChannel& ch : *got) {
+    ASSERT_NE(ch.session->Mux(), nullptr);
+    EXPECT_EQ(ch.session->Mux()->Class(ch.session->ChannelId()), ch.cls)
+        << "B bound the channel with its own class's policy";
+  }
+  EXPECT_EQ((*got)[0].cls, pp::amp::ChannelClass::Control);
+  EXPECT_EQ((*got)[1].cls, pp::amp::ChannelClass::Realtime);
+}
+
+// A class the serving port has no policy for is refused, never handed over; an open naming a class the opening port
+// has none for answers at once.
+TEST(ProtocolPortTest, AClassWithNoPolicyIsRefused) {
+  auto h = Harness();
+  h->runtime_b->SetRefuseUnhandledOpens(true);
+  auto served =
+      h->runtime_b->Port(kEcho, pp::amp::PortPolicies{ControlJsonChannelPolicy(), pp::amp::BulkChannelPolicy()});
+  ASSERT_NE(served, nullptr);
+  auto handed = std::make_shared<int>(0);
+  ASSERT_TRUE(served->Serve([handed](PortChannel ch) {
+    ++*handed;
+    ch.session->SetFrameHandler([](pp::Roe<std::vector<uint8_t>>) { return true; });
+  }));
+  ASSERT_TRUE(h->runtime_a->RegisterEndpoint("b", h->ma_b));
+  auto media_only = h->runtime_a->Port(kEcho, pp::amp::CallMediaChannelPolicy());
+  const auto opened = Open(*h, *media_only, "b", 5s);
+  ASSERT_TRUE(opened.has_value());
+  EXPECT_FALSE(opened->isOk()) << "B has no policy for a realtime channel";
+  EXPECT_EQ(*handed, 0);
+
+  auto call = h->runtime_a->Port(kEcho, pp::amp::PortPolicies{ControlJsonChannelPolicy()});
+  auto answer = std::make_shared<std::optional<PortOpenRoe>>();
+  call->Open("b", pp::amp::ChannelClass::Realtime, 5s, {}, [answer](PortOpenRoe r) { *answer = std::move(r); });
+  ASSERT_TRUE(answer->has_value()) << "answered at once";
+  ASSERT_FALSE((*answer)->isOk());
+  EXPECT_EQ((*answer)->error().GetCode(), PortOpenErr::Refused);
+}
+
+TEST(ProtocolPortTest, APortNamesEachClassOnce) {
+  auto h = Harness();
+  EXPECT_EQ(h->runtime_a->Port(kEcho, pp::amp::PortPolicies{}), nullptr);
+  EXPECT_EQ(h->runtime_a->Port(kEcho, pp::amp::PortPolicies{ControlJsonChannelPolicy(), ControlJsonChannelPolicy()}),
+            nullptr);
+  auto port =
+      h->runtime_a->Port(kEcho, pp::amp::PortPolicies{pp::amp::BulkChannelPolicy(), ControlJsonChannelPolicy()});
+  ASSERT_NE(port, nullptr);
+  EXPECT_EQ(port->Policy().cls, pp::amp::ChannelClass::Bulk) << "the first is the default";
+  EXPECT_NE(port->PolicyFor(pp::amp::ChannelClass::Control), nullptr);
+  EXPECT_EQ(port->PolicyFor(pp::amp::ChannelClass::Realtime), nullptr);
 }
 
 } // namespace

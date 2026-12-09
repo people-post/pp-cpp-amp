@@ -1067,7 +1067,21 @@ int64_t AmpRuntime::NowMs() const {
 }
 
 std::shared_ptr<ProtocolPort> AmpRuntime::Port(const std::string& protocol_id, ChannelPolicy policy) {
-  return std::shared_ptr<ProtocolPort>(new ProtocolPort(*this, protocol_id, std::move(policy)));
+  return std::shared_ptr<ProtocolPort>(new ProtocolPort(*this, protocol_id, PortPolicies{std::move(policy)}));
+}
+
+std::shared_ptr<ProtocolPort> AmpRuntime::Port(const std::string& protocol_id, PortPolicies policies) {
+  if (policies.empty()) {
+    return nullptr;
+  }
+  for (size_t i = 0; i < policies.size(); ++i) {
+    for (size_t j = i + 1; j < policies.size(); ++j) {
+      if (policies[i].cls == policies[j].cls) {
+        return nullptr; // one policy per class
+      }
+    }
+  }
+  return std::shared_ptr<ProtocolPort>(new ProtocolPort(*this, protocol_id, std::move(policies)));
 }
 
 std::optional<LinkHandle> AmpRuntime::ConnectedLinkFor(const DialKey& peer_key) const {

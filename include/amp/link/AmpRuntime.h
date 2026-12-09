@@ -461,6 +461,11 @@ public:
    */
   std::shared_ptr<ProtocolPort> Port(const std::string& protocol_id, ChannelPolicy policy);
   /**
+   * A port with a policy per channel class (v7.7): control and media of one protocol id. Null when `policies` is empty
+   * or names a class twice.
+   */
+  std::shared_ptr<ProtocolPort> Port(const std::string& protocol_id, PortPolicies policies);
+  /**
    * The guest view of this node (AmpGuest, v7.6): what a library hosted on it uses — ports, the lane, the clock, dial
    * registration, counts — and not the host's controls. Any thread. This runtime must outlive it and its ports.
    */
