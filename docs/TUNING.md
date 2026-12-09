@@ -50,7 +50,7 @@ by default in v7.x; pp-cpp-mesh's role presets set them, and v8 turns them on by
 | `pre_session.per_source` | 0 (off) | Datagrams naming no association one source may send per window (each may start one). A source is an IPv4 address or an IPv6 /64; ports do not count. Past it they are dropped before the HMAC and the handshake (A-ADV-01) |
 | `pre_session.max_sources` | 4 096 | Sources counted in one window; a further source waits for the next window (the count cannot grow without bound) |
 | `pre_session.window_ms` | 1 000 | The window `per_source` counts in |
-| `pre_session.per_association` | 0 (off) | Plain datagrams one association takes before it has keys; the rest are dropped unread. An honest handshake needs a few dozen |
+| `pre_session.per_association` | 0 (off) | Plain datagrams one association takes before it has keys; the rest are dropped unread. An honest handshake's need grows with the RTT: the link seals only once the whole handshake is done, and its chunks are resent and acked plain until then. Measured (pp-cpp-mesh park tests): 64 is enough at 100 ms RTT, not at 200; 96 at 1.5 s; 128 at 2 s. pp-cpp-mesh's role presets use 256 |
 | `opens.per_window` | 0 (off) | Channel opens a peer may send per window; past it each is refused as "too many channels" (A-ADV-05) |
 | `opens.window_ms` | 1 000 | The window `opens.per_window` counts in |
 | `min_rekey_interval` | 0 (off) | A peer's rekey request sooner than this since the last rekey waits until then; with it on, a rekey ack nobody asked for is ignored (A-ADV-07) |
