@@ -1,5 +1,7 @@
   pp_amp_add_library(pp_amp_link
   AdpMultiaddr.cpp
+  AmpDriver.cpp
+  DriverThread.cpp
   AmpAdpCarrier.cpp
   CarrierLane.cpp
   DialBook.cpp

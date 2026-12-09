@@ -9,7 +9,8 @@ A host embedding Amp gets six things, and nothing else:
 
 1. **A node** — `AmpStack` owns the socket, the identity and the peer table for one local peer.
 2. **One driver** — one thread calls `ClaimDriver` / `Drive`; any other thread queues with `PostToIo`, `PostDeferred`,
-   `PostAfter`, which never wait for the turn.
+   `PostAfter`, which never wait for the turn. `AmpDriver` (v7.2) is that thread: it claims and drives a runtime and
+   waits idle on its socket until the next deadline, a datagram or posted work.
 3. **A dial** — an address in, a coded result out (`EnsureAssociation`, `BurstDial`).
 4. **A channel** — open or bind a protocol id with a `ChannelPolicy`; send, receive, be told when it ends.
 5. **A snapshot** — who is up, who dropped and why, from any thread (`LinkEvent`, `LinkStateView`, `LinkStatsView`,
@@ -27,9 +28,9 @@ headers are test doubles consumers' tests may use.
 
 | Kind | Headers |
 |---|---|
-| **Supported** (23) | `link/AmpStack.h`, `link/MeshRuntime.h`, `link/Types.h`, `link/LinkIdentity.h`, `link/LinkEvents.h`, `link/LinkStateView.h`, `link/LinkStatsView.h`, `link/CodedFailure.h`, `link/NamedTask.h`, `link/IoLaneMutex.h`, `link/AdpMultiaddr.h`, `link/PeerId.h`, `L3/ChannelSession.h`, `L3/ChannelPolicy.h`, `L3/ChannelBridge.h`, `L3/Capability.h`, `L3/AmpChannelLimits.h`, `L3/Types.h`, `L1/Clock.h`, `L1/CodedFailure.h`, `L1/Types.h`, `L1/DatagramIo.h`, `L1/OsUdpDatagramIo.h` |
+| **Supported** (24) | `link/AmpStack.h`, `link/MeshRuntime.h`, `link/AmpDriver.h`, `link/Types.h`, `link/LinkIdentity.h`, `link/LinkEvents.h`, `link/LinkStateView.h`, `link/LinkStatsView.h`, `link/CodedFailure.h`, `link/NamedTask.h`, `link/IoLaneMutex.h`, `link/AdpMultiaddr.h`, `link/PeerId.h`, `L3/ChannelSession.h`, `L3/ChannelPolicy.h`, `L3/ChannelBridge.h`, `L3/Capability.h`, `L3/AmpChannelLimits.h`, `L3/Types.h`, `L1/Clock.h`, `L1/CodedFailure.h`, `L1/Types.h`, `L1/DatagramIo.h`, `L1/OsUdpDatagramIo.h` |
 | **Testing** (2) | `L1/MemoryDatagramIo.h`, `L1/LossyDatagramIo.h` |
-| **Internal** (27) | `link/PeerLink.h`, `link/PeerLinkManager.h`, `link/MeshPump.h`, `link/DialBook.h`, `link/LinkTable.h`, `link/DualDialElector.h`, `link/CarrierLane.h`, `link/AmpAdpCarrier.h`, `link/HostResolver.h`, `link/MshAdpHandshake.h`, `L3/ChannelMux.h`, `L3/ChannelWire.h`, `L3/MessageReassembly.h`, `L2/Session.h`, `L2/SessionAead.h`, `L2/SessionControl.h`, `L2/SessionCrypto.h`, `L2/SessionKeys.h`, `L2/MshHandshake.h`, `L2/MshMessages.h`, `L2/Types.h`, `L1/Connection.h`, `L1/Endpoint.h`, `L1/HmacBinder.h`, `L1/PacketProtection.h`, `L1/ReplayWindow.h`, `L1/WireCodec.h` |
+| **Internal** (28) | `link/PeerLink.h`, `link/PeerLinkManager.h`, `link/MeshPump.h`, `link/DriverThread.h`, `link/DialBook.h`, `link/LinkTable.h`, `link/DualDialElector.h`, `link/CarrierLane.h`, `link/AmpAdpCarrier.h`, `link/HostResolver.h`, `link/MshAdpHandshake.h`, `L3/ChannelMux.h`, `L3/ChannelWire.h`, `L3/MessageReassembly.h`, `L2/Session.h`, `L2/SessionAead.h`, `L2/SessionControl.h`, `L2/SessionCrypto.h`, `L2/SessionKeys.h`, `L2/MshHandshake.h`, `L2/MshMessages.h`, `L2/Types.h`, `L1/Connection.h`, `L1/Endpoint.h`, `L1/HmacBinder.h`, `L1/PacketProtection.h`, `L1/ReplayWindow.h`, `L1/WireCodec.h` |
 
 `ChannelBridge` stays supported: it is the splice a relay uses to forward opaque bytes between two sessions.
 
@@ -121,4 +122,5 @@ bound, as a `ChannelSession` with its link handle) and open it on a link or a di
 hands it over) or standalone (its own node); comms takes the mesh's. The port is the hand-off: a mesh does not hand
 out its Amp node.
 
-The order: these docs; the verbs above (one PR); the driver; the port; then v7.2.0. Each is additive.
+The order: these docs; the verbs above (one PR, #70); the driver (`AmpDriver`, with the mesh's pump thread as the
+internal `DriverThread` and its tests); the port; then v7.2.0. Each is additive.
