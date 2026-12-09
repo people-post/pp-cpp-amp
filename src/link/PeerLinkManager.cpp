@@ -59,9 +59,7 @@ PeerLinkManager::PeerLinkManager(adp::Endpoint& endpoint, MshIdentity local_iden
       local_peer_id_(std::move(local_peer_id)),
       book_(std::move(config)),
       strand_mu_(owned_mu_) {
-  endpoint_.SetTuning(book_.Config().adp);
-  endpoint_.SetPreSessionBudget(book_.Config().budgets.pre_session);
-  endpoint_.SetAcceptKey(PreSessionPeerKey());
+  ApplyConfigToEndpoint();
   InstallAcceptHandler();
 }
 
@@ -72,10 +70,18 @@ PeerLinkManager::PeerLinkManager(adp::Endpoint& endpoint, MshIdentity local_iden
       local_peer_id_(std::move(local_peer_id)),
       book_(std::move(config)),
       strand_mu_(strand_mu) {
-  endpoint_.SetTuning(book_.Config().adp);
-  endpoint_.SetPreSessionBudget(book_.Config().budgets.pre_session);
-  endpoint_.SetAcceptKey(PreSessionPeerKey());
+  ApplyConfigToEndpoint();
   InstallAcceptHandler();
+}
+
+void PeerLinkManager::ApplyConfigToEndpoint() {
+  const auto& config = book_.Config();
+  endpoint_.SetTuning(config.adp);
+  endpoint_.SetPreSessionBudget(config.budgets.pre_session);
+  endpoint_.SetAcceptKey(PreSessionPeerKey());
+  // The endpoint's backstop on accepted associations: at least the table and its backlog (a host no longer sets it).
+  endpoint_.SetMaxAcceptedConnections(
+      std::max(adp::Endpoint::kDefaultMaxAcceptedConnections, config.max_links + config.max_pending_inbound));
 }
 
 PeerLinkManager::~PeerLinkManager() {
@@ -482,6 +488,21 @@ PeerLinkBudgetStats PeerLinkManager::BudgetStats() const {
   stats.rekeys_held = rekeys_held_.load(std::memory_order_relaxed);
   stats.rekey_acks_ignored = rekey_acks_ignored_.load(std::memory_order_relaxed);
   return stats;
+}
+
+std::vector<LinkSnapshotEx> PeerLinkManager::LinksOfPeer(const std::string& peer_id) const {
+  std::lock_guard lock(strand_mu_);
+  std::vector<LinkSnapshotEx> links;
+  if (peer_id.empty()) {
+    return links;
+  }
+  table_.ForEach([&](const PeerLink& link) {
+    if (link.Phase() == PeerLinkPhase::Connected && link.RemotePeerId() == peer_id) {
+      const auto* ep = book_.Find(link.PeerKey());
+      links.push_back(SnapshotOf(&link, link.PeerKey(), ep != nullptr, ep ? ep->multiaddr : std::string{}));
+    }
+  });
+  return links;
 }
 
 bool PeerLinkManager::OnLinkEstablished(PeerLink& link) {
@@ -990,6 +1011,19 @@ void PeerLinkManager::OpenChannelOnLink(PeerLink& link, const std::string& proto
       on_complete(*channel_id);
     }
   }
+}
+
+void PeerLinkManager::OpenChannelOnLink(const LinkHandle link, const std::string& protocol_id, ChannelPolicy policy,
+                                        ChannelCb on_complete) {
+  std::lock_guard lock(strand_mu_);
+  auto* live = table_.FindLive(link);
+  if (!live) {
+    if (on_complete) {
+      on_complete(ChannelRoe::error(Failure::Of(Err::LinkNotFound, "amp link: the link is gone")));
+    }
+    return;
+  }
+  OpenChannelOnLink(*live, protocol_id, std::move(policy), std::move(on_complete));
 }
 
 void PeerLinkManager::OpenChannel(const std::string& peer_key, const std::string& protocol_id, ChannelPolicy policy,
@@ -1911,8 +1945,10 @@ void PeerLinkManager::TickChannelOpenWaitersLocked(const int64_t now) {
       bool open = false;
       const bool link_gone = waiter.link.valid() && !link; // the bound link is gone; its channel went with it
       bool refused = false;
+      bool opening = false;
       if (link && link->Mux() && link->Phase() == PeerLinkPhase::Connected && ch != 0) {
         const auto state = link->Mux()->State(ch);
+        opening = state == ChannelState::Opening;
         open = state == ChannelState::Open;
         // Closed on a connected link: the peer refused the open (no handler) or it already ended —
         // it will not open, so fail now instead of at the deadline.
@@ -1924,9 +1960,12 @@ void PeerLinkManager::TickChannelOpenWaitersLocked(const int64_t now) {
       } else if (link_gone) {
         outcome = ChannelOpenErr::LinkGone;
       } else if (refused) {
-        outcome = ChannelOpenErr::Refused;
+        outcome = link->Mux()->WasRefusedNoHandler(ch) ? ChannelOpenErr::RefusedNoHandler : ChannelOpenErr::Refused;
       } else if (waiter.deadline_ms > 0 && now >= waiter.deadline_ms) {
         outcome = ChannelOpenErr::Timeout;
+        if (waiter.reset_on_timeout && opening) {
+          (void)link->Mux()->ResetChannel(ch); // the peer drops its end; nothing here waits on it any more
+        }
       }
       if (outcome) {
         if (waiter.done) {
@@ -2477,15 +2516,20 @@ void PeerLinkManager::AwaitChannelOpen(const DialKey& peer_key, const uint32_t c
   const int64_t deadline_ms = endpoint_.GetClock().NowMs() + std::max<int64_t>(remaining.count(), 0);
   std::lock_guard lock(strand_mu_);
   channel_open_waiters_.push_back(ChannelOpenWaiter{peer_key, PinChannelOpenLinkLocked(peer_key), channel_id,
-                                                    deadline_ms, CodedChannelOpenDone(channel_id, std::move(done))});
+                                                    deadline_ms, CodedChannelOpenDone(channel_id, std::move(done)),
+                                                    /*reset_on_timeout=*/true});
 }
 
 void PeerLinkManager::AwaitChannelOpenOnLink(const LinkHandle link, const uint32_t channel_id,
                                              const std::chrono::milliseconds remaining, ChannelOpenCb done) {
   const int64_t deadline_ms = endpoint_.GetClock().NowMs() + std::max<int64_t>(remaining.count(), 0);
   std::lock_guard lock(strand_mu_);
-  channel_open_waiters_.push_back(
-      ChannelOpenWaiter{{}, link, channel_id, deadline_ms, CodedChannelOpenDone(channel_id, std::move(done))});
+  channel_open_waiters_.push_back(ChannelOpenWaiter{{},
+                                                    link,
+                                                    channel_id,
+                                                    deadline_ms,
+                                                    CodedChannelOpenDone(channel_id, std::move(done)),
+                                                    /*reset_on_timeout=*/true});
 }
 
 LinkHandle PeerLinkManager::PinChannelOpenLinkLocked(const DialKey& peer_key) {
@@ -2507,6 +2551,9 @@ std::function<void(ChannelOpenErr)> PeerLinkManager::CodedChannelOpenDone(const 
         return;
       case ChannelOpenErr::Refused:
         done(CodedFailure<ChannelOpenErr>::Of(outcome, "amp link manager: the peer refused the channel or ended it"));
+        return;
+      case ChannelOpenErr::RefusedNoHandler:
+        done(CodedFailure<ChannelOpenErr>::Of(outcome, "amp link manager: the peer serves no such protocol"));
         return;
       case ChannelOpenErr::LinkGone:
         done(CodedFailure<ChannelOpenErr>::Of(outcome, "amp link manager: the channel's link is gone"));

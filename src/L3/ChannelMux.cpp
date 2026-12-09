@@ -172,6 +172,10 @@ void ChannelMux::SetOpenBudget(const OpenBudget& budget, std::function<void()> o
   open_window_ms_ = now_ms_();
 }
 
+bool ChannelMux::WasRefusedNoHandler(const uint32_t channel_id) const {
+  return std::find(refused_no_handler_.begin(), refused_no_handler_.end(), channel_id) != refused_no_handler_.end();
+}
+
 bool ChannelMux::TakeOpenBudget() {
   if (open_budget_.per_window == 0) {
     return true;
@@ -518,6 +522,12 @@ Roe<void> ChannelMux::HandleOpenAck(ChannelFrame frame) {
     return Error("amp mux: open ack for unknown channel");
   }
   if (frame.open_ack_result != 0) {
+    if (frame.open_ack_result == kOpenAckNoHandler) {
+      refused_no_handler_.push_back(frame.header.channel_id);
+      if (refused_no_handler_.size() > kRefusalsKept) {
+        refused_no_handler_.pop_front();
+      }
+    }
     channel->state = ChannelState::Closed;
     pending_open_data_.erase(frame.header.channel_id);
     NotifyTerminal(*channel, frame.open_ack_result == kOpenAckNoHandler ? kOpenRejectedNoHandler : "open rejected");

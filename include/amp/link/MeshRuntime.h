@@ -315,6 +315,11 @@ public:
   void OpenChannel(const DialKey& peer_key, const std::string& protocol_id, ChannelPolicy policy,
                    PeerLinkManager::ChannelCb on_complete);
   /**
+   * Open `protocol_id` on the one link `link` names (a relay opening its target's protocol on that target's link):
+   * LinkNotFound when the link is gone, AssociationNotReady when it is not connected. AwaitChannelOpen(link, …) next.
+   */
+  void OpenChannel(LinkHandle link, const std::string& protocol_id, ChannelPolicy policy, ChannelCb on_complete);
+  /**
    * Absolute Amp-clock deadline (`Endpoint::GetClock().NowMs()`). Prefer WhenChannelOpenIn.
    */
   void WhenChannelOpen(const DialKey& peer_key, uint32_t channel_id, int64_t deadline_ms_abs,
@@ -371,6 +376,18 @@ public:
   adp::EndpointStats DatagramStats() const;
   LinkSnapshotEx SnapshotByDialKey(const DialKey& key) const;
   LinkSnapshotEx SnapshotByPeerId(const std::string& peer_id, TransportClass prefer = TransportClass::Adp) const;
+  /** Every Connected link to `peer_id` (ADP and carrier-backed): how many, and each one's handle and path. */
+  std::vector<LinkSnapshotEx> LinksOfPeer(const std::string& peer_id) const;
+  /**
+   * Whether the Connected ADP link to `peer_key` (dial key or PeerId) is alive: true at once when heard from within
+   * `heard_within`, else after a probe (false when it is evicted for silence or goes). `done` runs on the io lane.
+   */
+  void VerifyLink(const DialKey& peer_key, std::chrono::milliseconds heard_within,
+                  std::function<void(bool alive)> done);
+  /** Each round-trip sample (ms), on the io lane (a host's histogram). Set before traffic starts. */
+  void SetRttObserver(std::function<void(int64_t rtt_ms)> observer);
+  /** The Amp clock now (ms): the clock every Amp deadline is on. Any thread. */
+  int64_t NowMs() const;
   PeerLinkSnapshot GetLinkSnapshot(const DialKey& peer_key) const;
   bool IsConnected(const DialKey& peer_key) const;
   bool IsConnectedToPeerId(const std::string& peer_id) const;

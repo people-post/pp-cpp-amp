@@ -43,31 +43,14 @@ public:
   /** An inbound link silent this long, with no open channel and not warm, may be evicted for a newcomer. */
   static constexpr int64_t kMinIdleForEvictionMs = 1000;
 
-  enum class Err : int32_t {
-    Ok = 0,
-    EndpointNotRegistered,
-    DialInBackoff,
-    TooManyConcurrentDials,
-    MaxLinksReached,
-    AssociationNotReady,
-    LinkNotFound,
-    NestedCarrierIncomplete,
-    DialTimeout,
-    HandshakeFailed,
-    TransportFailed,
-    DualDialLost,
-    ChannelOpenFailed,
-    /** The peer speaks another wire version (its version negotiation reply, N032). */
-    VersionMismatch,
-    Generic,
-  };
+  /** The supported names are in link/Types.h (LinkErr, LinkRoe, ChannelRoe); these aliases leave at v8. */
+  using Err = LinkErr;
+  using Failure = LinkFailure;
+  using LinkRoe = ::pp::amp::LinkRoe;
+  using ChannelRoe = ::pp::amp::ChannelRoe;
 
-  using Failure = CodedFailure<Err>;
-  using LinkRoe = CodedRoe<void, Err>;
-  using ChannelRoe = CodedRoe<uint32_t, Err>;
-
-  using LinkCb = std::function<void(LinkRoe)>;
-  using ChannelCb = std::function<void(ChannelRoe)>;
+  using LinkCb = ::pp::amp::LinkCb;
+  using ChannelCb = ::pp::amp::ChannelCb;
   /** Product/L4 inbound OPEN — no PeerLink& (ADR_LINK_PLANE). */
   using ProtocolHandler =
       std::function<void(LinkHandle handle, const std::string& remote_peer_id, uint32_t channel_id)>;
@@ -156,6 +139,8 @@ public:
   void OpenChannel(const std::string& peer_key, const std::string& protocol_id, ChannelPolicy policy,
                    ChannelCb on_complete);
   void OpenChannelOnLink(PeerLink& link, const std::string& protocol_id, ChannelPolicy policy, ChannelCb on_complete);
+  /** OpenChannelOnLink on the link `link` names: LinkNotFound when it is gone, AssociationNotReady when not connected. */
+  void OpenChannelOnLink(LinkHandle link, const std::string& protocol_id, ChannelPolicy policy, ChannelCb on_complete);
 
   void EstablishNestedOverCarrier(const std::string& peer_key, std::shared_ptr<ChannelSession> carrier, bool initiator,
                                   LinkCb on_complete);
@@ -322,6 +307,8 @@ public:
   const PeerLink* ResolveConnectedLink(const std::string& peer_key) const;
 
   size_t CountConnectedLinksForPeerId(const std::string& peer_id) const;
+  /** The Connected links to `peer_id`, ADP and carrier-backed. */
+  std::vector<LinkSnapshotEx> LinksOfPeer(const std::string& peer_id) const;
   size_t CountLinks() const;
   /**
    * A gate on new inbound associations, asked before any handshake work (the MSH signature and its checks): when it
@@ -382,6 +369,8 @@ private:
   void InstallAcceptHandler();
   void OnInboundConnection(std::shared_ptr<adp::Connection> connection);
   bool OnLinkEstablished(PeerLink& link);
+  /** The config's tuning, budgets and accept cap, onto the endpoint (both constructors). */
+  void ApplyConfigToEndpoint();
   /**
    * Drop, at the next Tick, the link that occupies `peer_key` now. Deferred drops are held by
    * handle: a replacement inserted under the same key before Tick is never hit.
@@ -528,6 +517,8 @@ private:
     int64_t deadline_ms = 0;
     /** Told how the wait ended (Ok: the channel is open). */
     std::function<void(ChannelOpenErr)> done;
+    /** AwaitChannelOpen's: a channel still opening at the deadline is reset (the bool forms leave it). */
+    bool reset_on_timeout = false;
   };
   /** The key's live link now (pinned: re-resolving each tick could poll another link's mux), or none. */
   LinkHandle PinChannelOpenLinkLocked(const DialKey& peer_key);

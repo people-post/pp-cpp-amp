@@ -1,0 +1,214 @@
+#include "amp/L3/ChannelPolicy.h"
+#include "amp/link/MeshRuntime.h"
+#include "amp/link/Types.h"
+#include "support/mesh_test_harness.h"
+
+#include <gtest/gtest.h>
+#include <sodium.h>
+
+#include <chrono>
+#include <memory>
+#include <optional>
+#include <string>
+#include <type_traits>
+#include <vector>
+
+// Step 3e's verbs (docs/HOST_API.md): what pp-cpp-mesh reached past the surface for — a mux, a PeerLink, the
+// Endpoint — asked of MeshRuntime and ChannelSession alone.
+
+namespace pbr::test {
+namespace {
+
+using namespace std::chrono_literals;
+using pp::amp::ChannelOpenErr;
+using pp::amp::ChannelOpenRoe;
+using pp::amp::ChannelRoe;
+using pp::amp::ChannelState;
+using pp::amp::ControlJsonChannelPolicy;
+using pp::amp::LinkErr;
+using pp::amp::LinkHandle;
+using pp::amp::PeerLinkManager;
+
+// One error enum: the manager's names are aliases of the supported ones (they leave at v8).
+static_assert(std::is_same_v<PeerLinkManager::Err, LinkErr>);
+static_assert(std::is_same_v<PeerLinkManager::LinkRoe, pp::amp::LinkRoe>);
+static_assert(std::is_same_v<PeerLinkManager::ChannelRoe, ChannelRoe>);
+static_assert(std::is_same_v<PeerLinkManager::Failure, pp::amp::LinkFailure>);
+
+constexpr const char* kServed = "/test/host-verbs/served/1";
+
+std::unique_ptr<AmpMeshHarness> Harness() {
+  EXPECT_GE(sodium_init(), 0);
+  auto created = AmpMeshHarness::Create();
+  EXPECT_TRUE(created.isOk());
+  return std::move(created.value());
+}
+
+/** Drive A (and B unless `b_silent`), moving the virtual clock 10 ms a round, until `done` or `budget_ms`. */
+void RunUntil(AmpMeshHarness& h, const std::function<bool()>& done, const int64_t budget_ms = 9000,
+              const bool b_silent = false) {
+  for (int64_t t = 0; t < budget_ms && !done(); t += 10) {
+    h.runtime_a->Drive();
+    if (!b_silent) {
+      h.runtime_b->Drive();
+    }
+    h.clock->Advance(10);
+  }
+}
+
+LinkHandle Connect(AmpMeshHarness& h) {
+  h.runtime_b->SetProtocolHandler(kServed, [](LinkHandle, const std::string&, uint32_t) {});
+  EXPECT_TRUE(h.runtime_a->RegisterEndpoint("b", h.ma_b));
+  auto ok = std::make_shared<std::optional<bool>>();
+  h.runtime_a->EnsureAssociation("b", [ok](pp::amp::LinkRoe r) { *ok = static_cast<bool>(r); });
+  RunUntil(h, [&] { return ok->has_value(); });
+  EXPECT_EQ(*ok, std::optional<bool>(true));
+  const auto link = h.runtime_a->PublishedLinkByDialKey("b");
+  EXPECT_TRUE(link.has_value());
+  return link.value_or(LinkHandle{});
+}
+
+/** Open `protocol` on `link` and wait until the peer took it. */
+uint32_t OpenAndAwait(AmpMeshHarness& h, const LinkHandle link, const std::string& protocol);
+
+std::optional<ChannelRoe> OpenOn(AmpMeshHarness& h, const LinkHandle link, const std::string& protocol) {
+  auto result = std::make_shared<std::optional<ChannelRoe>>();
+  h.runtime_a->OpenChannel(link, protocol, ControlJsonChannelPolicy(), [result](ChannelRoe r) { *result = r; });
+  RunUntil(h, [&] { return result->has_value(); });
+  return *result;
+}
+
+uint32_t OpenAndAwait(AmpMeshHarness& h, const LinkHandle link, const std::string& protocol) {
+  const auto opened = OpenOn(h, link, protocol);
+  EXPECT_TRUE(opened.has_value() && opened->isOk());
+  if (!opened.has_value() || !opened->isOk()) {
+    return 0;
+  }
+  auto result = std::make_shared<std::optional<ChannelOpenRoe>>();
+  h.runtime_a->AwaitChannelOpen(link, opened->value(), 5s, [result](ChannelOpenRoe r) { *result = std::move(r); });
+  RunUntil(h, [&] { return result->has_value(); });
+  EXPECT_TRUE(result->has_value() && (*result)->isOk());
+  return opened->value();
+}
+
+TEST(HostApiVerbsTest, AChannelOpensOnTheLinkAHandleNames) {
+  auto h = Harness();
+  const LinkHandle link = Connect(*h);
+  const auto opened = OpenOn(*h, link, kServed);
+  ASSERT_TRUE(opened.has_value());
+  ASSERT_TRUE(opened->isOk()) << opened->error().message;
+  auto result = std::make_shared<std::optional<ChannelOpenRoe>>();
+  h->runtime_a->AwaitChannelOpen(link, opened->value(), 5s, [result](ChannelOpenRoe r) { *result = std::move(r); });
+  RunUntil(*h, [&] { return result->has_value(); });
+  ASSERT_TRUE(result->has_value() && (*result)->isOk());
+}
+
+TEST(HostApiVerbsTest, AnOpenOnALinkThatIsGoneSaysLinkNotFound) {
+  auto h = Harness();
+  LinkHandle link = Connect(*h);
+  ++link.generation;
+  const auto opened = OpenOn(*h, link, kServed);
+  ASSERT_TRUE(opened.has_value());
+  ASSERT_FALSE(opened->isOk());
+  EXPECT_EQ(opened->error().GetCode(), LinkErr::LinkNotFound);
+}
+
+// An open nobody waits on any more is not left half-open: AwaitChannelOpen resets it at its deadline.
+TEST(HostApiVerbsTest, AnOpenThatTimesOutIsReset) {
+  auto h = Harness();
+  const LinkHandle link = Connect(*h);
+  const auto opened = OpenOn(*h, link, kServed);
+  ASSERT_TRUE(opened.has_value() && opened->isOk());
+  const uint32_t channel = opened->value();
+  EXPECT_EQ(h->runtime_a->GetChannelState(link, channel), std::optional(ChannelState::Opening));
+
+  auto result = std::make_shared<std::optional<ChannelOpenRoe>>();
+  h->runtime_a->AwaitChannelOpen(link, channel, 300ms, [result](ChannelOpenRoe r) { *result = std::move(r); });
+  RunUntil(*h, [&] { return result->has_value(); }, 2000, /*b_silent=*/true); // B never answers
+  ASSERT_TRUE(result->has_value());
+  ASSERT_FALSE((*result)->isOk());
+  EXPECT_EQ((*result)->error().GetCode(), ChannelOpenErr::Timeout);
+  EXPECT_NE(h->runtime_a->GetChannelState(link, channel), std::optional(ChannelState::Opening)) << "reset";
+}
+
+// The bool form (it leaves at v8) keeps its behaviour: a timed-out open stays as it was.
+TEST(HostApiVerbsTest, TheBoolFormLeavesATimedOutOpenAsItWas) {
+  auto h = Harness();
+  const LinkHandle link = Connect(*h);
+  const auto opened = OpenOn(*h, link, kServed);
+  ASSERT_TRUE(opened.has_value() && opened->isOk());
+  const uint32_t channel = opened->value();
+  auto ok = std::make_shared<std::optional<bool>>();
+  h->runtime_a->WhenChannelOpenIn("b", channel, 300ms, [ok](bool r) { *ok = r; });
+  RunUntil(*h, [&] { return ok->has_value(); }, 2000, /*b_silent=*/true);
+  EXPECT_EQ(*ok, std::optional<bool>(false));
+  EXPECT_EQ(h->runtime_a->GetChannelState(link, channel), std::optional(ChannelState::Opening));
+}
+
+TEST(HostApiVerbsTest, APeersConnectedLinksAreListed) {
+  auto h = Harness();
+  const LinkHandle link = Connect(*h);
+  const auto links = h->runtime_a->LinksOfPeer(h->peer_id_b);
+  ASSERT_EQ(links.size(), 1u);
+  EXPECT_EQ(links[0].handle, link);
+  EXPECT_EQ(links[0].peer_id, h->peer_id_b);
+  EXPECT_TRUE(h->runtime_a->LinksOfPeer("QmNobody").empty());
+  EXPECT_TRUE(h->runtime_a->LinksOfPeer("").empty());
+}
+
+TEST(HostApiVerbsTest, VerifyLinkSaysAliveForALiveLinkAndNotForNone) {
+  auto h = Harness();
+  (void)Connect(*h);
+  auto alive = std::make_shared<std::optional<bool>>();
+  auto none = std::make_shared<std::optional<bool>>();
+  h->runtime_a->VerifyLink("b", 5s, [alive](bool a) { *alive = a; });
+  h->runtime_a->VerifyLink("nobody", 5s, [none](bool a) { *none = a; });
+  RunUntil(*h, [&] { return alive->has_value() && none->has_value(); });
+  EXPECT_EQ(*alive, std::optional<bool>(true));
+  EXPECT_EQ(*none, std::optional<bool>(false));
+}
+
+TEST(HostApiVerbsTest, NowMsIsTheAmpClock) {
+  auto h = Harness();
+  EXPECT_EQ(h->runtime_a->NowMs(), h->clock->NowMs());
+  h->clock->Advance(1234);
+  EXPECT_EQ(h->runtime_a->NowMs(), h->clock->NowMs());
+}
+
+TEST(HostApiVerbsTest, TheRttObserverHearsEachSample) {
+  auto h = Harness();
+  auto samples = std::make_shared<uint64_t>(0);
+  h->runtime_a->SetRttObserver([samples](int64_t) { ++*samples; });
+  const LinkHandle link = Connect(*h);
+  (void)OpenOn(*h, link, kServed);
+  RunUntil(*h, [] { return false; }, 200);
+  const uint64_t counted = h->runtime_a->DatagramStats().rtt_samples;
+  EXPECT_GT(counted, 0u);
+  EXPECT_EQ(*samples, counted);
+}
+
+TEST(HostApiVerbsTest, ABoundChannelsPolicyChanges) {
+  auto h = Harness();
+  const LinkHandle link = Connect(*h);
+  auto policy = ControlJsonChannelPolicy();
+  policy.max_message_bytes = 1024; // below the class's ceiling, so a larger one is a real change
+  const size_t larger = policy.max_message_bytes * 4;
+  const auto noop = [](pp::Roe<std::vector<uint8_t>>) { return true; };
+
+  auto before = h->runtime_a->BindChannel(link, OpenAndAwait(*h, link, kServed), policy, noop);
+  ASSERT_NE(before, nullptr);
+  EXPECT_EQ(before->Send(std::vector<uint8_t>(larger, 'x')).error().GetCode(), pp::amp::ChannelSendErr::TooLarge);
+
+  auto after = h->runtime_a->BindChannel(link, OpenAndAwait(*h, link, kServed), policy, noop);
+  ASSERT_NE(after, nullptr);
+  policy.max_message_bytes = larger;
+  ASSERT_TRUE(after->SetPolicy(policy).isOk());
+  const auto sent = after->Send(std::vector<uint8_t>(larger, 'x'));
+  EXPECT_TRUE(sent.isOk()) << "the new policy's limit: " << (sent.isOk() ? "" : sent.error().message);
+
+  after->Close();
+  EXPECT_FALSE(after->SetPolicy(policy).isOk()) << "a closed session has no channel to change";
+}
+
+} // namespace
+} // namespace pbr::test

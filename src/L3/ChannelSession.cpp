@@ -100,6 +100,17 @@ void ChannelSession::SetFrameHandler(FrameHandler on_frame) {
   on_frame_ = SharedFrameHandler(std::move(on_frame));
 }
 
+Roe<void> ChannelSession::SetPolicy(ChannelPolicy policy) {
+  if (closed_ || !mux_) {
+    return Error("amp channel session: not bound");
+  }
+  if (auto applied = mux_->ApplyChannelPolicy(channel_id_, policy); !applied) {
+    return applied;
+  }
+  policy_ = std::move(policy);
+  return Roe<void>();
+}
+
 void ChannelSession::SetClosedCallback(ClosedCallback on_closed) {
   on_closed_ = std::move(on_closed);
 }

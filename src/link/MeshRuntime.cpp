@@ -941,6 +941,11 @@ void MeshRuntime::OpenChannel(const DialKey& peer_key, const std::string& protoc
   links_.OpenChannel(peer_key, protocol_id, std::move(policy), std::move(on_complete));
 }
 
+void MeshRuntime::OpenChannel(const LinkHandle link, const std::string& protocol_id, ChannelPolicy policy,
+                              ChannelCb on_complete) {
+  links_.OpenChannelOnLink(link, protocol_id, std::move(policy), std::move(on_complete));
+}
+
 void MeshRuntime::WhenChannelOpen(const DialKey& peer_key, uint32_t channel_id, int64_t deadline_ms_abs,
                                   std::function<void(bool ok)> done) {
   links_.WhenChannelOpen(peer_key, channel_id, deadline_ms_abs, std::move(done));
@@ -1020,6 +1025,24 @@ void MeshRuntime::SetAcceptInbound(const bool accept) {
 
 adp::EndpointStats MeshRuntime::DatagramStats() const {
   return endpoint_.Stats();
+}
+
+std::vector<LinkSnapshotEx> MeshRuntime::LinksOfPeer(const std::string& peer_id) const {
+  return links_.LinksOfPeer(peer_id);
+}
+
+void MeshRuntime::VerifyLink(const DialKey& peer_key, const std::chrono::milliseconds heard_within,
+                             std::function<void(bool alive)> done) {
+  links_.VerifyLink(peer_key, heard_within, std::move(done));
+}
+
+void MeshRuntime::SetRttObserver(std::function<void(int64_t rtt_ms)> observer) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  WithIoLock([&] { endpoint_.SetRttObserver(std::move(observer)); });
+}
+
+int64_t MeshRuntime::NowMs() const {
+  return endpoint_.GetClock().NowMs();
 }
 
 LinkSnapshotEx MeshRuntime::SnapshotByDialKey(const DialKey& key) const {

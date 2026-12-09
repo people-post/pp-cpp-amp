@@ -38,6 +38,11 @@ public:
   void SetFrameHandler(FrameHandler on_frame);
   /** Replace the terminal/close callback after Bind. */
   void SetClosedCallback(ClosedCallback on_closed);
+  /**
+   * Change a bound channel's policy (a relay's near leg, once its request says what it carries). Messages part-way
+   * through reassembly are dropped. Fails when the session is closed or not bound.
+   */
+  Roe<void> SetPolicy(ChannelPolicy policy);
 
   /**
    * Send an L4 payload: to the mux at once, which sends a best-effort frame to the link and holds a reliable one for
