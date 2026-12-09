@@ -10,8 +10,8 @@
 #include "amp/link/AdpMultiaddr.h"
 #include "amp/link/AmpStack.h"
 #include "amp/link/DialBook.h"
-#include "amp/link/MeshPump.h"
-#include "amp/link/MeshRuntime.h"
+#include "amp/link/EndpointPump.h"
+#include "amp/link/AmpRuntime.h"
 #include "amp/link/PeerLinkManager.h"
 #include "support/mesh_test_harness.h"
 #include "support/mesh_harness_support.h"
@@ -49,8 +49,8 @@ struct MeshLinkFixture {
   MshIdentity bob;
   std::unique_ptr<PeerLinkManager> mgr_a;
   std::unique_ptr<PeerLinkManager> mgr_b;
-  std::unique_ptr<MeshPump> pump_a;
-  std::unique_ptr<MeshPump> pump_b;
+  std::unique_ptr<EndpointPump> pump_a;
+  std::unique_ptr<EndpointPump> pump_b;
 
   /** `tune` applies to both sides, then `tune_b` to bob's only (a server under test). */
   /** `wrap_b`, if set, wraps bob's datagram IO (a test's filter on what bob sends). */
@@ -107,8 +107,8 @@ struct MeshLinkFixture {
     }
     f.mgr_a = std::make_unique<PeerLinkManager>(*f.ep_a, f.alice, "QmAlice", config_a);
     f.mgr_b = std::make_unique<PeerLinkManager>(*f.ep_b, f.bob, "QmBob", config_b);
-    f.pump_a = std::make_unique<MeshPump>(*f.ep_a, *f.mgr_a);
-    f.pump_b = std::make_unique<MeshPump>(*f.ep_b, *f.mgr_b);
+    f.pump_a = std::make_unique<EndpointPump>(*f.ep_a, *f.mgr_a);
+    f.pump_b = std::make_unique<EndpointPump>(*f.ep_b, *f.mgr_b);
     return f;
   }
 
@@ -395,7 +395,7 @@ TEST(MeshLinkTest, EnsureAssociationOverMemoryIo) {
   ASSERT_NE(fixture->mgr_b->FindConnectedInboundLink(), nullptr);
 }
 
-/** A host resolver the test answers by hand (as MeshRuntime's would, later, on the io lane). */
+/** A host resolver the test answers by hand (as AmpRuntime's would, later, on the io lane). */
 struct ManualResolver {
   struct Request {
     std::string host;
@@ -655,7 +655,7 @@ TEST(MeshLinkTest, AFullTableEvictsItsLongestIdleInboundLink) {
     return pk == bob_pub ? "QmBob" : IdentityPublicKeyFingerprint(pk);
   };
   PeerLinkManager mgr_c(ep_c, carol, "QmCarol", config_c);
-  MeshPump pump_c(ep_c, mgr_c);
+  EndpointPump pump_c(ep_c, mgr_c);
   auto pumpAll = [&](const std::function<bool()>& done, int64_t budget_ms) {
     for (int64_t t = 0; t < budget_ms && !done(); t += 10) {
       fixture->PumpBoth();
@@ -1742,7 +1742,7 @@ TEST(MeshLinkTest, InboundLinkIsDroppedWhenItsHandshakeFails) {
   forged.ml_dsa_public_key = fixture->bob.ml_dsa_public_key;
   fixture->pump_a.reset();
   fixture->mgr_a = std::make_unique<PeerLinkManager>(*fixture->ep_a, forged, "QmAlice");
-  fixture->pump_a = std::make_unique<MeshPump>(*fixture->ep_a, *fixture->mgr_a);
+  fixture->pump_a = std::make_unique<EndpointPump>(*fixture->ep_a, *fixture->mgr_a);
 
   std::vector<LinkEvent> events_b;
   fixture->mgr_b->AddLinkEventListener([&](const LinkEvent& event) { events_b.push_back(event); });
@@ -1818,7 +1818,7 @@ TEST(MeshLinkTest, LinkIsDroppedAtOnceWhenTheOsReportsThePeerUnreachable) {
   EXPECT_TRUE(dropped);
 }
 
-// A dial whose hello, queued in a corked round (MeshRuntime::Drive corks each), finds no route at the flush fails
+// A dial whose hello, queued in a corked round (AmpRuntime::Drive corks each), finds no route at the flush fails
 // its dial at the next walk: its waiter is told and its slot freed. Evicted without finishing, the dial leaked its
 // slot and its waiters; a few network changes later every dial was "too many concurrent dials" (pp-browser app lab
 // group_call_on_the_road, 2026-11-11).
@@ -1941,7 +1941,7 @@ TEST(MeshLinkTest, ServerAtMaxLinksAdmitsANewPeerOnceTheLastOneClosed) {
     return pk == bob_pub ? "QmBob" : IdentityPublicKeyFingerprint(pk);
   };
   PeerLinkManager mgr_c(ep_c, carol, "QmCarol", config_c);
-  MeshPump pump_c(ep_c, mgr_c);
+  EndpointPump pump_c(ep_c, mgr_c);
   ASSERT_TRUE(static_cast<bool>(mgr_c.RegisterEndpoint("bob", *bob_addr)));
   bool second = false;
   mgr_c.EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe result) { second = static_cast<bool>(result); });
@@ -2353,7 +2353,7 @@ TEST(MeshLinkTest, VerifyLinkKeepsALinkThatAnswers) {
   EXPECT_FALSE(*none) << "no Connected link";
 }
 
-TEST(MeshRuntimeTest, PumpDrivesAssociationRoundTrip) {
+TEST(AmpRuntimeTest, PumpDrivesAssociationRoundTrip) {
   ASSERT_GE(sodium_init(), 0);
   auto created = pbr::test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created));
@@ -2380,7 +2380,7 @@ TEST(MeshRuntimeTest, PumpDrivesAssociationRoundTrip) {
 // Stopping a runtime is a goodbye, not a silence: the peer drops our link without waiting it out.
 // The walks (io ticks, the link and connection sweeps) run on the housekeeping cadence, not every round: a walk
 // per round cost a busy node its links times its datagram rate (pp-browser STRESS_LAB, 2026-11-07). 0: every round.
-TEST(MeshRuntimeTest, HousekeepingRunsOnItsCadenceNotEveryRound) {
+TEST(AmpRuntimeTest, HousekeepingRunsOnItsCadenceNotEveryRound) {
   ASSERT_GE(sodium_init(), 0);
   auto created = pbr::test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created));
@@ -2405,7 +2405,7 @@ TEST(MeshRuntimeTest, HousekeepingRunsOnItsCadenceNotEveryRound) {
 // A Connected link whose connection closed is gone after one round, not at the next housekeeping walk (50 ms): a dial
 // in between took the dead link and failed with "send on closed connection" (pp-browser
 // CallMediaLegCoordinatorTest.RedialAfterPeerSilentlyDroppedLink).
-TEST(MeshRuntimeTest, AClosedConnectionsLinkGoesAtOnce) {
+TEST(AmpRuntimeTest, AClosedConnectionsLinkGoesAtOnce) {
   ASSERT_GE(sodium_init(), 0);
   auto created = pbr::test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created));
@@ -2427,7 +2427,7 @@ TEST(MeshRuntimeTest, AClosedConnectionsLinkGoesAtOnce) {
   EXPECT_EQ(harness->mgr_a().FindLink("b"), nullptr) << "the closed link is still there until the next walk";
 }
 
-TEST(MeshRuntimeTest, StopClosesEveryLinkAndThePeerEvicts) {
+TEST(AmpRuntimeTest, StopClosesEveryLinkAndThePeerEvicts) {
   ASSERT_GE(sodium_init(), 0);
   auto created = pbr::test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created));
@@ -2855,8 +2855,8 @@ TEST(MeshLinkTest, EnsureAssociationOverMemoryIoIpv6) {
   };
   PeerLinkManager mgr_a(*ep_a, alice, "QmAlice6", config_a);
   PeerLinkManager mgr_b(*ep_b, bob, "QmBob6");
-  MeshPump pump_a(*ep_a, mgr_a);
-  MeshPump pump_b(*ep_b, mgr_b);
+  EndpointPump pump_a(*ep_a, mgr_a);
+  EndpointPump pump_b(*ep_b, mgr_b);
 
   auto bob_addr = FormatAdpMultiaddr(addr_b, "QmBob6");
   ASSERT_TRUE(static_cast<bool>(bob_addr));
@@ -3197,7 +3197,7 @@ TEST(MeshLinkTest, ACandidateThatAnswersKeepsTheFullDialBudget) {
   EXPECT_EQ(fixture->mgr_a->Book().Find("bob")->multiaddr, *good) << "connected on the address that answered";
 }
 
-TEST(MeshRuntimeDriveTest, PostDeferredRunsAfterWorkLane) {
+TEST(AmpRuntimeDriveTest, PostDeferredRunsAfterWorkLane) {
   ASSERT_GE(sodium_init(), 0);
   auto created = pbr::test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
@@ -3216,7 +3216,7 @@ TEST(MeshRuntimeDriveTest, PostDeferredRunsAfterWorkLane) {
   EXPECT_EQ(order[2], 3);
 }
 
-TEST(MeshRuntimeDriveTest, NestedDriveIsRefused) {
+TEST(AmpRuntimeDriveTest, NestedDriveIsRefused) {
   ASSERT_GE(sodium_init(), 0);
   auto created = pbr::test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
@@ -3237,7 +3237,7 @@ TEST(MeshRuntimeDriveTest, NestedDriveIsRefused) {
   EXPECT_FALSE(harness->runtime_a->IsDriving());
 }
 
-TEST(MeshRuntimeDriveTest, PostAfterFiresOnAmpClock) {
+TEST(AmpRuntimeDriveTest, PostAfterFiresOnAmpClock) {
   ASSERT_GE(sodium_init(), 0);
   auto created = pbr::test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
@@ -3255,7 +3255,7 @@ TEST(MeshRuntimeDriveTest, PostAfterFiresOnAmpClock) {
   EXPECT_TRUE(fired);
 }
 
-TEST(MeshRuntimeDriveTest, BurstDialBlackholeExpiresOnAmpClock) {
+TEST(AmpRuntimeDriveTest, BurstDialBlackholeExpiresOnAmpClock) {
   ASSERT_GE(sodium_init(), 0);
   auto created = pbr::test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
@@ -3280,7 +3280,7 @@ TEST(MeshRuntimeDriveTest, BurstDialBlackholeExpiresOnAmpClock) {
 
 // A key registered for one job can be forgotten; the book otherwise kept every key ever
 // registered (dial-back probes, punch targets, bridge targets — one per distinct peer).
-TEST(MeshRuntimeDriveTest, UnregisterEndpointForgetsTheKey) {
+TEST(AmpRuntimeDriveTest, UnregisterEndpointForgetsTheKey) {
   ASSERT_GE(sodium_init(), 0);
   auto created = pbr::test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
@@ -3292,7 +3292,7 @@ TEST(MeshRuntimeDriveTest, UnregisterEndpointForgetsTheKey) {
   harness->runtime_a->UnregisterEndpoint("never-registered"); // no-op
 }
 
-TEST(MeshRuntimeDriveTest, BurstDialConnectsPeer) {
+TEST(AmpRuntimeDriveTest, BurstDialConnectsPeer) {
   ASSERT_GE(sodium_init(), 0);
   auto created = pbr::test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
@@ -3319,7 +3319,7 @@ TEST(MeshRuntimeDriveTest, BurstDialConnectsPeer) {
   EXPECT_GE(snap.last_rx_age_ms, 0);
 }
 
-TEST(MeshRuntimeDriveTest, IsConnectedToPeerIdIgnoresCarrierOnly) {
+TEST(AmpRuntimeDriveTest, IsConnectedToPeerIdIgnoresCarrierOnly) {
   ASSERT_GE(sodium_init(), 0);
   auto created = pbr::test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;

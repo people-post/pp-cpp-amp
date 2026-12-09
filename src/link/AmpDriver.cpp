@@ -1,11 +1,11 @@
 #include "amp/link/AmpDriver.h"
 
 #include "amp/L1/Types.h"
-#include "amp/link/MeshRuntime.h"
+#include "amp/link/AmpRuntime.h"
 
 namespace pp::amp {
 
-AmpDriver::AmpDriver(MeshRuntime& runtime) : runtime_(runtime) {}
+AmpDriver::AmpDriver(AmpRuntime& runtime) : runtime_(runtime) {}
 
 AmpDriver::~AmpDriver() {
   Stop();

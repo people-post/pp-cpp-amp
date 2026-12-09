@@ -9,7 +9,7 @@
 #include <mutex>
 #include <thread>
 
-// The driver's thread (AmpDriver's): from pp-cpp-mesh's MeshPumpThreadTest, moved down with it (CR031 step 3e).
+// The driver's thread (AmpDriver's): from pp-cpp-mesh's EndpointPumpThreadTest, moved down with it (CR031 step 3e).
 
 namespace pp::amp {
 namespace {
@@ -152,7 +152,7 @@ TEST(DriverThreadTest, AnIdlePumpWaitsUntilTheNextDeadline) {
   pump.Stop();
 }
 
-// Work another thread puts on the lane wakes the pump at once (MeshRuntime's wake handler calls Wake), through the
+// Work another thread puts on the lane wakes the pump at once (AmpRuntime's wake handler calls Wake), through the
 // host's wait and through the pump's own.
 TEST(DriverThreadTest, AWakeEndsTheWaitAtOnce) {
   for (const bool host_wait : {true, false}) {

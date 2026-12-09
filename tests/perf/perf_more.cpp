@@ -8,7 +8,7 @@
 #include "amp/L3/ChannelWire.h"
 #include "amp/L3/Types.h"
 #include "amp/link/AdpMultiaddr.h"
-#include "amp/link/MeshRuntime.h"
+#include "amp/link/AmpRuntime.h"
 #include "amp/link/Types.h"
 #include "crypto/MlDsa.h"
 #include "perf_report.h"
@@ -552,7 +552,7 @@ bool RunD1Multi(const int warmup, const int drive_iters) {
     }
     auto cfg = pbr::test::AmpMeshTestLinkConfig();
     cfg.max_links = 48;
-    auto hub_rt = std::make_unique<pp::amp::MeshRuntime>(*hub_ep, hub_id, *hub_peer, cfg);
+    auto hub_rt = std::make_unique<pp::amp::AmpRuntime>(*hub_ep, hub_id, *hub_peer, cfg);
     hub_rt->Start();
     auto hub_ma = pp::amp::FormatAdpMultiaddr(hub_addr, *hub_peer);
     if (!hub_ma) {
@@ -562,7 +562,7 @@ bool RunD1Multi(const int warmup, const int drive_iters) {
     struct Client {
       std::shared_ptr<pp::adp::MemoryDatagramIo> io;
       std::unique_ptr<pp::adp::Endpoint> ep;
-      std::unique_ptr<pp::amp::MeshRuntime> rt;
+      std::unique_ptr<pp::amp::AmpRuntime> rt;
       std::string alias;
     };
     std::vector<Client> clients;
@@ -585,7 +585,7 @@ bool RunD1Multi(const int warmup, const int drive_iters) {
       if (!peer) {
         return false;
       }
-      c.rt = std::make_unique<pp::amp::MeshRuntime>(*c.ep, id, *peer, cfg);
+      c.rt = std::make_unique<pp::amp::AmpRuntime>(*c.ep, id, *peer, cfg);
       c.rt->Start();
       c.alias = "hub";
       if (!static_cast<bool>(c.rt->Links().RegisterEndpoint(c.alias, *hub_ma))) {
@@ -831,7 +831,7 @@ bool RunD2(const int warmup, const int iters) {
     }
     auto cfg = pbr::test::AmpMeshTestLinkConfig();
     cfg.max_links = 48;
-    auto hub_rt = std::make_unique<pp::amp::MeshRuntime>(*hub_ep, hub_id, *hub_peer, cfg);
+    auto hub_rt = std::make_unique<pp::amp::AmpRuntime>(*hub_ep, hub_id, *hub_peer, cfg);
     hub_rt->Start();
     auto hub_ma = pp::amp::FormatAdpMultiaddr(hub_addr, *hub_peer);
     if (!hub_ma) {
@@ -853,7 +853,7 @@ bool RunD2(const int warmup, const int iters) {
     struct Client {
       std::unique_ptr<pp::adp::Endpoint> ep;
       std::shared_ptr<pp::adp::MemoryDatagramIo> io;
-      std::unique_ptr<pp::amp::MeshRuntime> rt;
+      std::unique_ptr<pp::amp::AmpRuntime> rt;
     };
     std::vector<Client> clients;
     for (int i = 0; i < kClients; ++i) {
@@ -872,7 +872,7 @@ bool RunD2(const int warmup, const int iters) {
       if (!peer) {
         return false;
       }
-      c.rt = std::make_unique<pp::amp::MeshRuntime>(*c.ep, id, *peer, cfg);
+      c.rt = std::make_unique<pp::amp::AmpRuntime>(*c.ep, id, *peer, cfg);
       c.rt->Start();
       if (!static_cast<bool>(c.rt->Links().RegisterEndpoint("hub", *hub_ma))) {
         return false;

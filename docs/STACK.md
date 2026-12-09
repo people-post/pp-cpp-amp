@@ -64,7 +64,7 @@ Libp2p shrinks to retained crypto/identity utilities; `Host::newStream` and stre
 | L1 ADP | `amp/L1/` | UDP association, Reliable/BestEffort, sealed data packets (through `IPacketProtection`), HMAC for the handshake and control packets |
 | L2 MSH | `amp/L2/` | Session handshake, the packet AEAD (nonce from the packet number), rekey, session control |
 | L3 mux | `amp/L3/` | Channel OPEN/CLOSE, FRAG to the link's frame budget, Bulk credit, capability codec |
-| Link | `amp/link/` | Dial book, PeerLink, MeshRuntime / MeshPump |
+| Link | `amp/link/` | Dial book, PeerLink, AmpRuntime / EndpointPump |
 
 Dependencies: `pp-cpp-common` + `pp-cpp-crypto` only. No product L4.
 
@@ -105,7 +105,7 @@ T9, U4, U5, U6); no version byte changed.
   — sets `LinkEvent::version_mismatch` (`VersionMismatchInfo`: layer, ours, theirs, `VersionSkew` `PeerNewer` /
   `PeerOlder` / `Unknown`) on the `DialFailed` and `Dropped` events, and the error text says which side updates.
 - **Channel 0's offer (U6).** Leading byte 4 is frozen; fields append. An offer that does not decode is recorded
-  (`PeerLinkManager::UnreadableCapability`, `MeshRuntime::UnreadableCapability`: "unreadable offer, byte N"), and
+  (`PeerLinkManager::UnreadableCapability`, `AmpRuntime::UnreadableCapability`: "unreadable offer, byte N"), and
   the responder still answers with its own offer.
 
 ## Object hierarchy
@@ -225,7 +225,7 @@ Listen: one UDP socket per host (`Endpoint` demuxes many associations). Dial: cr
 
 ## Product entry
 
-**`MeshRuntime`** is the sole product-facing composer (ADR_LINK_PLANE). What a host is given, and which headers are
+**`AmpRuntime`** is the sole product-facing composer (ADR_LINK_PLANE). What a host is given, and which headers are
 supported, internal or testing: [HOST_API](HOST_API.md). Its entry points:
 
 - Dial / channel: `EnsureAssociation`, `OpenChannel`, `WhenChannelOpenIn`, `BindChannel`
@@ -359,7 +359,7 @@ supported, internal or testing: [HOST_API](HOST_API.md). Its entry points:
   closed callback are released. A handler may therefore capture the session (or a holder of it)
   without keeping it alive forever. The end of a channel is reported **only** to the closed
   callback, never as a frame error: state tied to a channel must be released there.
-- **Stopping a stack is a goodbye.** `MeshRuntime::Stop` (and so `AmpStack::Stop`) first calls
+- **Stopping a stack is a goodbye.** `AmpRuntime::Stop` (and so `AmpStack::Stop`) first calls
   `PeerLinkManager::CloseAllLinks`: every link is dropped (reason `local-shutdown`) and each ADP peer
   gets a Close, so it evicts our link at once instead of after its alive timeout. Link events and
   completions those drops post are discarded with the stopped runtime's queues. A link whose peer
@@ -388,17 +388,17 @@ supported, internal or testing: [HOST_API](HOST_API.md). Its entry points:
 
 `PeerLinkManager::Links()` remains for Amp-internal tests and gradual migration. New product code should not add `FindLink` call sites.
 
-## Threading — MeshPump
+## Threading — EndpointPump
 
 | Thread | Work |
 |--------|------|
-| **MeshPump (MeshHost-owned)** | `MeshRuntime::Drive` ~5ms → Endpoint drain → Session decrypt → Channel demux → L4 dispatch (fast) |
+| **EndpointPump (MeshHost-owned)** | `AmpRuntime::Drive` ~5ms → Endpoint drain → Session decrypt → Channel demux → L4 dispatch (fast) |
 | **MeshControlPool (MeshHost-owned, 1–2)** | Blocking Connect / `IoPumpUntil` facades; may call `MeshHost::Tick` while waiting |
 | **WorkerPool (shared)** | SQLite history serve, Brief HTTP, heavy decrypt/parse — **not** Amp dial waits |
 
 L3 channel objects are **pump/control affine** (same rule as former io-thread affinity). See [THREADING.md](https://github.com/people-post/pp-dude/blob/main/docs/architecture/THREADING.md).
 
-**Product pump:** Amp has no async reactor. `MeshHost::Start` owns a joinable `MeshPumpThread` that calls `Tick()` → `MeshRuntime::Drive()`. `AttachAmpStack` (tests) installs `MeshControlPool` only and leaves Tick to the harness — VirtualClock is not continuous-pump safe. `Drive` is mutex-serialized so MeshControl waiters’ nested `Tick` and the pump do not race PeerLink/Mux.
+**Product pump:** Amp has no async reactor. `MeshHost::Start` owns a joinable `EndpointPumpThread` that calls `Tick()` → `AmpRuntime::Drive()`. `AttachAmpStack` (tests) installs `MeshControlPool` only and leaves Tick to the harness — VirtualClock is not continuous-pump safe. `Drive` is mutex-serialized so MeshControl waiters’ nested `Tick` and the pump do not race PeerLink/Mux.
 
 **Known debt:** many L4 facades still use sync `IoPumpUntil` on MeshControlPool. Prefer A022-style non-blocking callbacks (`StartBridge` + completion) when touching a path; async `Connect(cb)` for call-media is deferred ([SESSION_MACHINES](https://github.com/people-post/pp-dude/blob/main/projects/p2p-av-calls/SESSION_MACHINES.md)).
 

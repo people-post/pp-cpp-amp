@@ -34,8 +34,8 @@ pp::Roe<std::unique_ptr<AmpIntegrationHarness>> MakeAmpIntegrationHarness(
   harness->peer_id_b = *bob_id;
 
   const auto cfg = link_config.value_or(AmpMeshTestLinkConfig());
-  harness->runtime_a = std::make_unique<pp::amp::MeshRuntime>(*harness->ep_a, harness->alice, harness->peer_id_a, cfg);
-  harness->runtime_b = std::make_unique<pp::amp::MeshRuntime>(*harness->ep_b, harness->bob, harness->peer_id_b, cfg);
+  harness->runtime_a = std::make_unique<pp::amp::AmpRuntime>(*harness->ep_a, harness->alice, harness->peer_id_a, cfg);
+  harness->runtime_b = std::make_unique<pp::amp::AmpRuntime>(*harness->ep_b, harness->bob, harness->peer_id_b, cfg);
   harness->runtime_a->Start();
   harness->runtime_b->Start();
 

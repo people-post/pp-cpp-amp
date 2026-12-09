@@ -3,7 +3,7 @@
 #include "amp/L1/Clock.h"
 #include "amp/L1/DatagramIo.h"
 #include "amp/L1/Endpoint.h"
-#include "amp/link/MeshRuntime.h"
+#include "amp/link/AmpRuntime.h"
 #include "amp/L2/Types.h"
 
 #include <memory>
@@ -12,7 +12,7 @@
 namespace pp::amp {
 
 /**
- * Owns ADP Endpoint + MeshRuntime for one local peer (D9 composition building block).
+ * Owns ADP Endpoint + AmpRuntime for one local peer (D9 composition building block).
  * Product MeshHost may hold an AmpStack in parallel before traffic cutover ([A020]).
  */
 class AmpStack {
@@ -27,7 +27,7 @@ public:
                                                Config config);
 
   adp::Endpoint& GetEndpoint() { return *endpoint_; }
-  MeshRuntime& Runtime() { return *runtime_; }
+  AmpRuntime& Runtime() { return *runtime_; }
   PeerLinkManager& Links() { return runtime_->Links(); }
   const std::string& LocalPeerId() const { return local_peer_id_; }
   adp::IpEndpoint LocalEndpoint() const { return io_->LocalEndpoint(); }
@@ -38,7 +38,7 @@ public:
 
   void Pump();
   void Tick();
-  void PostToIo(MeshRuntime::IoTask task);
+  void PostToIo(AmpRuntime::IoTask task);
 
 private:
   AmpStack() = default;
@@ -46,7 +46,7 @@ private:
   std::shared_ptr<adp::DatagramIo> io_;
   std::shared_ptr<adp::Clock> clock_;
   std::unique_ptr<adp::Endpoint> endpoint_;
-  std::unique_ptr<MeshRuntime> runtime_;
+  std::unique_ptr<AmpRuntime> runtime_;
   std::string local_peer_id_;
 };
 

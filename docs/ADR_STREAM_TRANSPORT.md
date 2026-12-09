@@ -2,7 +2,7 @@
 
 **Status:** Proposed — design only; implementation not scheduled  
 **Date:** 2026-10-02; revised 2026-11-03 for wire v2 (pp-cpp-amp v4.0.0) and Bluetooth  
-**Builds on:** [ADR_LINK_PLANE.md](ADR_LINK_PLANE.md) (LinkId, `PeerPresence`, `MeshRuntime`), A024 (carrier links), A029 H1 (wire v2: packets sealed where they are numbered)
+**Builds on:** [ADR_LINK_PLANE.md](ADR_LINK_PLANE.md) (LinkId, `PeerPresence`, `AmpRuntime`), A024 (carrier links), A029 H1 (wire v2: packets sealed where they are numbered)
 
 ## Context
 
@@ -26,8 +26,8 @@ The layering separates what is UDP-specific (as of wire v2):
 | L3 channel mux | No. It sends frames up to the link's budget (`ChannelMux::SetMaxFrameBytes`) and fragments past it |
 | `PeerLink` | Two transports already: `TransportClass::Adp` and `::Carrier` (A024: MSH, then inner packets it numbers and seals itself, no ADP) |
 | `PeerLinkManager` | One ADP `Endpoint` for dial / accept / clock / liveness |
-| Multiaddr | Only `/ip4\|ip6\|dns4\|dns6\|dns/…/udp/<port>/adp/<wire>/p2p/<id>` (names resolved at dial time; `<wire>` is ours, `2`, or the address is refused). An address that does not parse is skipped (`DialBook`, `MeshRuntime`), so new forms are additive |
-| `MeshRuntime` (product API) | No — dial keys and multiaddr strings |
+| Multiaddr | Only `/ip4\|ip6\|dns4\|dns6\|dns/…/udp/<port>/adp/<wire>/p2p/<id>` (names resolved at dial time; `<wire>` is ours, `2`, or the address is refused). An address that does not parse is skipped (`DialBook`, `AmpRuntime`), so new forms are additive |
+| `AmpRuntime` (product API) | No — dial keys and multiaddr strings |
 
 ## Decision (proposed)
 
@@ -62,7 +62,7 @@ wire v2, numbers and seals its own packets (`PeerLink::SealCarrierFrame`,
 - **Liveness:** no ADP liveness on a stream. A socket error or close drops the link
   at once; a peer that goes silent is caught by the link keepalive tiers
   ([KEEPALIVE.md](KEEPALIVE.md)) sent as control frames on the stream.
-- **I/O:** non-blocking sockets driven by `MeshPump` (Exclusive Drive, ADR_LINK_PLANE
+- **I/O:** non-blocking sockets driven by `EndpointPump` (Exclusive Drive, ADR_LINK_PLANE
   §4): listen, accept, connect with a deadline on the Amp clock.
 
 L2, L3, `ChannelMux`, channel policies and every product L4 are unchanged.

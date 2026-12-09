@@ -277,7 +277,7 @@ bool RunC3(const int warmup, const int iters) {
 }
 
 bool RunD1(const int warmup, const int iters) {
-  std::printf("\n== D1 MeshRuntime Drive cost (1 link) ==\n");
+  std::printf("\n== D1 AmpRuntime Drive cost (1 link) ==\n");
   auto created = pbr::test::MakeAmpIntegrationHarness();
   if (!created || !(*created)->Associate()) {
     std::fprintf(stderr, "D1 Associate failed\n");

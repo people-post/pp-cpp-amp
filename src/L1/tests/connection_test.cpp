@@ -107,7 +107,7 @@ TEST_F(AdpConnTest, BestEffortDeliver) {
   EXPECT_EQ(got[0], "yo");
 }
 
-// A corked round queues its sends and FlushSends sends them, in order within a peer (MeshRuntime::Drive corks each
+// A corked round queues its sends and FlushSends sends them, in order within a peer (AmpRuntime::Drive corks each
 // round so a hop's fan-out to one member goes as one GSO run). Nothing goes before the flush.
 TEST_F(AdpConnTest, CorkedSendsGoAtTheFlushInOrder) {
   auto p = MakePair();

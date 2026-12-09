@@ -16,7 +16,7 @@
 namespace pbr::test {
 namespace {
 
-using pp::amp::MeshRuntime;
+using pp::amp::AmpRuntime;
 using std::chrono::milliseconds;
 
 std::unique_ptr<AmpMeshHarness> Harness() {
@@ -29,7 +29,7 @@ std::unique_ptr<AmpMeshHarness> Harness() {
 /** While it lives, another thread holds the io lane (a drive turn that does not end). */
 class LaneHeld {
 public:
-  explicit LaneHeld(MeshRuntime& runtime) {
+  explicit LaneHeld(AmpRuntime& runtime) {
     thread_ = std::thread([&runtime, this] {
       runtime.WithIoLock([this] {
         holding_.set_value();
@@ -53,7 +53,7 @@ TEST(TimersOffLaneTest, ArmingOffTheLaneNeverWaitsAndTheTimerFiresInOrder) {
   auto h = Harness();
   auto& rt = *h->runtime_a;
   std::vector<int> fired;
-  std::vector<MeshRuntime::TimerId> ids;
+  std::vector<AmpRuntime::TimerId> ids;
   {
     LaneHeld held(rt);
     auto armed = std::async(std::launch::async, [&] {

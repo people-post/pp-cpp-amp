@@ -1,5 +1,5 @@
 // Internal to pp-cpp-amp, not part of the host API (docs/HOST_API.md): it leaves the public include at the next
-// major (v8). A host uses AmpStack and MeshRuntime instead.
+// major (v8). A host uses AmpStack and AmpRuntime instead.
 #pragma once
 
 #include "amp/L1/Types.h"
@@ -22,7 +22,7 @@ Roe<adp::IpEndpoint> ResolveHostNow(std::string_view host, HostFamily family, ui
 
 /**
  * Resolves hostnames off the io strand: each lookup runs on a short-lived thread of its own and
- * hands its result to `post` (MeshRuntime::PostToIo), so `done` runs on the io lane. Once the
+ * hands its result to `post` (AmpRuntime::PostToIo), so `done` runs on the io lane. Once the
  * resolver is destroyed, lookups still running deliver nothing (no thread is joined: a lookup can
  * take seconds, and a stopping node must not wait for it).
  */

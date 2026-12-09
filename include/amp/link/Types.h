@@ -16,7 +16,7 @@
 
 namespace pp::amp {
 
-/** DialKey prefix of MeshRuntime::BurstDial's per-candidate ephemeral dials. */
+/** DialKey prefix of AmpRuntime::BurstDial's per-candidate ephemeral dials. */
 inline constexpr std::string_view kBurstDialKeyPrefix = "amp:burst:";
 
 /** Ephemeral dial keys never become a link's durable alias (inbound adopt, alias moves). */
@@ -115,7 +115,7 @@ using LinkRoe = CodedRoe<void, LinkErr>;
 using ChannelRoe = CodedRoe<uint32_t, LinkErr>;
 using LinkCb = std::function<void(LinkRoe)>;
 using ChannelCb = std::function<void(ChannelRoe)>;
-/** Told the PeerId of a link that became Connected (MeshRuntime::AddPeerConnectedListener). */
+/** Told the PeerId of a link that became Connected (AmpRuntime::AddPeerConnectedListener). */
 using PeerConnectedListener = std::function<void(const std::string& remote_peer_id)>;
 using PeerConnectedListenerId = uint64_t;
 
@@ -170,7 +170,7 @@ struct PeerLinkConfig {
  */
 Roe<void> ValidatePeerLinkConfig(const PeerLinkConfig& config);
 
-/** Why waiting for a channel to open ended without it (MeshRuntime::AwaitChannelOpen; docs/HOST_API.md). */
+/** Why waiting for a channel to open ended without it (AmpRuntime::AwaitChannelOpen; docs/HOST_API.md). */
 enum class ChannelOpenErr : int32_t {
   Ok = 0,
   /** The peer refused the open (another refusal than RefusedNoHandler) or the channel ended before it opened. */

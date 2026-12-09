@@ -1,29 +1,11 @@
 // Internal to pp-cpp-amp, not part of the host API (docs/HOST_API.md): it leaves the public include at the next
-// major (v8). A host uses AmpStack and MeshRuntime instead.
+// major (v8). The old name of EndpointPump (link/EndpointPump.h; renamed in v7.3).
 #pragma once
 
-#include "amp/L1/Endpoint.h"
-#include "amp/link/PeerLinkManager.h"
+#include "amp/link/EndpointPump.h"
 
 namespace pp::amp {
 
-/**
- * ADP Endpoint pump/tick adapter.
- * Pump() is ADP-only; PeerLinkManager::Tick runs solely from MeshRuntime::TickLocked
- * so each Drive executes link housekeeping exactly once.
- */
-class MeshPump {
-public:
-  MeshPump(adp::Endpoint& endpoint, PeerLinkManager& links);
-
-  /** Datagrams handled. */
-  size_t Pump();
-  /** Housekeeping: resends every call; with `sweep` also the walk over every link (PeerLinkManager::Tick). */
-  void Tick(bool sweep = true);
-
-private:
-  adp::Endpoint& endpoint_;
-  PeerLinkManager& links_;
-};
+using MeshPump = EndpointPump;
 
 } // namespace pp::amp

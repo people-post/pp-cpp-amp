@@ -22,7 +22,7 @@ Consumers include headers as `#include "amp/L1/Clock.h"` (include root is `inclu
 
 | Doc | What |
 |-----|------|
-| [docs/STACK.md](docs/STACK.md) | **Start here.** The big picture and layer map: layers, objects, failure propagation, QoS, security, channel 0, circuits, addressing; the product entry (`MeshRuntime`) and the lifetimes product code can rely on |
+| [docs/STACK.md](docs/STACK.md) | **Start here.** The big picture and layer map: layers, objects, failure propagation, QoS, security, channel 0, circuits, addressing; the product entry (`AmpRuntime`) and the lifetimes product code can rely on |
 | [docs/contracts/ADP.md](docs/contracts/ADP.md) | L1 wire (normative): packets, version negotiation, addresses |
 | [docs/contracts/AMP-SESSION.md](docs/contracts/AMP-SESSION.md) | L2 session (normative): MSH handshake, keys, sealing packets, rekey |
 | [docs/contracts/AMP-CHANNEL.md](docs/contracts/AMP-CHANNEL.md) | L3 channels (normative): frames, lifecycle, channel 0, fragmentation, policies, the nested Session carrier, ownership |

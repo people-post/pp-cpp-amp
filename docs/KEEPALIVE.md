@@ -60,7 +60,7 @@ Configure cadences via `PeerLinkConfig::keepalive_hot_interval` / `keepalive_war
 
 ## Network change
 
-A link's liveness window can be long (5/2 × a 20 s hot cadence = 50 s), and a local network change — Wi-Fi ↔ cellular, new address, sleep / wake — can kill every path at once or leave them reachable only from the new address. The product reports it with `MeshRuntime::NotifyNetworkChanged()` (any thread; runs `PeerLinkManager::OnNetworkChanged()` on the IO lane):
+A link's liveness window can be long (5/2 × a 20 s hot cadence = 50 s), and a local network change — Wi-Fi ↔ cellular, new address, sleep / wake — can kill every path at once or leave them reachable only from the new address. The product reports it with `AmpRuntime::NotifyNetworkChanged()` (any thread; runs `PeerLinkManager::OnNetworkChanged()` on the IO lane):
 
 - Every Connected ADP link is marked **suspect** and sent a **probe** at once: a keepalive at the link's current cadence (unchanged) with the echo flag. Sent from our new address, it also moves the peer's path to that address (the peer learns paths from fresh authenticated packets).
 - An authenticated packet received after the change clears the suspicion. Otherwise the probe is resent every `network_change_grace / 4`, and after `PeerLinkConfig::network_change_grace` (2 s) the link is evicted with reason **`network-changed`** — instead of lingering for its liveness window.
@@ -83,4 +83,4 @@ Tests: `MeshLinkTest.VerifyLinkEvictsASilentLinkAndSaysSo`, `VerifyLinkKeepsALin
 
 ## Integration
 
-Drive via `MeshRuntime::Tick()` / `MeshPump::Tick()`; an idle driver wakes for the next keepalive or window end, which the walk reports (`PeerLinkManager::SweepDueMs`, STACK.md § When to drive). Tests: `AdpConnTest.KeepaliveAnnouncesCadenceAndEchoes`, `AmpIntegrationTest.HotDialerKeepsColdInboundAlive`, `AmpIntegrationTest.HotLinkEvictedWhenPeerGoesSilent`.
+Drive via `AmpRuntime::Tick()` / `EndpointPump::Tick()`; an idle driver wakes for the next keepalive or window end, which the walk reports (`PeerLinkManager::SweepDueMs`, STACK.md § When to drive). Tests: `AdpConnTest.KeepaliveAnnouncesCadenceAndEchoes`, `AmpIntegrationTest.HotDialerKeepsColdInboundAlive`, `AmpIntegrationTest.HotLinkEvictedWhenPeerGoesSilent`.

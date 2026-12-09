@@ -1,5 +1,5 @@
 #include "amp/L3/ChannelPolicy.h"
-#include "amp/link/MeshRuntime.h"
+#include "amp/link/AmpRuntime.h"
 #include "support/mesh_test_harness.h"
 
 #include <gtest/gtest.h>
@@ -12,7 +12,7 @@
 #include <vector>
 
 // The host API's return values (docs/HOST_API.md, step 3b): what a host used to reach through Links(), WithLiveLink,
-// FindLink, Mux() and GetEndpoint(), asked of MeshRuntime alone. Every test here uses MeshRuntime and nothing below it.
+// FindLink, Mux() and GetEndpoint(), asked of AmpRuntime alone. Every test here uses AmpRuntime and nothing below it.
 
 namespace pbr::test {
 namespace {

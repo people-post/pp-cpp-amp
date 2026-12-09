@@ -13,16 +13,16 @@
 #include <thread>
 #include <vector>
 
-// The link plane's state as the lane publishes it (MeshRuntime::PublishLinkState): read on any thread with no io lock
+// The link plane's state as the lane publishes it (AmpRuntime::PublishLinkState): read on any thread with no io lock
 // (pp-browser #816), the same answers a direct read gives, and a listener told only when something changed.
 
 namespace pbr::test {
 namespace {
 
+using pp::amp::AmpRuntime;
 using pp::amp::DriveResult;
 using pp::amp::kDefaultHousekeepingInterval;
 using pp::amp::LinkStateView;
-using pp::amp::MeshRuntime;
 using pp::amp::PeerLinkPhase;
 using std::chrono::milliseconds;
 
@@ -65,7 +65,7 @@ bool Associate(AmpMeshHarness& h) {
 }
 
 /** The view answers as the runtime does for `keys` and `peers` (on the lane's thread, between turns). */
-void ExpectSameAnswers(const MeshRuntime& rt, const LinkStateView& view, const std::vector<std::string>& keys,
+void ExpectSameAnswers(const AmpRuntime& rt, const LinkStateView& view, const std::vector<std::string>& keys,
                        const std::vector<std::string>& peers) {
   const auto now = std::chrono::steady_clock::now();
   for (const auto& key : keys) {

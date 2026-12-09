@@ -7,7 +7,7 @@
 #include <memory>
 #include <thread>
 
-// MeshRuntime::IoExecutor (STACK.md § Io executor): the io lane as a pp::SerialExecutor, for code that
+// AmpRuntime::IoExecutor (STACK.md § Io executor): the io lane as a pp::SerialExecutor, for code that
 // runs on the lane without driving it.
 
 using namespace std::chrono_literals;

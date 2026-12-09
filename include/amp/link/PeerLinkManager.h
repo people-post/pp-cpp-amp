@@ -1,5 +1,5 @@
 // Internal to pp-cpp-amp, not part of the host API (docs/HOST_API.md): it leaves the public include at the next
-// major (v8). A host uses AmpStack and MeshRuntime instead.
+// major (v8). A host uses AmpStack and AmpRuntime instead.
 #pragma once
 
 #include "amp/L1/Endpoint.h"
@@ -35,8 +35,8 @@ namespace pp::amp {
 
 /**
  * Dial + warm policy over ADP/AMP (façade over DialBook / LinkTable / association).
- * Strand-affine: constructed with MeshRuntime::io_mu_ or owned test mutex.
- * Product should prefer MeshRuntime APIs; FindLink is Amp-internal / tests only.
+ * Strand-affine: constructed with AmpRuntime::io_mu_ or owned test mutex.
+ * Product should prefer AmpRuntime APIs; FindLink is Amp-internal / tests only.
  */
 class PeerLinkManager {
 public:
@@ -57,7 +57,7 @@ public:
   /** Product capability observer — no PeerLink& (ADR_LINK_PLANE). */
   using CapabilityHandler =
       std::function<void(LinkHandle handle, const std::string& remote_peer_id, const CapabilityPayload& remote)>;
-  /** Queue association/channel completions off the establish stack (MeshRuntime::PostToIo). */
+  /** Queue association/channel completions off the establish stack (AmpRuntime::PostToIo). */
   using CompletionPoster = std::function<void(std::function<void()>)>;
   /**
    * Fired (via CompletionPoster / PostToIo) when a PeerLink reaches Connected for a PeerId.
@@ -75,12 +75,12 @@ public:
   PeerLinkManager(const PeerLinkManager&) = delete;
   PeerLinkManager& operator=(const PeerLinkManager&) = delete;
 
-  /** Wire MeshRuntime::PostToIo so FinishDial waiters never run under association mutation. */
+  /** Wire AmpRuntime::PostToIo so FinishDial waiters never run under association mutation. */
   void SetCompletionPoster(CompletionPoster poster);
 
   /**
    * Resolves a `/dns*` candidate's hostname off the strand; `done` must run on the io lane
-   * (MeshRuntime wires a HostResolver). Without one, a hostname candidate fails like a dial.
+   * (AmpRuntime wires a HostResolver). Without one, a hostname candidate fails like a dial.
    */
   using HostResolveFn = std::function<void(const std::string& host, HostFamily family, uint16_t port,
                                            std::function<void(Roe<adp::IpEndpoint>)> done)>;
@@ -161,7 +161,7 @@ public:
   PeerLinkSnapshot GetLinkSnapshot(const std::string& peer_key) const;
   /**
    * On the lane: the state GetLinkSnapshot, IsConnected, IsConnectedToPeerId, IsReachable and CountLinks answer now,
-   * as one copy any thread can read (MeshRuntime::PublishLinkState). `generation` is left 0 for the publisher.
+   * as one copy any thread can read (AmpRuntime::PublishLinkState). `generation` is left 0 for the publisher.
    */
   LinkStateView BuildLinkStateView() const;
   /** On the lane: every link's LinkConnectionStats and what WithLiveLinkByDialKey finds, as one copy. */
@@ -275,7 +275,7 @@ public:
    * frees our slot at once — otherwise it holds a dead link until its alive timeout, and a peer
    * whose table fills with those (`max_links`) silently refuses new peers. Nested links go first,
    * while their carriers' muxes still exist. Inline, unlike RequestDropLink: call from the owner
-   * (MeshRuntime::Stop does), never from a link or channel callback.
+   * (AmpRuntime::Stop does), never from a link or channel callback.
    * @return number of links dropped.
    */
   size_t CloseAllLinks();
@@ -338,7 +338,7 @@ public:
   /**
    * Housekeeping. Queued work (drops, retries, alias adoption, channel-open waiters) every call; with `sweep` also
    * the walk over every link — handshake timeouts and refusals, keepalives, liveness eviction, FRAG sweeps — whose
-   * deadlines are seconds long. MeshRuntime sweeps on a cadence, not every round: a walk per round made a busy
+   * deadlines are seconds long. AmpRuntime sweeps on a cadence, not every round: a walk per round made a busy
    * node's cost grow with its links times its datagram rate.
    */
   void Tick(bool sweep = true);
@@ -346,7 +346,7 @@ public:
    * Amp-clock ms by which the walk must run again (kNotDue: nothing on any link waits on time), as the last walk
    * found it: the earliest handshake timeout, keepalive, liveness window end, network-change probe or grace,
    * FRAG / read timeout, nested-carrier resend. What happens after that walk (a datagram, a dial, a channel) is the
-   * caller's to notice: MeshRuntime walks again at its cadence after any activity. Io lane.
+   * caller's to notice: AmpRuntime walks again at its cadence after any activity. Io lane.
    */
   int64_t SweepDueMs() const { return sweep_due_ms_; }
   /**

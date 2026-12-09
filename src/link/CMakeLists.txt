@@ -9,8 +9,8 @@
   HostResolver.cpp
   DualDialElector.cpp
   LinkTable.cpp
-  MeshPump.cpp
-  MeshRuntime.cpp
+  EndpointPump.cpp
+  AmpRuntime.cpp
   AmpStack.cpp
   MshAdpHandshake.cpp
   PeerId.cpp
