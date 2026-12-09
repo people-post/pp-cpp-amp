@@ -142,5 +142,11 @@ The port is the hand-off: a mesh does not hand out its Amp node.
 
 Local only: nothing here changes the wire. The dial's own `LinkErr` stays in the failure's message.
 
+**v7.3** (found at CR031 step 4c-1): `MeshRuntime::AddPeerConnectedListener` / `RemovePeerConnectedListener` (and
+`PeerConnectedListener` in `link/Types.h`), for the mesh's rendezvous park, which waited on the link manager's — told
+at the same point, after the capability exchange started, later than `LinkEvent::Kind::Connected`. Not a new
+`LinkEvent::Kind`: a host switching on the kinds would stop building on a minor. A multiaddr check is
+`ParseAdpMultiaddr` (supported), not `DialBook::CheckEndpoint`.
+
 The order: these docs (#69); the verbs above (#70); the driver (`AmpDriver`, #71, with the mesh's pump thread as the
 internal `DriverThread` and its tests); the port (`ProtocolPort`); then v7.2.0. Each is additive.

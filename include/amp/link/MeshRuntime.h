@@ -278,6 +278,13 @@ public:
   // --- Product-facing link plane (forwards to PeerLinkManager under strand) ---
   /** Link lifecycle events; delivered on the PostToIo lane. */
   LinkEventListenerId AddLinkEventListener(LinkEventListener listener);
+  /**
+   * Told the PeerId of each link that becomes Connected with a known peer, after its capability exchange started (a
+   * nested carrier link has none), on the io lane, off the establish stack (v7.3; a rendezvous park waits on it).
+   * Later than LinkEvent::Kind::Connected, which is told before the exchange.
+   */
+  PeerConnectedListenerId AddPeerConnectedListener(PeerConnectedListener listener);
+  void RemovePeerConnectedListener(PeerConnectedListenerId id);
   void RemoveLinkEventListener(LinkEventListenerId id);
 
   /**

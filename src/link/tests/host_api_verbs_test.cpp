@@ -168,6 +168,27 @@ TEST(HostApiVerbsTest, VerifyLinkSaysAliveForALiveLinkAndNotForNone) {
   EXPECT_EQ(*none, std::optional<bool>(false));
 }
 
+// A rendezvous park waits on it (pp-cpp-mesh): told the peer's PeerId once its link is Connected; not after removal.
+TEST(HostApiVerbsTest, APeerConnectedListenerHearsThePeerUntilRemoved) {
+  auto h = Harness();
+  auto heard = std::make_shared<std::vector<std::string>>();
+  const auto id = h->runtime_a->AddPeerConnectedListener([heard](const std::string& peer) { heard->push_back(peer); });
+  (void)Connect(*h);
+  RunUntil(*h, [&] { return !heard->empty(); });
+  ASSERT_EQ(heard->size(), 1u);
+  EXPECT_EQ((*heard)[0], h->peer_id_b);
+
+  h->runtime_a->RemovePeerConnectedListener(id);
+  ASSERT_EQ(h->runtime_a->RequestDropLink("b"), 1u);
+  RunUntil(*h, [&] { return h->runtime_a->CountLinks() == 0; });
+  auto again = std::make_shared<std::optional<bool>>();
+  h->runtime_a->EnsureAssociation("b", [again](pp::amp::LinkRoe r) { *again = r.isOk(); });
+  RunUntil(*h, [&] { return again->has_value(); });
+  ASSERT_EQ(*again, std::optional<bool>(true));
+  RunUntil(*h, [] { return false; }, 200);
+  EXPECT_EQ(heard->size(), 1u) << "removed: not told again";
+}
+
 TEST(HostApiVerbsTest, NowMsIsTheAmpClock) {
   auto h = Harness();
   EXPECT_EQ(h->runtime_a->NowMs(), h->clock->NowMs());

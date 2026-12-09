@@ -115,6 +115,9 @@ using LinkRoe = CodedRoe<void, LinkErr>;
 using ChannelRoe = CodedRoe<uint32_t, LinkErr>;
 using LinkCb = std::function<void(LinkRoe)>;
 using ChannelCb = std::function<void(ChannelRoe)>;
+/** Told the PeerId of a link that became Connected (MeshRuntime::AddPeerConnectedListener). */
+using PeerConnectedListener = std::function<void(const std::string& remote_peer_id)>;
+using PeerConnectedListenerId = uint64_t;
 
 struct PeerLinkConfig {
   size_t max_links = 48;
