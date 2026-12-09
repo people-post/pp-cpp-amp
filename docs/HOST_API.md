@@ -110,7 +110,7 @@ events for peer-connected listeners). What is left, each added to the thing it b
 | `CountConnectedLinksForPeerId`, `FindConnectedLinkByPeerId`, `ResolveConnectedLink` | Relays, punch | **Snapshot:** `LinksOfPeer(peer_id)` (the connected links' `LinkSnapshotEx`) |
 | `VerifyLink` (probe now; alive or dead) | The chat link port | **Dial:** `VerifyLink(peer key, …)` (a dial key or PeerId, as the mesh holds them): liveness is Amp's |
 | `GetEndpoint().WaitReadable` / `WakeIdleWait` (the pump's idle wait) | `MeshHost`'s pump thread | **Driver:** the mesh's pump thread moves into Amp as **the driver** (claim, drive, idle wait on the socket until the next deadline, wake on a post); pp-ledger's standalone node uses it too |
-| `SetReceiveErrorObserver`, `Io().Reopen()` | `MeshHost` | **Node:** the socket heals itself (one that fails every receive is reopened by Amp; `NotifyNetworkChanged` as today); the host reads it in a snapshot, not an observer |
+| `SetReceiveErrorObserver`, `Io().Reopen()` | `MeshHost` | **Node (v7.4):** `CheckSocket(reason)` — a probe to the socket's own port, a reopen on that port when nothing arrives, the links probed as after a network change; receive errors start one by themselves (at most every 5 s); outcomes to `SetSocketCheckObserver` |
 | `SetRttObserver` | `MeshHost`'s link log | **Snapshot:** `SetRttObserver` on `AmpRuntime`, beside `DatagramStats` |
 | `GetClock().NowMs()` | `MeshHost`, `AmpChannelOpen.h` | **Node:** `AmpRuntime::NowMs()` |
 | `SetMaxAcceptedConnections` | `MeshHost` | **Budgets:** derived by Amp from `max_links` and `max_pending_inbound`; the host stops setting it |

@@ -113,9 +113,12 @@ MeshRuntime::MeshRuntime(adp::Endpoint& endpoint, MshIdentity local_identity, st
   io_executor_ = std::make_shared<IoLaneExecutor>(
       io_lifetime_.Bind([this](const std::function<void(AmpRuntime&)>& fn) { fn(*this); }));
   io_mu_.SetReleaseHook(this, &AmpRuntime::OnLaneRelease);
+  // A dead socket fails every receive: the runtime checks it itself (CheckSocket), not each host.
+  endpoint_.SetReceiveErrorObserver([this](const Error& error) { OnReceiveError(error); });
 }
 
 MeshRuntime::~MeshRuntime() {
+  endpoint_.SetReceiveErrorObserver(nullptr); // the endpoint outlives this runtime
   io_lifetime_.InvalidateAndWait();
   std::lock_guard lock(io_mu_);
   io_mu_.SetReleaseHook(nullptr, nullptr); // the members it reads go before the lock does
@@ -1186,6 +1189,111 @@ void AmpRuntime::AbortInflightDial(const DialKey& peer_key) {
 
 void AmpRuntime::NotifyNetworkChanged() {
   PostToIo([this]() { (void)links_.OnNetworkChanged(); });
+}
+
+namespace {
+
+/** Where a socket probe goes: the socket's own address, or loopback of its family when it is bound to any. */
+adp::IpEndpoint SocketProbeTarget(const adp::IpEndpoint& local) {
+  const size_t n = local.family == adp::IpEndpoint::Family::V4 ? 4 : 16;
+  const bool any = std::all_of(local.addr.begin(), local.addr.begin() + static_cast<std::ptrdiff_t>(n),
+                               [](uint8_t b) { return b == 0; });
+  if (!any) {
+    return local;
+  }
+  if (local.family == adp::IpEndpoint::Family::V4) {
+    return adp::IpEndpoint::V4(127, 0, 0, 1, local.port);
+  }
+  adp::IpEndpoint loopback;
+  loopback.family = adp::IpEndpoint::Family::V6;
+  loopback.addr[15] = 1;
+  loopback.port = local.port;
+  return loopback;
+}
+
+} // namespace
+
+void AmpRuntime::SetSocketCheckObserver(std::function<void(const SocketCheck&)> observer) {
+  std::lock_guard lock(socket_check_mu_);
+  socket_check_observer_ = std::move(observer);
+}
+
+void AmpRuntime::CheckSocket(const SocketCheckReason reason) {
+  if (socket_check_running_.exchange(true, std::memory_order_acq_rel)) {
+    return; // a check is running: its outcome covers this request
+  }
+  PostToIo([this, reason]() {
+    ProbeSocket(false, [this, reason](const bool ok, std::string error) {
+      SocketCheck check;
+      check.reason = reason;
+      if (ok) {
+        check.was_alive = check.alive = true;
+        ReportSocketCheck(std::move(check));
+        return;
+      }
+      check.error = std::move(error);
+      // On the lane: no send or receive runs beside the reopen.
+      if (auto reopened = endpoint_.Io().Reopen(); !reopened) {
+        check.error += "; reopen failed: " + reopened.error().message;
+        ReportSocketCheck(std::move(check));
+        return;
+      }
+      check.reopened = true;
+      NotifyNetworkChanged(); // what a network change does: probe every link, the silent ones go fast
+      ProbeSocket(false, [this, check = std::move(check)](const bool alive, std::string after) mutable {
+        check.alive = alive;
+        if (!alive) {
+          check.error += "; after reopen: " + after;
+        }
+        ReportSocketCheck(std::move(check));
+      });
+    });
+  });
+}
+
+void AmpRuntime::ProbeSocket(const bool second, std::function<void(bool ok, std::string error)> done) {
+  const uint64_t rx_before = endpoint_.Stats().rx_datagrams;
+  // Our wire version, too short to read: any endpoint drops it before an association sees it.
+  static constexpr uint8_t kProbe[] = {static_cast<uint8_t>(adp::kWireVersion << 4)};
+  if (auto sent = endpoint_.SendRaw(SocketProbeTarget(endpoint_.Io().LocalEndpoint()), kProbe); !sent) {
+    done(false, sent.error().message);
+    return;
+  }
+  const auto wait = second ? kSocketProbeSecondWait : kSocketProbeFirstWait;
+  PostAfter(wait, [this, second, rx_before, done = std::move(done)]() mutable {
+    if (endpoint_.Stats().rx_datagrams > rx_before) {
+      done(true, {});
+      return;
+    }
+    if (!second) {
+      ProbeSocket(true, std::move(done)); // a busy lane gets a second, longer chance
+      return;
+    }
+    done(false,
+         "nothing received in " + std::to_string((kSocketProbeFirstWait + kSocketProbeSecondWait).count()) + " ms");
+  });
+}
+
+void AmpRuntime::ReportSocketCheck(SocketCheck check) {
+  socket_check_running_.store(false, std::memory_order_release);
+  std::function<void(const SocketCheck&)> observer;
+  {
+    std::lock_guard lock(socket_check_mu_);
+    observer = socket_check_observer_;
+  }
+  if (observer) {
+    observer(check);
+  }
+}
+
+void AmpRuntime::OnReceiveError(const Error& /*error*/) {
+  const int64_t now = NowMs();
+  if (last_receive_error_check_ms_ != std::numeric_limits<int64_t>::min() &&
+      now - last_receive_error_check_ms_ < kReceiveErrorCheckGap.count()) {
+    return; // a dead socket fails every round: one check now and then
+  }
+  last_receive_error_check_ms_ = now;
+  CheckSocket(SocketCheckReason::ReceiveError);
 }
 
 void AmpRuntime::BurstDial(const std::vector<std::string>& multiaddrs, const std::chrono::milliseconds window,

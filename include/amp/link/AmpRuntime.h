@@ -52,6 +52,29 @@ struct BurstDialResult {
 /**
  * How a burst opens the way through NATs (v7.3; pp-cpp-mesh's lab, L2). Default: neither — the burst starts at once.
  */
+/** Why the UDP socket was checked (AmpRuntime::CheckSocket). */
+enum class SocketCheckReason : uint8_t {
+  /** The host's network changed (online). */
+  NetworkChange,
+  /** The host asked (e.g. its app came back to the foreground). */
+  Requested,
+  /** A receive failed (not "nothing ready") — iOS's defunct socket says ENOTCONN. Amp starts these itself. */
+  ReceiveError,
+};
+
+/** What a socket check found and did (AmpRuntime::CheckSocket, v7.4). */
+struct SocketCheck {
+  SocketCheckReason reason = SocketCheckReason::Requested;
+  /** The socket answered the first probe: nothing done. */
+  bool was_alive = false;
+  /** It did not: it was closed and bound again on its port (DatagramIo::Reopen), and the links probed. */
+  bool reopened = false;
+  /** Alive now: the first probe answered, or the one after the reopen did. */
+  bool alive = false;
+  /** Why it was dead, and why the reopen or the probe after it failed. */
+  std::string error;
+};
+
 struct BurstDialOptions {
   /**
    * A NAT primer per address and TTL (SendPrimer), sent at once: this side's NAT maps the path before the peer's first
@@ -468,6 +491,21 @@ public:
   void ClearDialBackoff(const DialKey& peer_key);
   /** Local network changed: probe every ADP link, evict the silent ones fast (PeerLinkManager::OnNetworkChanged). Any thread. */
   void NotifyNetworkChanged();
+  /**
+   * Is the UDP socket alive (v7.4; pp-dude CR031 — was the host's job, through the endpoint)? iOS can leave an app's
+   * socket dead across a suspend or a path change: sends fail, or nothing ever arrives. The check sends a short
+   * datagram from the socket to its own port (dropped unread) and waits for any datagram to arrive
+   * (kSocketProbeFirstWait, then once more kSocketProbeSecondWait). A dead socket is reopened on its port — peers and
+   * relays reach us where they did — the links are probed as after a network change, and the socket probed again.
+   * One check at a time: a request while one runs is covered by its outcome. A receive error starts one by itself, at
+   * most every kReceiveErrorCheckGap. Every outcome goes to the socket check observer. Any thread.
+   */
+  void CheckSocket(SocketCheckReason reason);
+  /** Told each socket check's outcome, on the io lane (a host re-learns its addresses after a reopen). */
+  void SetSocketCheckObserver(std::function<void(const SocketCheck&)> observer);
+  static constexpr std::chrono::milliseconds kSocketProbeFirstWait{300};
+  static constexpr std::chrono::milliseconds kSocketProbeSecondWait{1000};
+  static constexpr std::chrono::milliseconds kReceiveErrorCheckGap{5000};
   void AbortInflightDial(const DialKey& peer_key);
 
   /**
@@ -494,6 +532,15 @@ public:
   }
 
 private:
+  /** On the lane: one probe (and, unless `second`, one more): `done(ok, why not)`. */
+  void ProbeSocket(bool second, std::function<void(bool ok, std::string error)> done);
+  void ReportSocketCheck(SocketCheck check);
+  /** The endpoint's receive error observer (on the lane): a check, at most every kReceiveErrorCheckGap. */
+  void OnReceiveError(const Error& error);
+  std::atomic<bool> socket_check_running_{false};
+  std::mutex socket_check_mu_;
+  std::function<void(const SocketCheck&)> socket_check_observer_;
+  int64_t last_receive_error_check_ms_ = std::numeric_limits<int64_t>::min();
   /** BurstDial's burst itself (after its primers and hold). */
   void StartBurstDial(const std::vector<std::string>& multiaddrs, std::chrono::milliseconds window,
                       BurstDialCb on_done);
