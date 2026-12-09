@@ -107,6 +107,7 @@ public:
    * wire one, or its accept handler is slow to reject, conns_ cannot grow without bound.
    */
   void SetMaxAcceptedConnections(size_t max) { max_accepted_conns_ = max; }
+  static constexpr size_t kDefaultMaxAcceptedConnections = 4096;
   /** What strangers may send before a handshake (A-ADV-01). Off by default; set before traffic starts. */
   void SetPreSessionBudget(const PreSessionBudget& budget) { pre_session_budget_ = budget; }
   const PreSessionBudget& GetPreSessionBudget() const { return pre_session_budget_; }
@@ -165,7 +166,7 @@ private:
   std::optional<PeerKey> accept_key_;
   bool accept_enabled_ = false;
   AcceptHandler accept_handler_;
-  size_t max_accepted_conns_ = 4096;
+  size_t max_accepted_conns_ = kDefaultMaxAcceptedConnections;
   int64_t negotiation_window_ms_ = 0;
   int negotiation_sent_in_window_ = 0;
   PreSessionBudget pre_session_budget_{};

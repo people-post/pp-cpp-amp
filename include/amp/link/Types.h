@@ -89,6 +89,33 @@ struct PeerLinkBudgetStats {
   uint64_t rekey_acks_ignored = 0;
 };
 
+/** Why a dial, an association or a channel's open failed (the code of LinkRoe / ChannelRoe). */
+enum class LinkErr : int32_t {
+  Ok = 0,
+  EndpointNotRegistered,
+  DialInBackoff,
+  TooManyConcurrentDials,
+  MaxLinksReached,
+  AssociationNotReady,
+  LinkNotFound,
+  NestedCarrierIncomplete,
+  DialTimeout,
+  HandshakeFailed,
+  TransportFailed,
+  DualDialLost,
+  ChannelOpenFailed,
+  /** The peer speaks another wire version (its version negotiation reply, N032). */
+  VersionMismatch,
+  Generic,
+};
+using LinkFailure = CodedFailure<LinkErr>;
+/** A dial's or an association's result. */
+using LinkRoe = CodedRoe<void, LinkErr>;
+/** An open's result: the channel's id (open on the wire; AwaitChannelOpen says when the peer took it). */
+using ChannelRoe = CodedRoe<uint32_t, LinkErr>;
+using LinkCb = std::function<void(LinkRoe)>;
+using ChannelCb = std::function<void(ChannelRoe)>;
+
 struct PeerLinkConfig {
   size_t max_links = 48;
   /**
@@ -143,12 +170,14 @@ Roe<void> ValidatePeerLinkConfig(const PeerLinkConfig& config);
 /** Why waiting for a channel to open ended without it (MeshRuntime::AwaitChannelOpen; docs/HOST_API.md). */
 enum class ChannelOpenErr : int32_t {
   Ok = 0,
-  /** The peer refused the open (no handler for the protocol, or another refusal) or the channel ended before it opened. */
+  /** The peer refused the open (another refusal than RefusedNoHandler) or the channel ended before it opened. */
   Refused,
   /** The link the channel was opened on is gone, and the channel with it. */
   LinkGone,
-  /** The time ran out before the channel opened. */
+  /** The time ran out before the channel opened; AwaitChannelOpen then resets it (no half-open channel is left). */
   Timeout,
+  /** The peer serves no such protocol (v7.2; Refused before). */
+  RefusedNoHandler,
 };
 /** The channel's id once it is open, or why it did not open. */
 using ChannelOpenRoe = CodedRoe<uint32_t, ChannelOpenErr>;

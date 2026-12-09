@@ -189,6 +189,9 @@ public:
   Roe<void> OnFrameInbound(std::span<const uint8_t> frame);
 
   ChannelState State(uint32_t channel_id) const;
+  /** Whether the peer refused our open of `channel_id` for want of a handler (one of the last kRefusalsKept). */
+  bool WasRefusedNoHandler(uint32_t channel_id) const;
+  static constexpr size_t kRefusalsKept = 64;
   /** Add this mux's Open channels to `by_protocol` (protocol id → count). */
   void CountOpenChannels(std::unordered_map<std::string, size_t>& by_protocol) const;
   /**
@@ -296,6 +299,8 @@ private:
   uint32_t opens_in_window_ = 0;
   int64_t open_window_ms_ = 0;
   uint64_t opens_over_budget_ = 0;
+  /** Our opens the peer refused for want of a handler, newest last (WasRefusedNoHandler; at most kRefusalsKept). */
+  std::deque<uint32_t> refused_no_handler_;
   std::function<int64_t()> now_ms_;
   std::unordered_map<uint32_t, ChannelRecord> channels_;
   std::unordered_map<uint32_t, DataHandler> pending_handlers_;

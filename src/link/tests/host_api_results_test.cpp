@@ -102,8 +102,9 @@ TEST(HostApiResultsTest, AnOpenedChannelCompletesWithItsId) {
   EXPECT_EQ(result->value(), channel);
 }
 
-// A peer that does not serve the protocol refuses at once; the code says so, not a bool and not the deadline.
-TEST(HostApiResultsTest, ARefusedOpenSaysRefusedAtOnce) {
+// A peer that does not serve the protocol refuses at once; the code says so (RefusedNoHandler since v7.2: another
+// refusal, such as the peer's open budget, stays Refused), not a bool and not the deadline.
+TEST(HostApiResultsTest, AnOpenThePeerDoesNotServeSaysRefusedNoHandlerAtOnce) {
   auto h = Harness();
   Serve(*h);
   Connect(*h);
@@ -112,7 +113,7 @@ TEST(HostApiResultsTest, ARefusedOpenSaysRefusedAtOnce) {
   const auto result = Await(*h, [&](auto done) { h->runtime_a->AwaitChannelOpen("b", channel, 30s, done); });
   ASSERT_TRUE(result.has_value());
   ASSERT_FALSE(result->isOk());
-  EXPECT_EQ(result->error().GetCode(), ChannelOpenErr::Refused);
+  EXPECT_EQ(result->error().GetCode(), ChannelOpenErr::RefusedNoHandler);
   EXPECT_LT(h->clock->NowMs() - asked_at, 1000) << "on the refusal, not at the deadline";
 }
 
