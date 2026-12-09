@@ -922,6 +922,16 @@ LinkEventListenerId MeshRuntime::AddLinkEventListener(LinkEventListener listener
   return links_.AddLinkEventListener(std::move(listener));
 }
 
+PeerConnectedListenerId MeshRuntime::AddPeerConnectedListener(PeerConnectedListener listener) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  return links_.AddPeerConnectedListener(std::move(listener));
+}
+
+void MeshRuntime::RemovePeerConnectedListener(const PeerConnectedListenerId id) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  links_.RemovePeerConnectedListener(id);
+}
+
 void MeshRuntime::RemoveLinkEventListener(const LinkEventListenerId id) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   links_.RemoveLinkEventListener(id);

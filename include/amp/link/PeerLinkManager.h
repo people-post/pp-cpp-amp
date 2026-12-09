@@ -63,8 +63,8 @@ public:
    * Fired (via CompletionPoster / PostToIo) when a PeerLink reaches Connected for a PeerId.
    * Multiple listeners supported (circuit ServeDial waiters + product seed park).
    */
-  using PeerConnectedListener = std::function<void(const std::string& remote_peer_id)>;
-  using PeerConnectedListenerId = uint64_t;
+  using PeerConnectedListener = ::pp::amp::PeerConnectedListener;
+  using PeerConnectedListenerId = ::pp::amp::PeerConnectedListenerId;
 
   PeerLinkManager(adp::Endpoint& endpoint, MshIdentity local_identity, std::string local_peer_id,
                   PeerLinkConfig config = {});
