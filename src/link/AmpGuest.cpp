@@ -12,6 +12,10 @@ std::shared_ptr<ProtocolPort> AmpGuest::Port(const std::string& protocol_id, Cha
   return runtime_->Port(protocol_id, std::move(policy));
 }
 
+std::shared_ptr<ProtocolPort> AmpGuest::Port(const std::string& protocol_id, PortPolicies policies) const {
+  return runtime_->Port(protocol_id, std::move(policies));
+}
+
 void AmpGuest::PostToIo(IoTask task) const {
   runtime_->PostToIo(std::move(task));
 }

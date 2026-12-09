@@ -12,18 +12,30 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace pp::amp {
 
 class MeshRuntime;
 using AmpRuntime = MeshRuntime; // its name from v7.3 (link/AmpRuntime.h)
 
-/** A channel of a port: the link it is on, the peer's PeerId, and the session bound to it. */
+/**
+ * A channel of a port: the link it is on, the peer's PeerId, the session bound to it, and its class (the one the open
+ * named; a port with a policy per class bound it with that class's).
+ */
 struct PortChannel {
   LinkHandle link;
   std::string peer_id;
   std::shared_ptr<ChannelSession> session;
+  ChannelClass cls = ChannelClass::Control;
 };
+
+/**
+ * A port's policies, one per channel class (v7.7): control and media of one protocol id, told apart by the class each
+ * open carries (pp-dude CR031 step 8). Each class at most once; the first is the default an open without a class
+ * takes.
+ */
+using PortPolicies = std::vector<ChannelPolicy>;
 
 /**
  * Why a port's open failed, one code a caller can act on. The dial's own reasons (LinkErr) are sorted into what to do
@@ -84,10 +96,15 @@ public:
   ProtocolPort& operator=(const ProtocolPort&) = delete;
 
   const std::string& ProtocolId() const { return protocol_id_; }
-  const ChannelPolicy& Policy() const { return policy_; }
+  /** The default policy: the first (the only one of a port made with one). */
+  const ChannelPolicy& Policy() const { return policies_.front(); }
+  const PortPolicies& Policies() const { return policies_; }
+  /** The policy for channels of class `cls`; null when this port has none for it. */
+  const ChannelPolicy* PolicyFor(ChannelClass cls) const;
 
   /**
-   * Serve the protocol: each channel a peer opens arrives bound to a session with this port's policy. False when
+   * Serve the protocol: each channel a peer opens arrives bound to a session with this port's policy — with a policy
+   * per class, its class's; a class it has none for is refused (reset at once, never handed over). False when
    * another port of this runtime serves the protocol id already (one server per protocol). A peer opening a protocol
    * no port serves is refused as RefusedNoHandler where the runtime refuses unhandled opens.
    */
@@ -105,6 +122,14 @@ public:
   void Open(const DialKey& peer, std::chrono::milliseconds within, PortHandlers handlers, PortOpenCb done);
   /** Open on the one link `link` names (a relay's target link). */
   void Open(LinkHandle link, std::chrono::milliseconds within, PortHandlers handlers, PortOpenCb done);
+  /**
+   * The same with the policy of class `cls` (a port with a policy per class: a call's media beside its control). A
+   * class this port has no policy for answers Refused at once.
+   */
+  void Open(const DialKey& peer, ChannelClass cls, std::chrono::milliseconds within, PortHandlers handlers,
+            PortOpenCb done);
+  void Open(LinkHandle link, ChannelClass cls, std::chrono::milliseconds within, PortHandlers handlers,
+            PortOpenCb done);
 
   /** Keep the peer's link up while idle (MarkWarm), and stop (ClearWarm). */
   void Warm(const DialKey& peer);
@@ -114,7 +139,12 @@ private:
   friend class MeshRuntime;
   struct Attempt;
 
-  ProtocolPort(AmpRuntime& runtime, std::string protocol_id, ChannelPolicy policy);
+  ProtocolPort(AmpRuntime& runtime, std::string protocol_id, PortPolicies policies);
+  /** The open of `policy`'s class, by key or on a link (the public Opens). */
+  void OpenWith(const DialKey& peer, const ChannelPolicy& policy, std::chrono::milliseconds within,
+                PortHandlers handlers, PortOpenCb done);
+  void OpenWith(LinkHandle link, const ChannelPolicy& policy, std::chrono::milliseconds within, PortHandlers handlers,
+                PortOpenCb done);
   /**
    * The link an open by `peer` uses: OpenChannel's (the key's own Connected link, else the peer's best), except a
    * relayed one while a direct link to the same peer is up — then the direct one.
@@ -128,7 +158,7 @@ private:
 
   AmpRuntime& runtime_;
   const std::string protocol_id_;
-  const ChannelPolicy policy_;
+  const PortPolicies policies_;
   bool serving_ = false;
 };
 
