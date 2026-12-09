@@ -5,6 +5,7 @@
 #include "amp/link/LinkIdentity.h"
 #include "amp/link/PeerLink.h"
 
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <string>
@@ -54,10 +55,13 @@ public:
 
   size_t size() const { return by_id_.size(); }
   bool empty() const { return by_id_.empty(); }
+  /** size() as the last change left it, read on any thread without the io lock (AmpRuntime::CountLinks). */
+  size_t SizeAnyThread() const { return size_mirror_.load(std::memory_order_acquire); }
   void Clear() {
     by_id_.clear();
     by_dial_key_.clear();
     by_peer_.clear();
+    size_mirror_.store(0, std::memory_order_release);
   }
 
   template <typename Fn>
@@ -93,6 +97,8 @@ private:
   std::unordered_map<LinkId, std::unique_ptr<PeerLink>> by_id_;
   std::unordered_map<DialKey, LinkId> by_dial_key_;
   std::unordered_map<std::string, PeerPresence> by_peer_;
+  /** by_id_.size(), stored after each insert and erase (SizeAnyThread). */
+  std::atomic<size_t> size_mirror_{0};
 };
 
 } // namespace pp::amp

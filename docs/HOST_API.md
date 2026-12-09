@@ -182,6 +182,11 @@ stopping. **`AmpGuest`** (`link/AmpGuest.h`, from `AmpRuntime::Guest()`) is that
 | `RegisterEndpoint(s)`, `UnregisterEndpoint` | the same (a port's open by that key dials it) |
 | `LocalPeerId`, `CountLinks`, `IsConnected`, `SnapshotByDialKey`, `DatagramStats`, `BudgetStats` | the same, to read |
 
+Its reads never touch the lane's table unlocked (v7.7.1): `CountLinks` and the counts take no io lock at all, and
+`IsConnected` and `SnapshotByDialKey` off the lane answer as the lane last published while the host publishes link
+state (`PublishLinkState`), else from the table between the lane's turns — they wait for a turn only when nothing is
+published. A host whose guests read from threads that must not wait for the lane turns `PublishLinkState` on.
+
 A library that also runs its own node (pp-ledger standalone) does the host's part itself — the node, the driver,
 advertising — and then takes its own runtime's guest, so it has one way in hosted or not. The runtime must outlive a
 guest and every port it made: a host stops its guests before its node. pp-cpp-mesh hands one out

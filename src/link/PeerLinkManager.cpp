@@ -687,6 +687,7 @@ LinkStateView::KeyState PeerLinkManager::KeyStateLocked(const std::string& peer_
   state.has_endpoint = book_.Contains(peer_key);
   if (const auto* link = ResolveConnectedLink(peer_key)) {
     state.phase = PeerLinkPhase::Connected;
+    state.connected_link = link->Handle();
     state.carrier_backed = link->IsCarrierBacked();
     if (state.has_endpoint) {
       state.multiaddr = book_.Endpoints().at(peer_key).multiaddr;
@@ -2138,8 +2139,7 @@ void PeerLinkManager::SetInboundAdmission(std::function<bool()> admit) {
 }
 
 size_t PeerLinkManager::CountLinks() const {
-  std::lock_guard lock(strand_mu_);
-  return table_.size();
+  return table_.SizeAnyThread(); // no io lock: any thread, never a wait for the lane (v7.7.1)
 }
 
 std::unordered_map<std::string, size_t> PeerLinkManager::CountOpenChannelsByProtocol() const {
@@ -2195,6 +2195,34 @@ LinkStatsView PeerLinkManager::BuildLinkStatsView() {
   };
   table_.ForEachDialKey([&](const DialKey& key, const PeerLink&) { add(key); });
   table_.ForEach([&](const PeerLink& link) { add(link.RemotePeerId()); });
+  // The snapshots (v7.7.1): GetSnapshotByDialKey for every key it finds a link by or the dial book holds — any other
+  // key's is Unavailable — and per linked peer GetSnapshotByPeerId (each transport) and LinksOfPeer.
+  auto snapshot = [&](const std::string& key) {
+    if (!key.empty() && !view.snapshots.contains(key)) {
+      view.snapshots.emplace(key, GetSnapshotByDialKey(key));
+    }
+  };
+  for (const auto& [key, _] : book_.Endpoints()) {
+    snapshot(key);
+  }
+  table_.ForEachDialKey([&](const DialKey& key, const PeerLink&) { snapshot(key); });
+  table_.ForEach([&](const PeerLink& link) {
+    const std::string& peer_id = link.RemotePeerId();
+    if (peer_id.empty()) {
+      return;
+    }
+    snapshot(peer_id);
+    auto [it, first] = view.peers.try_emplace(peer_id);
+    if (first) {
+      it->second.adp = GetSnapshotByPeerId(peer_id, TransportClass::Adp);
+      it->second.carrier = GetSnapshotByPeerId(peer_id, TransportClass::Carrier);
+    }
+    if (link.Phase() == PeerLinkPhase::Connected) { // LinksOfPeer's, in its order
+      const auto* ep = book_.Find(link.PeerKey());
+      it->second.connected.push_back(
+          SnapshotOf(&link, link.PeerKey(), ep != nullptr, ep ? ep->multiaddr : std::string{}));
+    }
+  });
   return view;
 }
 

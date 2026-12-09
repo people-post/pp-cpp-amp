@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <optional>
+#include <type_traits>
 #include <typeinfo>
 #if defined(__GNUG__)
 #include <cxxabi.h>
@@ -847,6 +848,29 @@ std::optional<LinkHandle> AmpRuntime::PublishedLinkByDialKey(const DialKey& key)
   return found;
 }
 
+template <typename View, typename Live, typename Published>
+auto AmpRuntime::ReadAnyThread(Live&& live, Published&& published) const -> decltype(live()) {
+  if (io_mu_.HeldByThisThread() || OnDriverThread()) {
+    return live(); // on the lane: as it always was
+  }
+  if (publish_links_.load(std::memory_order_acquire)) {
+    std::shared_ptr<const View> view;
+    if constexpr (std::is_same_v<View, LinkStateView>) {
+      view = LinkState();
+    } else {
+      view = LinkStats();
+    }
+    if (view->generation > 0) {
+      return published(*view); // no io lock: never a wait for the lane (pp-browser #816)
+    }
+  }
+  if (io_mu_.TryLockUnprobed()) {
+    std::lock_guard lock(io_mu_, std::adopt_lock); // between turns: the live answer, taken without a wait
+    return live();
+  }
+  return live(); // a turn runs and nothing is published: this waits for it (an off-lane reporter is told)
+}
+
 void AmpRuntime::PublishLinkStatsLocked() {
   const auto started = slow_watch_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   auto next = std::make_shared<LinkStatsView>(links_.BuildLinkStatsView());
@@ -874,8 +898,10 @@ void AmpRuntime::RemoveLinkStateListener(const LinkStateListenerId id) {
 
 void AmpRuntime::PublishIfChangedLocked() {
   if (links_.TakeLinkStateChanged() && publish_links_.load(std::memory_order_acquire)) {
-    // A registration or a link event this turn: readers off the lane see it now, not at the next walk.
+    // A registration or a link event this turn: readers off the lane see it now, not at the next walk — the snapshots
+    // and handles too, so a reader's IsConnected and SnapshotByDialKey agree.
     PublishLinkStateLocked();
+    PublishLinkStatsLocked();
   }
 }
 
@@ -1023,7 +1049,7 @@ PeerLinkBudgetStats AmpRuntime::BudgetStats() const {
 }
 
 size_t AmpRuntime::CountLinks() const {
-  return links_.CountLinks();
+  return links_.CountLinks(); // lock-free on any thread
 }
 
 void AmpRuntime::SetListenAddrDisclosure(ListenAddrDisclosure disclosure) {
@@ -1045,7 +1071,8 @@ std::unordered_map<std::string, size_t> AmpRuntime::CountOpenChannelsByProtocol(
 }
 
 std::vector<LinkSnapshotEx> AmpRuntime::LinksOfPeer(const std::string& peer_id) const {
-  return links_.LinksOfPeer(peer_id);
+  return ReadAnyThread<LinkStatsView>([&] { return links_.LinksOfPeer(peer_id); },
+                                      [&](const LinkStatsView& view) { return view.LinksOfPeer(peer_id); });
 }
 
 void AmpRuntime::VerifyLink(const DialKey& peer_key, const std::chrono::milliseconds heard_within,
@@ -1085,7 +1112,8 @@ std::shared_ptr<ProtocolPort> AmpRuntime::Port(const std::string& protocol_id, P
 }
 
 std::optional<LinkHandle> AmpRuntime::ConnectedLinkFor(const DialKey& peer_key) const {
-  return links_.ConnectedLinkFor(peer_key);
+  return ReadAnyThread<LinkStateView>([&] { return links_.ConnectedLinkFor(peer_key); },
+                                      [&](const LinkStateView& view) { return view.ConnectedLinkFor(peer_key); });
 }
 
 bool AmpRuntime::ClaimPortProtocol(const std::string& protocol_id) {
@@ -1099,27 +1127,34 @@ void AmpRuntime::ReleasePortProtocol(const std::string& protocol_id) {
 }
 
 LinkSnapshotEx AmpRuntime::SnapshotByDialKey(const DialKey& key) const {
-  return links_.GetSnapshotByDialKey(key);
+  return ReadAnyThread<LinkStatsView>([&] { return links_.GetSnapshotByDialKey(key); },
+                                      [&](const LinkStatsView& view) { return view.SnapshotByDialKey(key); });
 }
 
 LinkSnapshotEx AmpRuntime::SnapshotByPeerId(const std::string& peer_id, TransportClass prefer) const {
-  return links_.GetSnapshotByPeerId(peer_id, prefer);
+  return ReadAnyThread<LinkStatsView>(
+      [&] { return links_.GetSnapshotByPeerId(peer_id, prefer); },
+      [&](const LinkStatsView& view) { return view.SnapshotByPeerId(peer_id, prefer); });
 }
 
 PeerLinkSnapshot AmpRuntime::GetLinkSnapshot(const DialKey& peer_key) const {
-  return links_.GetLinkSnapshot(peer_key);
+  return ReadAnyThread<LinkStateView>([&] { return links_.GetLinkSnapshot(peer_key); },
+                                      [&](const LinkStateView& view) { return view.GetLinkSnapshot(peer_key); });
 }
 
 bool AmpRuntime::IsConnected(const DialKey& peer_key) const {
-  return links_.IsConnected(peer_key);
+  return ReadAnyThread<LinkStateView>([&] { return links_.IsConnected(peer_key); },
+                                      [&](const LinkStateView& view) { return view.IsConnected(peer_key); });
 }
 
 bool AmpRuntime::IsConnectedToPeerId(const std::string& peer_id) const {
-  return links_.IsConnectedToPeerId(peer_id);
+  return ReadAnyThread<LinkStateView>([&] { return links_.IsConnectedToPeerId(peer_id); },
+                                      [&](const LinkStateView& view) { return view.IsConnectedToPeerId(peer_id); });
 }
 
 bool AmpRuntime::IsReachable(const std::string& peer_id) const {
-  return links_.IsReachable(peer_id);
+  return ReadAnyThread<LinkStateView>([&] { return links_.IsReachable(peer_id); },
+                                      [&](const LinkStateView& view) { return view.IsReachable(peer_id); });
 }
 
 Roe<void> AmpRuntime::RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr) {
@@ -1135,7 +1170,8 @@ Roe<void> AmpRuntime::RegisterEndpoints(const DialKey& peer_key, const std::vect
 }
 
 std::optional<std::string> AmpRuntime::PreferredMultiaddr(const std::string& peer_id) const {
-  return links_.PreferredMultiaddr(peer_id);
+  return ReadAnyThread<LinkStateView>([&] { return links_.PreferredMultiaddr(peer_id); },
+                                      [&](const LinkStateView& view) { return view.PreferredMultiaddr(peer_id); });
 }
 
 void AmpRuntime::SetProtocolHandler(const std::string& protocol_id, PeerLinkManager::ProtocolHandler handler) {

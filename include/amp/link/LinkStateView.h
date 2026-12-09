@@ -14,9 +14,10 @@ namespace pp::amp {
 
 /**
  * The link plane's state as the io lane last published it (AmpRuntime::PublishLinkState): what GetLinkSnapshot,
- * IsConnected, IsConnectedToPeerId, IsReachable and CountLinks answered at that walk, read on any thread with no io
- * lock. A thread that must not wait for the lane (the UI, inside a platform callback: pp-browser #816) reads this,
- * and redraws when the lane says it changed (AmpRuntime::AddLinkStateListener). Immutable once published.
+ * IsConnected, ConnectedLinkFor, IsConnectedToPeerId, IsReachable and CountLinks answered at that walk, read on any
+ * thread with no io lock. A thread that must not wait for the lane (the UI, inside a platform callback: pp-browser
+ * #816) reads this, and redraws when the lane says it changed (AmpRuntime::AddLinkStateListener). Immutable once
+ * published.
  *
  * At most a housekeeping interval old while the lane is active; a backoff ends on time (it is kept as a deadline).
  */
@@ -29,6 +30,8 @@ struct LinkStateView {
     bool has_endpoint = false;
     bool carrier_backed = false;
     std::string multiaddr;
+    /** ConnectedLinkFor's link when Connected (v7.7.1); invalid otherwise. */
+    LinkHandle connected_link;
     bool operator==(const KeyState&) const = default;
   };
   /** One peer's IsConnectedToPeerId and IsReachable, and its connected link by GetSnapshotByPeerId per transport. */
@@ -79,6 +82,14 @@ struct LinkStateView {
   bool IsConnected(const DialKey& key) const {
     const auto it = keys.find(key);
     return it != keys.end() && it->second.phase == PeerLinkPhase::Connected;
+  }
+  /** PeerLinkManager::ConnectedLinkFor as published (v7.7.1). */
+  std::optional<LinkHandle> ConnectedLinkFor(const DialKey& key) const {
+    const auto it = keys.find(key);
+    if (it == keys.end() || it->second.phase != PeerLinkPhase::Connected) {
+      return std::nullopt;
+    }
+    return it->second.connected_link;
   }
   bool IsConnectedToPeerId(const std::string& peer_id) const {
     const auto it = peers.find(peer_id);

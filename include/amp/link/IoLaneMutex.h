@@ -95,6 +95,20 @@ public:
     }
     return true;
   }
+  /**
+   * try_lock without the probes (SetLockProbe, SetOffLaneReporter): they look for a thread that waits for the lane,
+   * and this never waits. A read any thread may make takes the lock this way between the lane's turns (v7.7.1:
+   * AmpRuntime::IsConnected and the other link-state reads).
+   */
+  bool TryLockUnprobed() {
+    if (!mu_.try_lock()) {
+      return false;
+    }
+    if (++depth_ == 1) {
+      owner_.store(std::this_thread::get_id(), std::memory_order_release);
+    }
+    return true;
+  }
   void unlock() {
     if (depth_ == 1) {
       if (hook_ != nullptr) {
