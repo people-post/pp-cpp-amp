@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace pp::amp {
@@ -97,7 +98,8 @@ public:
 
   /**
    * Open the protocol to `peer` (a dial key or a PeerId): on a Connected link to the peer if there is one (the one
-   * OpenChannel would use), else after dialing. The session is bound with `handlers` at once; `done` is told once, on
+   * OpenChannel would use — but a direct link over a relayed one: a channel open while relayed stays put, a new one
+   * goes direct once a direct link is up), else after dialing. The session is bound with `handlers` at once; `done` is told once, on
    * the io lane, within `within`: the channel when the peer took it, else why not.
    */
   void Open(const DialKey& peer, std::chrono::milliseconds within, PortHandlers handlers, PortOpenCb done);
@@ -113,6 +115,11 @@ private:
   struct Attempt;
 
   ProtocolPort(AmpRuntime& runtime, std::string protocol_id, ChannelPolicy policy);
+  /**
+   * The link an open by `peer` uses: OpenChannel's (the key's own Connected link, else the peer's best), except a
+   * relayed one while a direct link to the same peer is up — then the direct one.
+   */
+  std::optional<LinkHandle> LinkForOpen(const DialKey& peer) const;
   /** On the lane: open on `link` and wait for the peer until `deadline_ms` (Amp clock). */
   void OpenOnLink(LinkHandle link, int64_t deadline_ms, PortHandlers handlers, const std::shared_ptr<Attempt>& attempt);
   /** On the lane: bind the just-opened channel with `handlers`, then answer when the peer takes it (or not). */

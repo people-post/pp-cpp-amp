@@ -183,7 +183,7 @@ void ProtocolPort::Open(const DialKey& peer, const std::chrono::milliseconds wit
       return;
     }
     // A Connected link to the peer carries the channel; only with none up does the open dial (as OpenChannel).
-    if (const auto link = self->runtime_.ConnectedLinkFor(peer)) {
+    if (const auto link = self->LinkForOpen(peer)) {
       self->OpenOnLink(*link, deadline_ms, std::move(handlers), attempt);
       return;
     }
@@ -201,7 +201,7 @@ void ProtocolPort::Open(const DialKey& peer, const std::chrono::milliseconds wit
             (void)attempt->Answer(FailFromLink(dialed.error()));
             return;
           }
-          const auto link = self->runtime_.ConnectedLinkFor(peer);
+          const auto link = self->LinkForOpen(peer);
           if (!link) {
             (void)attempt->Answer(Fail(PortOpenErr::LinkGone, "amp port: the link went after the dial"));
             return;
@@ -227,6 +227,26 @@ void ProtocolPort::Open(const LinkHandle link, const std::chrono::milliseconds w
     }
     self->OpenOnLink(link, deadline_ms, std::move(handlers), attempt);
   });
+}
+
+std::optional<LinkHandle> ProtocolPort::LinkForOpen(const DialKey& peer) const {
+  const auto link = runtime_.ConnectedLinkFor(peer);
+  if (!link) {
+    return std::nullopt;
+  }
+  // OpenChannel's rule takes the key's own link first — a relayed (nested) one too, while a direct link to the same
+  // peer has since come up (a punch or a dial upgraded the path). A port opens on the direct one then: a channel
+  // already open stays where it is, a new one goes direct (pp-cpp-mesh's lab, L4).
+  const std::string by_key = runtime_.SnapshotByDialKey(peer).peer_id;
+  const auto links = runtime_.LinksOfPeer(by_key.empty() ? peer : by_key);
+  const auto chosen =
+      std::find_if(links.begin(), links.end(), [&](const LinkSnapshotEx& s) { return s.handle == *link; });
+  if (chosen == links.end() || chosen->transport == TransportClass::Adp) {
+    return link;
+  }
+  const auto direct = std::find_if(links.begin(), links.end(),
+                                   [](const LinkSnapshotEx& s) { return s.transport == TransportClass::Adp; });
+  return direct != links.end() ? std::optional<LinkHandle>(direct->handle) : link;
 }
 
 void ProtocolPort::OpenOnLink(const LinkHandle link, const int64_t deadline_ms, PortHandlers handlers,
