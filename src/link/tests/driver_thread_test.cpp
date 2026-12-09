@@ -42,8 +42,11 @@ TEST(DriverThreadTest, TheBusyShareFollowsTheTicks) {
   DriverThread idle;
   idle.Start([]() { return false; }, std::chrono::milliseconds(5));
   std::this_thread::sleep_for(std::chrono::milliseconds(2300));
-  EXPECT_GT(busy.BusyFraction(), 0.8); // near 1; a scheduler's yield takes its share (0.89 on macos-15)
+  // The share follows the ticks: a thread that ticks all the time reads far above one that idles. Not near 1 on every
+  // machine: the share is wall time, and on a loaded runner the thread waits to be scheduled between ticks (0.89 on a
+  // quiet macos-15, 0.57 on the shared Mac runner while other builds ran, pp-cpp-amp main 2026-12-09).
   EXPECT_LT(idle.BusyFraction(), 0.2);
+  EXPECT_GT(busy.BusyFraction(), idle.BusyFraction() + 0.3);
   busy.Stop();
   idle.Stop();
 }
