@@ -268,6 +268,9 @@ TEST(ChannelMuxTest, RemoteResetNotifiesChannelSession) {
 }
 
 TEST(ChannelSessionTest, ReadOnceClosesAfterFirstFrame) {
+  // Before the link: a session not owned by a shared_ptr gives the mux handlers on `this`, so it must outlive the mux
+  // (its closing channel's record keeps them until the mux goes; clang's ASan sees the use after scope).
+  ChannelSession session;
   auto link_result = test::AmpTestLink::Create();
   ASSERT_TRUE(static_cast<bool>(link_result));
   auto& link = **link_result;
@@ -275,7 +278,6 @@ TEST(ChannelSessionTest, ReadOnceClosesAfterFirstFrame) {
   auto ch = link.initiator.mux.OpenOutbound("/test/chat/1.0.0", ControlJsonChannelPolicy());
   ASSERT_TRUE(static_cast<bool>(ch));
 
-  ChannelSession session;
   int deliveries = 0;
   session.Bind(link.responder.mux, *ch, ControlJsonChannelPolicy(), [&](Roe<std::vector<uint8_t>> body) {
     EXPECT_TRUE(static_cast<bool>(body));
@@ -416,6 +418,49 @@ TEST(ChannelSessionTest, ClosedSessionForgetsItsMuxAndOutlivesIt) {
     } // the link and its muxes go first
     session.reset(); // must not call into the freed mux
   }
+}
+
+// A link drop (DetachAllChannels, then the mux goes, then the notices run) tells each session bound to the mux that
+// its channel ended, once: one on a channel still opening (the peer has not acked it), and one bound to a channel the
+// mux has no record of yet (bound before the peer's OPEN). That one was dropped unheard: it never learned the channel
+// ended and kept the freed mux, which its next write or its destructor called into (ASan).
+TEST(ChannelSessionTest, ALinkDropEndsSessionsOnOpeningAndUnrecordedChannelsOnce) {
+  auto mux = std::make_unique<ChannelMux>(/*initiator=*/true);
+  mux->SetTransport([](adp::QosClass, std::vector<uint8_t>) { return Roe<void>(); }); // the peer never answers
+  const auto opening = mux->OpenOutbound("/test/chat/1.0.0", ControlJsonChannelPolicy());
+  ASSERT_TRUE(static_cast<bool>(opening));
+  ASSERT_EQ(mux->State(*opening), ChannelState::Opening);
+  constexpr uint32_t kNotOpenedYet = 2; // the peer's first channel (even: it answered the dial)
+
+  std::vector<std::string> opening_ends;
+  std::vector<std::string> unrecorded_ends;
+  auto on_opening = std::make_shared<ChannelSession>();
+  on_opening->Bind(
+      *mux, *opening, ControlJsonChannelPolicy(), [](Roe<std::vector<uint8_t>>) { return true; },
+      [&opening_ends](const char* reason) { opening_ends.emplace_back(reason ? reason : ""); });
+  auto unrecorded = std::make_shared<ChannelSession>();
+  unrecorded->Bind(
+      *mux, kNotOpenedYet, ControlJsonChannelPolicy(), [](Roe<std::vector<uint8_t>>) { return true; },
+      [&unrecorded_ends](const char* reason) { unrecorded_ends.emplace_back(reason ? reason : ""); });
+  ASSERT_EQ(mux->State(kNotOpenedYet), ChannelState::Closed) << "no record: its handlers wait for the OPEN";
+
+  auto notices = mux->DetachAllChannels();
+  mux.reset(); // the link and its mux go before the notices run (PeerLinkManager::DropLinkNow)
+  for (auto& notice : notices) {
+    notice();
+  }
+  EXPECT_EQ(opening_ends, std::vector<std::string>{ChannelMux::kLinkDroppedReason});
+  EXPECT_EQ(unrecorded_ends, std::vector<std::string>{ChannelMux::kLinkDroppedReason})
+      << "a session bound before its channel's OPEN is told the link dropped";
+  for (const auto& session : {on_opening, unrecorded}) {
+    EXPECT_TRUE(session->IsClosed());
+    EXPECT_EQ(session->Mux(), nullptr);
+    EXPECT_FALSE(session->EnqueueOutbound(std::vector<uint8_t>{'a'})) << "it no longer reaches the mux";
+  }
+  on_opening.reset();
+  unrecorded.reset(); // destroying them touches no freed mux (ASan)
+  EXPECT_EQ(opening_ends.size(), 1u);
+  EXPECT_EQ(unrecorded_ends.size(), 1u);
 }
 
 /**

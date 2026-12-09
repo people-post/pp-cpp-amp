@@ -341,7 +341,8 @@ public:
   void PublishLinkState();
   /**
    * Any thread, with no io lock: the state as the lane last published it — what GetLinkSnapshot, IsConnected,
-   * IsConnectedToPeerId, IsReachable and CountLinks answered then. An empty view (generation 0) until the first publish
+   * ConnectedLinkFor, IsConnectedToPeerId, IsReachable and CountLinks answered then; off the lane, those reads answer
+   * from it themselves (v7.7.1). An empty view (generation 0) until the first publish
    * or when PublishLinkState was never called. For a thread that must not wait for the lane (pp-browser #816).
    */
   std::shared_ptr<const LinkStateView> LinkState() const;
@@ -354,8 +355,9 @@ public:
   LinkStateListenerId AddLinkStateListener(LinkStateListener listener);
   void RemoveLinkStateListener(LinkStateListenerId id);
   /**
-   * Any thread, with no io lock: every link's connection stats as the lane last published them (LinkStatsView, at each
-   * walk while PublishLinkState is on). Empty (generation 0) until then.
+   * Any thread, with no io lock: every link's connection stats and snapshot as the lane last published them
+   * (LinkStatsView, at each walk while PublishLinkState is on, and at the end of a turn that changed the link state).
+   * Empty (generation 0) until then.
    */
   std::shared_ptr<const LinkStatsView> LinkStats() const;
   /**
@@ -418,7 +420,7 @@ public:
   uint64_t InboundRefusedByAdmission() const;
   /** What the budgets (PeerLinkConfig::budgets, A-ADV-01/05/07) turned away, since start. Any thread. */
   PeerLinkBudgetStats BudgetStats() const;
-  /** Links in the link table now. Any thread. */
+  /** Links in the link table now. Any thread, without the io lock: never a wait for the lane (v7.7.1). */
   size_t CountLinks() const;
   /**
    * Who is told our listen addresses in the capability offer: asked on the io lane with the remote PeerId (empty when
@@ -430,6 +432,15 @@ public:
   void SetAcceptInbound(bool accept);
   /** This node's socket traffic since it was made (datagrams, bytes, retransmits, round trips). Any thread. */
   adp::EndpointStats DatagramStats() const;
+  /**
+   * The link-state reads — SnapshotByDialKey, SnapshotByPeerId, LinksOfPeer, ConnectedLinkFor, GetLinkSnapshot,
+   * IsConnected, IsConnectedToPeerId, IsReachable, PreferredMultiaddr — are any thread's (v7.7.1). On the lane they
+   * read the table, as always. Off it they do not wait for the lane's turn (pp-browser #816): while PublishLinkState
+   * is on they answer as the lane last published (LinkState, LinkStats: at most a housekeeping interval old, a link
+   * event or a dial-book change at the end of its turn), with no io lock; else they read the table under the io lock
+   * when the lane is between turns, taken without a wait. Only with nothing published while a turn runs does one wait
+   * for it — a host whose readers must never wait (a UI's thread) turns PublishLinkState on.
+   */
   LinkSnapshotEx SnapshotByDialKey(const DialKey& key) const;
   LinkSnapshotEx SnapshotByPeerId(const std::string& peer_id, TransportClass prefer = TransportClass::Adp) const;
   /**
@@ -437,7 +448,10 @@ public:
    * lane's turn (the io lock), so a host reads it now and then, not on every frame.
    */
   std::unordered_map<std::string, size_t> CountOpenChannelsByProtocol();
-  /** Every Connected link to `peer_id` (ADP and carrier-backed): how many, and each one's handle and path. */
+  /**
+   * Every Connected link to `peer_id` (ADP and carrier-backed): how many, and each one's handle and path. Any thread
+   * (SnapshotByDialKey says how off the lane).
+   */
   std::vector<LinkSnapshotEx> LinksOfPeer(const std::string& peer_id) const;
   /**
    * Whether the Connected ADP link to `peer_key` (dial key or PeerId) is alive: true at once when heard from within
@@ -470,8 +484,12 @@ public:
    * registration, counts — and not the host's controls. Any thread. This runtime must outlive it and its ports.
    */
   AmpGuest Guest() { return AmpGuest(*this); }
-  /** The Connected link an open by `peer_key` (a dial key or a PeerId) would use now (OpenChannel's rule), or none. */
+  /**
+   * The Connected link an open by `peer_key` (a dial key or a PeerId) would use now (OpenChannel's rule), or none. Any
+   * thread, as the other link-state reads (SnapshotByDialKey).
+   */
   std::optional<LinkHandle> ConnectedLinkFor(const DialKey& peer_key) const;
+  /** Any thread, as SnapshotByDialKey says. */
   PeerLinkSnapshot GetLinkSnapshot(const DialKey& peer_key) const;
   bool IsConnected(const DialKey& peer_key) const;
   bool IsConnectedToPeerId(const std::string& peer_id) const;
@@ -580,6 +598,15 @@ private:
   void PullHousekeepingLocked();
   /** Before a posted task or a timer: true when the turn is past its budget (and has run one); counts the turn once. */
   bool OverTurnBudgetLocked();
+  /**
+   * A link-state read any thread may make (IsConnected, the snapshots, ConnectedLinkFor …). On the lane (the io lock
+   * held, or the driver thread) `live()`, as always. Off it, it does not wait for the lane's turn where it can help it:
+   * the last published `View` (`published(view)`) while PublishLinkState is on and one is published; else `live()`
+   * under the io lock when the lane is between turns (taken without a wait); only with nothing published while a turn
+   * runs does `live()` wait for it.
+   */
+  template <typename View, typename Live, typename Published>
+  auto ReadAnyThread(Live&& live, Published&& published) const -> decltype(live());
   /** Builds the view, and stores and tells it when it differs from the last (PublishLinkState). */
   void PublishLinkStateLocked();
   /** At each walk while publishing: the stats view, stored under a new generation. */

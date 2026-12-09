@@ -92,6 +92,7 @@ PeerLink& LinkTable::Insert(std::unique_ptr<PeerLink> link) {
   PeerLink* raw = link.get();
   by_id_[id] = std::move(link);
   by_dial_key_[key] = id;
+  size_mirror_.store(by_id_.size(), std::memory_order_release);
   return *raw;
 }
 
@@ -109,6 +110,7 @@ void LinkTable::EraseById(LinkId id) {
     ClearPresence(link.RemotePeerId(), link.Transport(), id);
   }
   by_id_.erase(it);
+  size_mirror_.store(by_id_.size(), std::memory_order_release);
 }
 
 void LinkTable::EraseByDialKey(const DialKey& key) {

@@ -58,10 +58,12 @@ TEST(OffLaneLockReportTest, AnOffLaneWithIoLockIsToldWithItsCallerAndAnAmpReadWi
   ASSERT_NE(sites[0].file, nullptr);
   EXPECT_NE(std::string(sites[0].file).find("off_lane_lock_report_test"), std::string::npos) << sites[0].file;
   EXPECT_GT(sites[0].line, 0u);
-  (void)rt.IsConnected("nobody"); // a read inside Amp: no caller site to give
+  (void)rt.RemoteCapability("nobody"); // a read inside Amp: no caller site to give
   const auto more = installed.Sites();
   ASSERT_EQ(more.size(), 2u);
   EXPECT_EQ(more[1].file, nullptr);
+  (void)rt.IsConnected("nobody"); // a link-state read between turns takes the lock without a wait (v7.7.1)
+  EXPECT_EQ(installed.Sites().size(), 2u);
 }
 
 TEST(OffLaneLockReportTest, SetupCallsDriversAndNestedLocksAreNotTold) {

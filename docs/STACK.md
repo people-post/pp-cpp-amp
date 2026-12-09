@@ -309,6 +309,14 @@ supported, internal or testing: [HOST_API](HOST_API.md). Its entry points:
   `PublishedLinkByDialKey(key)` read them off the lane with no io lock — on the lane, or while nothing
   is published, they are the live calls. A backoff is kept as its deadline, so it
   ends on time in the view. Off by default: a rebuild costs the dial book plus the link table.
+  The reads themselves follow the views off the lane (v7.7.1): `IsConnected`, `IsConnectedToPeerId`,
+  `IsReachable`, `GetLinkSnapshot`, `PreferredMultiaddr` and `ConnectedLinkFor` from the
+  `LinkStateView`, `SnapshotByDialKey`, `SnapshotByPeerId` and `LinksOfPeer` from the
+  `LinkStatsView` (which carries their snapshots, and is published with the state at a turn that
+  changed it), with no io lock. With nothing published they read the table under the io lock when
+  the lane is between turns, taken without a wait (`IoLaneMutex::TryLockUnprobed`: no probe or
+  off-lane report), and wait only for a turn that runs. On the lane they read the table, as always.
+  `CountLinks` takes no lock anywhere (the table keeps its size in an atomic).
 - **When to drive.** Each `Drive()` returns a `DriveResult`: datagrams read, whether it worked
   (posted or deferred work, timers, a change another thread made on the lane) and `next_due` — how
   soon the next turn has something to do: posted work (now), the earliest timer, the earliest

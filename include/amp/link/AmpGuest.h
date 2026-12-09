@@ -57,7 +57,12 @@ public:
   Roe<void> RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs) const;
   void UnregisterEndpoint(const DialKey& peer_key) const;
 
-  /** To read, any thread: the node's links, whether a key's link is up, its socket's traffic, what budgets refused. */
+  /**
+   * To read, any thread: the node's links, whether a key's link is up, its socket's traffic, what budgets refused.
+   * CountLinks and the counts never take the io lock; IsConnected and SnapshotByDialKey off the lane answer as the lane
+   * last published while the host publishes link state (AmpRuntime::PublishLinkState), else from the table between the
+   * lane's turns — they wait for a turn only when nothing is published (AmpRuntime::SnapshotByDialKey, v7.7.1).
+   */
   size_t CountLinks() const;
   bool IsConnected(const DialKey& peer_key) const;
   LinkSnapshotEx SnapshotByDialKey(const DialKey& key) const;

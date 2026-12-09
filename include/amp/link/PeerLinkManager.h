@@ -164,7 +164,10 @@ public:
    * as one copy any thread can read (AmpRuntime::PublishLinkState). `generation` is left 0 for the publisher.
    */
   LinkStateView BuildLinkStateView() const;
-  /** On the lane: every link's LinkConnectionStats and what WithLiveLinkByDialKey finds, as one copy. */
+  /**
+   * On the lane: every link's LinkConnectionStats, what WithLiveLinkByDialKey finds, and the snapshots
+   * (GetSnapshotByDialKey, GetSnapshotByPeerId, LinksOfPeer), as one copy.
+   */
   LinkStatsView BuildLinkStatsView();
   /** On the lane: whether the dial book changed or a link event went out since the last call (then cleared). */
   bool TakeLinkStateChanged() { return std::exchange(link_state_changed_, false); }
@@ -313,6 +316,7 @@ public:
   void NotePunching(const std::vector<std::string>& peer_ids, bool on);
   /** The Connected links to `peer_id`, ADP and carrier-backed. */
   std::vector<LinkSnapshotEx> LinksOfPeer(const std::string& peer_id) const;
+  /** Links in the table, in any phase. Any thread, without the io lock (v7.7.1). */
   size_t CountLinks() const;
   /**
    * A gate on new inbound associations, asked before any handshake work (the MSH signature and its checks): when it
