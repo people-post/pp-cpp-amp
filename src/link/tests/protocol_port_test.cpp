@@ -1,5 +1,6 @@
 #include "amp/L3/ChannelPolicy.h"
 #include "amp/link/AdpMultiaddr.h"
+#include "amp/link/AmpAdpCarrier.h"
 #include "amp/link/AmpRuntime.h"
 #include "amp/link/ProtocolPort.h"
 #include "support/mesh_test_harness.h"
@@ -247,6 +248,53 @@ TEST(ProtocolPortTest, OpenChannelsAreCountedByProtocol) {
   const auto counts = h->runtime_a->CountOpenChannelsByProtocol();
   ASSERT_TRUE(counts.contains(kEcho));
   EXPECT_EQ(counts.at(kEcho), 2u);
+}
+
+// Relayed first, then direct (pp-cpp-mesh's lab, L4): with a nested (carrier) link to the peer under the key and a
+// direct link to the same peer up beside it, a port's open by that key takes the direct link.
+TEST(ProtocolPortTest, AnOpenByAKeyWhoseLinkIsRelayedTakesADirectLinkToTheSamePeer) {
+  auto h = Harness();
+  auto held = std::make_shared<std::vector<std::shared_ptr<pp::amp::ChannelSession>>>();
+  auto served = ServeEcho(*h, held);
+  h->runtime_b->EnableNestedCarrierAccept(true);
+  ASSERT_TRUE(h->runtime_a->RegisterEndpoint("b", h->ma_b));
+  auto direct_up = std::make_shared<std::optional<bool>>();
+  h->runtime_a->EnsureAssociation("b", [direct_up](pp::amp::LinkRoe r) { *direct_up = r.isOk(); });
+  RunUntil(*h, [&] { return direct_up->has_value(); });
+  ASSERT_EQ(*direct_up, std::optional<bool>(true));
+  const auto direct = h->runtime_a->ConnectedLinkFor("b");
+  ASSERT_TRUE(direct.has_value());
+
+  // A carrier channel on the direct link, and a nested link over it under its own key: the "relayed" link.
+  auto carrier_id = std::make_shared<std::optional<uint32_t>>();
+  h->runtime_a->OpenChannel(*direct, pp::amp::kAmpCircuitCarrierProtocolId, pp::amp::CircuitCarrierChannelPolicy(),
+                            [carrier_id](pp::amp::ChannelRoe r) {
+                              if (r) {
+                                *carrier_id = r.value();
+                              }
+                            });
+  RunUntil(*h, [&] {
+    return carrier_id->has_value() &&
+           h->runtime_a->GetChannelState(*direct, **carrier_id) == std::optional(pp::amp::ChannelState::Open);
+  });
+  ASSERT_TRUE(carrier_id->has_value());
+  auto carrier = h->runtime_a->BindChannel(*direct, **carrier_id, pp::amp::CircuitCarrierChannelPolicy(),
+                                           [](pp::Roe<std::vector<uint8_t>>) { return true; });
+  ASSERT_NE(carrier, nullptr);
+  auto nested_up = std::make_shared<std::optional<bool>>();
+  h->runtime_a->EstablishNestedOverCarrier("nested:b", carrier, true,
+                                           [nested_up](pp::amp::LinkRoe r) { *nested_up = r.isOk(); });
+  carrier.reset();
+  RunUntil(*h, [&] { return nested_up->has_value(); });
+  ASSERT_EQ(*nested_up, std::optional<bool>(true));
+  const auto relayed = h->runtime_a->ConnectedLinkFor("nested:b");
+  ASSERT_TRUE(relayed.has_value());
+  ASSERT_NE(*relayed, *direct) << "the key's own link is the nested one (OpenChannel's rule)";
+
+  auto port = h->runtime_a->Port(kEcho, ControlJsonChannelPolicy());
+  const auto opened = Open(*h, *port, "nested:b", 10s);
+  ASSERT_TRUE(opened.has_value() && opened->isOk()) << (opened ? opened->error().message : "no answer");
+  EXPECT_EQ(opened->value().link, *direct) << "a new channel goes direct";
 }
 
 TEST(ProtocolPortTest, EveryDialReasonHasAPortCode) {
