@@ -36,6 +36,7 @@ public:
   ~OsUdpDatagramIo() override;
 
   Roe<void> SendTo(const IpEndpoint& peer, std::span<const uint8_t> datagram) override;
+  Roe<void> SendWithTtl(const IpEndpoint& peer, std::span<const uint8_t> datagram, int ttl) override;
   Roe<void> SendSegments(const IpEndpoint& peer, std::span<const std::span<const uint8_t>> parts,
                          size_t segment) override;
   Roe<std::optional<std::pair<IpEndpoint, std::vector<uint8_t>>>> RecvFrom() override;

@@ -82,6 +82,12 @@ public:
    * association (a socket probe, a version negotiation reply) goes at once: its caller reads the result.
    */
   Roe<void> SendRaw(const IpEndpoint& peer, std::span<const uint8_t> datagram, const AssocId* assoc = nullptr);
+  /**
+   * A NAT primer: one byte any endpoint drops (a datagram too short to read), sent at once with IP TTL `ttl`, so it
+   * opens this side's NAT mapping toward `peer` and dies before the peer's NAT (a punch, before its burst). An error
+   * when the IO cannot set a datagram's TTL: then nothing is sent.
+   */
+  Roe<void> SendPrimer(const IpEndpoint& peer, int ttl);
   /** The same, the datagram handed over: corked, it is kept as it is (no copy). */
   Roe<void> SendRaw(const IpEndpoint& peer, std::vector<uint8_t>&& datagram, const AssocId* assoc);
 

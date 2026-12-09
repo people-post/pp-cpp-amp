@@ -44,6 +44,11 @@ void MemoryDatagramIo::SetUnreachable(const IpEndpoint& peer, const bool unreach
   }
 }
 
+Roe<void> MemoryDatagramIo::SendWithTtl(const IpEndpoint& peer, std::span<const uint8_t> /*datagram*/, const int ttl) {
+  primed_.emplace_back(peer, ttl);
+  return {};
+}
+
 Roe<void> MemoryDatagramIo::SendTo(const IpEndpoint& peer, std::span<const uint8_t> datagram) {
   if (std::find(unreachable_.begin(), unreachable_.end(), peer) != unreachable_.end()) {
     return Error(kDatagramSendUnreachable, "memory datagram io: peer unreachable");

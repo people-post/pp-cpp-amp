@@ -5,6 +5,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <memory>
 #include <string>
 #include <thread>
@@ -577,6 +578,64 @@ Roe<void> OsUdpDatagramIo::SendTo(const IpEndpoint& peer, std::span<const uint8_
     return SendError(local_, peer, "sendto");
   }
   return {};
+}
+
+namespace {
+
+/** One socket option set for a send and put back after (an option the system refuses is left alone). */
+class ScopedIntOption {
+public:
+  ScopedIntOption(const int fd, const int level, const int option, const int value)
+      : fd_(fd), level_(level), option_(option) {
+    socklen_t len = sizeof(old_);
+    active_ = getsockopt(fd_, level_, option_, reinterpret_cast<char*>(&old_), &len) == 0 &&
+              setsockopt(fd_, level_, option_, reinterpret_cast<const char*>(&value), sizeof(value)) == 0;
+  }
+  ~ScopedIntOption() {
+    if (active_) {
+      (void)setsockopt(fd_, level_, option_, reinterpret_cast<const char*>(&old_), sizeof(old_));
+    }
+  }
+  ScopedIntOption(const ScopedIntOption&) = delete;
+  ScopedIntOption& operator=(const ScopedIntOption&) = delete;
+  bool Active() const { return active_; }
+
+private:
+  int fd_;
+  int level_;
+  int option_;
+  int old_ = 0;
+  bool active_ = false;
+};
+
+} // namespace
+
+Roe<void> OsUdpDatagramIo::SendWithTtl(const IpEndpoint& peer, std::span<const uint8_t> datagram, const int ttl) {
+  if (fd_ < 0) {
+    return Error("adp udp: no socket (a reopen failed)");
+  }
+  if (ttl < 1 || ttl > 255) {
+    return Error("adp udp: ttl out of range");
+  }
+  // Set for this send and put back: sends are the driver's, one at a time, so no other datagram goes out meanwhile.
+  // IPv4 takes IP_TTL, IPv6 the hop limit; a dual-stack socket reaching an IPv4 peer gets both (systems differ on
+  // which one an IPv4-mapped send reads). Unless one took, nothing is sent: a full-TTL primer does the harm.
+  const bool v6_socket = local_.family == IpEndpoint::Family::V6;
+  const bool v4_peer = peer.family == IpEndpoint::Family::V4;
+  std::optional<ScopedIntOption> ip_ttl;
+  std::optional<ScopedIntOption> hop_limit;
+  if (v4_peer) {
+    ip_ttl.emplace(static_cast<int>(fd_), IPPROTO_IP, IP_TTL, ttl);
+  }
+  if (v6_socket) {
+    hop_limit.emplace(static_cast<int>(fd_), IPPROTO_IPV6, IPV6_UNICAST_HOPS, ttl);
+  }
+  const bool v4_took = ip_ttl && ip_ttl->Active();
+  const bool v6_took = hop_limit && hop_limit->Active();
+  if (v4_peer ? !(v4_took || (v6_socket && v6_took)) : !v6_took) {
+    return Error("adp udp: cannot set the ttl");
+  }
+  return SendTo(peer, datagram);
 }
 
 Roe<void> OsUdpDatagramIo::SendSegments(const IpEndpoint& peer, const std::span<const std::span<const uint8_t>> parts,

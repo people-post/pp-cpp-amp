@@ -75,6 +75,11 @@ Roe<void> Endpoint::SendRaw(const IpEndpoint& peer, std::span<const uint8_t> dat
   return sent;
 }
 
+Roe<void> Endpoint::SendPrimer(const IpEndpoint& peer, const int ttl) {
+  static constexpr uint8_t kPrimer[] = {static_cast<uint8_t>(kWireVersion << 4)}; // our version, too short to read
+  return io_->SendWithTtl(peer, kPrimer, ttl);
+}
+
 Roe<void> Endpoint::SendRaw(const IpEndpoint& peer, std::vector<uint8_t>&& datagram, const AssocId* assoc) {
   if (corked_ && assoc) {
     Cork(peer, *assoc, std::move(datagram));

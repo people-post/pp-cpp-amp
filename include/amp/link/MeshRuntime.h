@@ -401,6 +401,12 @@ public:
                   std::function<void(bool alive)> done);
   /** Each round-trip sample (ms), on the io lane (a host's histogram). Set before traffic starts. */
   void SetRttObserver(std::function<void(int64_t rtt_ms)> observer);
+  /**
+   * A NAT primer toward `peer` with IP TTL `ttl` (Endpoint::SendPrimer, v7.3): a punch sends them before its burst, so
+   * this side's NAT maps the path before the peer's first datagram arrives (a NAT that sees the peer's first has
+   * already given our port away). An error when the socket cannot set a datagram's TTL (nothing sent). Any thread.
+   */
+  Roe<void> SendPrimer(const adp::IpEndpoint& peer, int ttl);
   /** The Amp clock now (ms): the clock every Amp deadline is on. Any thread. */
   int64_t NowMs() const;
   /**

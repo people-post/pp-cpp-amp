@@ -29,6 +29,10 @@ public:
   MemoryDatagramIo(std::shared_ptr<MemoryDatagramHub> hub, IpEndpoint local);
 
   Roe<void> SendTo(const IpEndpoint& peer, std::span<const uint8_t> datagram) override;
+  /** A low-TTL datagram dies on the way: recorded (Primed), never delivered. */
+  Roe<void> SendWithTtl(const IpEndpoint& peer, std::span<const uint8_t> datagram, int ttl) override;
+  /** The (peer, ttl) of each SendWithTtl so far, in order. */
+  const std::vector<std::pair<IpEndpoint, int>>& Primed() const { return primed_; }
   Roe<std::optional<std::pair<IpEndpoint, std::vector<uint8_t>>>> RecvFrom() override;
   IpEndpoint LocalEndpoint() const override { return local_; }
 
@@ -68,6 +72,7 @@ private:
   std::mt19937 rng_{1};
   std::deque<std::pair<IpEndpoint, std::vector<uint8_t>>> pending_reorder_;
   std::vector<IpEndpoint> unreachable_;
+  std::vector<std::pair<IpEndpoint, int>> primed_;
 };
 
 /**
