@@ -8,6 +8,7 @@
 #include "amp/link/LinkStatsView.h"
 #include "amp/link/NamedTask.h"
 #include "amp/link/PeerLinkManager.h"
+#include "amp/link/ProtocolPort.h"
 #include "amp/L2/Types.h"
 #include "amp/L3/ChannelPolicy.h"
 #include "amp/L3/ChannelSession.h"
@@ -29,6 +30,7 @@
 #include <string>
 #include <thread>
 #include <typeinfo>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -388,6 +390,13 @@ public:
   void SetRttObserver(std::function<void(int64_t rtt_ms)> observer);
   /** The Amp clock now (ms): the clock every Amp deadline is on. Any thread. */
   int64_t NowMs() const;
+  /**
+   * A port for `protocol_id` (docs/HOST_API.md § Step 3e): serve it, open it on a peer's link, warm a peer. Any number
+   * of ports may open a protocol; one at a time serves it (ProtocolPort::Serve). This runtime must outlive its ports.
+   */
+  std::shared_ptr<ProtocolPort> Port(const std::string& protocol_id, ChannelPolicy policy);
+  /** The Connected link an open by `peer_key` (a dial key or a PeerId) would use now (OpenChannel's rule), or none. */
+  std::optional<LinkHandle> ConnectedLinkFor(const DialKey& peer_key) const;
   PeerLinkSnapshot GetLinkSnapshot(const DialKey& peer_key) const;
   bool IsConnected(const DialKey& peer_key) const;
   bool IsConnectedToPeerId(const std::string& peer_id) const;
@@ -443,6 +452,13 @@ public:
   }
 
 private:
+  friend class ProtocolPort;
+  /** One port serves a protocol id at a time: false when another does. Any thread. */
+  bool ClaimPortProtocol(const std::string& protocol_id);
+  void ReleasePortProtocol(const std::string& protocol_id);
+  std::mutex port_protocols_mu_;
+  std::unordered_set<std::string> port_protocols_;
+
   bool BeginDriveLocked();
   void EndDriveLocked();
   /** Runs the io ticks that are due, then drains posted work and the socket: datagrams handled; `ran` += tasks. */

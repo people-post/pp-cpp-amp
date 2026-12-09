@@ -1045,6 +1045,24 @@ int64_t MeshRuntime::NowMs() const {
   return endpoint_.GetClock().NowMs();
 }
 
+std::shared_ptr<ProtocolPort> MeshRuntime::Port(const std::string& protocol_id, ChannelPolicy policy) {
+  return std::shared_ptr<ProtocolPort>(new ProtocolPort(*this, protocol_id, std::move(policy)));
+}
+
+std::optional<LinkHandle> MeshRuntime::ConnectedLinkFor(const DialKey& peer_key) const {
+  return links_.ConnectedLinkFor(peer_key);
+}
+
+bool MeshRuntime::ClaimPortProtocol(const std::string& protocol_id) {
+  std::lock_guard lock(port_protocols_mu_);
+  return port_protocols_.insert(protocol_id).second;
+}
+
+void MeshRuntime::ReleasePortProtocol(const std::string& protocol_id) {
+  std::lock_guard lock(port_protocols_mu_);
+  port_protocols_.erase(protocol_id);
+}
+
 LinkSnapshotEx MeshRuntime::SnapshotByDialKey(const DialKey& key) const {
   return links_.GetSnapshotByDialKey(key);
 }

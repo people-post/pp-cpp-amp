@@ -490,6 +490,14 @@ PeerLinkBudgetStats PeerLinkManager::BudgetStats() const {
   return stats;
 }
 
+std::optional<LinkHandle> PeerLinkManager::ConnectedLinkFor(const std::string& peer_key) const {
+  std::lock_guard lock(strand_mu_);
+  if (const auto* link = ResolveConnectedLink(peer_key)) {
+    return link->Handle();
+  }
+  return std::nullopt;
+}
+
 std::vector<LinkSnapshotEx> PeerLinkManager::LinksOfPeer(const std::string& peer_id) const {
   std::lock_guard lock(strand_mu_);
   std::vector<LinkSnapshotEx> links;

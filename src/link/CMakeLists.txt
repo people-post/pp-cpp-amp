@@ -2,6 +2,7 @@
   AdpMultiaddr.cpp
   AmpDriver.cpp
   DriverThread.cpp
+  ProtocolPort.cpp
   AmpAdpCarrier.cpp
   CarrierLane.cpp
   DialBook.cpp
