@@ -1,0 +1,127 @@
+#pragma once
+
+#include "amp/L3/ChannelPolicy.h"
+#include "amp/L3/ChannelSession.h"
+#include "amp/link/CodedFailure.h"
+#include "amp/link/LinkIdentity.h"
+#include "amp/link/Types.h"
+
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+
+namespace pp::amp {
+
+class MeshRuntime;
+
+/** A channel of a port: the link it is on, the peer's PeerId, and the session bound to it. */
+struct PortChannel {
+  LinkHandle link;
+  std::string peer_id;
+  std::shared_ptr<ChannelSession> session;
+};
+
+/**
+ * Why a port's open failed, one code a caller can act on. The dial's own reasons (LinkErr) are sorted into what to do
+ * about them; the LinkErr's name stays in the failure's message. Local only: nothing here goes on the wire.
+ */
+enum class PortOpenErr : int32_t {
+  Ok = 0,
+  /** No address is known for the key (LinkErr::EndpointNotRegistered): find one first. */
+  NoAddress,
+  /** This node is at a limit or backing off (DialInBackoff, TooManyConcurrentDials, MaxLinksReached): try later. */
+  Busy,
+  /** The dial did not reach the peer (DialTimeout, TransportFailed, …): another path, or later. */
+  Unreachable,
+  /** The handshake failed: the peer is not who was dialed, or is broken. Do not retry blindly. */
+  HandshakeFailed,
+  /** The peer speaks another wire version. */
+  VersionMismatch,
+  /** The peer refused the channel (another refusal than RefusedNoHandler), or it ended before it opened. */
+  Refused,
+  /** The peer serves no such protocol. */
+  RefusedNoHandler,
+  /** The link the channel was on went (or the port did) before the channel opened. */
+  LinkGone,
+  /** The time ran out (the open is undone: a channel still opening is reset). */
+  Timeout,
+};
+using PortOpenFailure = CodedFailure<PortOpenErr>;
+using PortOpenRoe = CodedRoe<PortChannel, PortOpenErr>;
+using PortOpenCb = std::function<void(PortOpenRoe)>;
+
+/** What a dial's or an open's LinkErr means to a port's caller. */
+PortOpenErr PortOpenErrOf(LinkErr err);
+/** What an AwaitChannelOpen code means to a port's caller (the same name). */
+PortOpenErr PortOpenErrOf(ChannelOpenErr err);
+
+/** The handlers an outbound channel is bound with, at once (no frame the peer sends first is missed). */
+struct PortHandlers {
+  ChannelSession::FrameHandler on_frame;
+  /** Told when the channel ends after it opened (never for an open that failed: the open's answer says that). */
+  ChannelSession::ClosedCallback on_closed;
+};
+
+/**
+ * A protocol on a link: Amp's half of the protocol port (docs/HOST_API.md § Step 3e; pp-dude CR031). Serve a protocol
+ * id, open it on a peer's link, warm a peer — built only from MeshRuntime's supported surface. The mesh's port is the
+ * same shape for a protocol to a peer (it reaches the peer, then opens through this one).
+ *
+ * Made by MeshRuntime::Port. The runtime must outlive its ports. Callbacks run on the runtime's io lane; Open, Warm
+ * and ClearWarm may be called from any thread; Serve and StopServing are setup and teardown (as SetProtocolHandler).
+ */
+class ProtocolPort : public std::enable_shared_from_this<ProtocolPort> {
+public:
+  /** An inbound channel, bound: set its session's handlers before returning (or Reset it to turn it away). */
+  using Inbound = std::function<void(PortChannel channel)>;
+
+  ~ProtocolPort();
+  ProtocolPort(const ProtocolPort&) = delete;
+  ProtocolPort& operator=(const ProtocolPort&) = delete;
+
+  const std::string& ProtocolId() const { return protocol_id_; }
+  const ChannelPolicy& Policy() const { return policy_; }
+
+  /**
+   * Serve the protocol: each channel a peer opens arrives bound to a session with this port's policy. False when
+   * another port of this runtime serves the protocol id already (one server per protocol). A peer opening a protocol
+   * no port serves is refused as RefusedNoHandler where the runtime refuses unhandled opens.
+   */
+  bool Serve(Inbound on_inbound);
+  /** Stop serving (no new inbound channels; those open stay with their holders). Idempotent; the destructor does it. */
+  void StopServing();
+  bool IsServing() const { return serving_; }
+
+  /**
+   * Open the protocol to `peer` (a dial key or a PeerId): on a Connected link to the peer if there is one (the one
+   * OpenChannel would use), else after dialing. The session is bound with `handlers` at once; `done` is told once, on
+   * the io lane, within `within`: the channel when the peer took it, else why not.
+   */
+  void Open(const DialKey& peer, std::chrono::milliseconds within, PortHandlers handlers, PortOpenCb done);
+  /** Open on the one link `link` names (a relay's target link). */
+  void Open(LinkHandle link, std::chrono::milliseconds within, PortHandlers handlers, PortOpenCb done);
+
+  /** Keep the peer's link up while idle (MarkWarm), and stop (ClearWarm). */
+  void Warm(const DialKey& peer);
+  void ClearWarm(const DialKey& peer);
+
+private:
+  friend class MeshRuntime;
+  struct Attempt;
+
+  ProtocolPort(MeshRuntime& runtime, std::string protocol_id, ChannelPolicy policy);
+  /** On the lane: open on `link` and wait for the peer until `deadline_ms` (Amp clock). */
+  void OpenOnLink(LinkHandle link, int64_t deadline_ms, PortHandlers handlers, const std::shared_ptr<Attempt>& attempt);
+  /** On the lane: bind the just-opened channel with `handlers`, then answer when the peer takes it (or not). */
+  void BindAndAwait(LinkHandle link, uint32_t channel_id, int64_t deadline_ms, const PortHandlers& handlers,
+                    const std::shared_ptr<Attempt>& attempt);
+
+  MeshRuntime& runtime_;
+  const std::string protocol_id_;
+  const ChannelPolicy policy_;
+  bool serving_ = false;
+};
+
+} // namespace pp::amp

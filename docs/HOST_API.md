@@ -28,7 +28,7 @@ headers are test doubles consumers' tests may use.
 
 | Kind | Headers |
 |---|---|
-| **Supported** (24) | `link/AmpStack.h`, `link/MeshRuntime.h`, `link/AmpDriver.h`, `link/Types.h`, `link/LinkIdentity.h`, `link/LinkEvents.h`, `link/LinkStateView.h`, `link/LinkStatsView.h`, `link/CodedFailure.h`, `link/NamedTask.h`, `link/IoLaneMutex.h`, `link/AdpMultiaddr.h`, `link/PeerId.h`, `L3/ChannelSession.h`, `L3/ChannelPolicy.h`, `L3/ChannelBridge.h`, `L3/Capability.h`, `L3/AmpChannelLimits.h`, `L3/Types.h`, `L1/Clock.h`, `L1/CodedFailure.h`, `L1/Types.h`, `L1/DatagramIo.h`, `L1/OsUdpDatagramIo.h` |
+| **Supported** (25) | `link/AmpStack.h`, `link/MeshRuntime.h`, `link/AmpDriver.h`, `link/ProtocolPort.h`, `link/Types.h`, `link/LinkIdentity.h`, `link/LinkEvents.h`, `link/LinkStateView.h`, `link/LinkStatsView.h`, `link/CodedFailure.h`, `link/NamedTask.h`, `link/IoLaneMutex.h`, `link/AdpMultiaddr.h`, `link/PeerId.h`, `L3/ChannelSession.h`, `L3/ChannelPolicy.h`, `L3/ChannelBridge.h`, `L3/Capability.h`, `L3/AmpChannelLimits.h`, `L3/Types.h`, `L1/Clock.h`, `L1/CodedFailure.h`, `L1/Types.h`, `L1/DatagramIo.h`, `L1/OsUdpDatagramIo.h` |
 | **Testing** (2) | `L1/MemoryDatagramIo.h`, `L1/LossyDatagramIo.h` |
 | **Internal** (28) | `link/PeerLink.h`, `link/PeerLinkManager.h`, `link/MeshPump.h`, `link/DriverThread.h`, `link/DialBook.h`, `link/LinkTable.h`, `link/DualDialElector.h`, `link/CarrierLane.h`, `link/AmpAdpCarrier.h`, `link/HostResolver.h`, `link/MshAdpHandshake.h`, `L3/ChannelMux.h`, `L3/ChannelWire.h`, `L3/MessageReassembly.h`, `L2/Session.h`, `L2/SessionAead.h`, `L2/SessionControl.h`, `L2/SessionCrypto.h`, `L2/SessionKeys.h`, `L2/MshHandshake.h`, `L2/MshMessages.h`, `L2/Types.h`, `L1/Connection.h`, `L1/Endpoint.h`, `L1/HmacBinder.h`, `L1/PacketProtection.h`, `L1/ReplayWindow.h`, `L1/WireCodec.h` |
 
@@ -115,12 +115,32 @@ events for peer-connected listeners). What is left, each added to the thing it b
 | `SetMaxAcceptedConnections` | `MeshHost` | **Budgets:** derived by Amp from `max_links` and `max_pending_inbound`; the host stops setting it |
 | `PeerLinkManager::Err` / `Failure` in public headers | `AmpLinkErr.h`, DHT, directory | **Dial:** the enum in the supported `link/Types.h` (`LinkErr`, same values; `PeerLinkManager::Err` an alias until v8) |
 
-**The port, Amp's half.** Amp's port is **a protocol on a link**: serve a protocol id (each inbound channel arrives
-bound, as a `ChannelSession` with its link handle) and open it on a link or a dial key (a coded result and a
-`ChannelSession`), with warm and clear warm, built only from the surface above. The mesh's port is the same shape for
-**a protocol to a peer** (it reaches the peer, then opens through Amp's). pp-ledger asks for a port, hosted (pp-node
-hands it over) or standalone (its own node); comms takes the mesh's. The port is the hand-off: a mesh does not hand
-out its Amp node.
+**The port, Amp's half** (`link/ProtocolPort.h`, from `MeshRuntime::Port(protocol_id, policy)`): **a protocol on a
+link**. The mesh's port is the same shape for **a protocol to a peer** (it reaches the peer, then opens through
+Amp's). pp-ledger asks for a port, hosted (pp-node hands it over) or standalone (its own node); comms takes the mesh's.
+The port is the hand-off: a mesh does not hand out its Amp node.
 
-The order: these docs; the verbs above (one PR, #70); the driver (`AmpDriver`, with the mesh's pump thread as the
-internal `DriverThread` and its tests); the port; then v7.2.0. Each is additive.
+- **Serve:** each channel a peer opens arrives bound (a `PortChannel`: link, PeerId, session); the server sets its
+  handlers before returning, or `Reset`s it. One port of a runtime serves a protocol id at a time; destroying the port
+  stops serving.
+- **Open** by a dial key or PeerId (on a Connected link to the peer if there is one — `OpenChannel`'s rule, so a channel
+  opened while relayed stays where it is when a direct link lands — else after dialing), or on a link handle (a
+  relay's target link). The session is bound with the caller's handlers at once, so no frame the peer sends first is
+  missed; the holder hears of the end only once the channel opened. `done` answers once, within the deadline.
+- **Warm** / **ClearWarm** a peer.
+- With it, `MeshRuntime::CountOpenChannelsByProtocol` (an operator's gauge; pp-node's metrics read it through
+  `Links()`).
+
+| `PortOpenErr` | From | What a caller does |
+|---|---|---|
+| `NoAddress` | `EndpointNotRegistered` | Find an address first |
+| `Busy` | `DialInBackoff`, `TooManyConcurrentDials`, `MaxLinksReached`, `ChannelOpenFailed` | Try later |
+| `Unreachable` | `DialTimeout`, `TransportFailed`, `NestedCarrierIncomplete`, `DualDialLost`, `Generic` | Another path (the mesh: a relay), or later |
+| `HandshakeFailed` | `HandshakeFailed` | The peer is not who was dialed, or broken: do not retry blindly |
+| `VersionMismatch` | `VersionMismatch` | The peer runs another wire version |
+| `Refused`, `RefusedNoHandler`, `LinkGone`, `Timeout` | the channel's open (`ChannelOpenErr`; `LinkGone` also `LinkNotFound`, `AssociationNotReady`) | As there; a timed-out open is undone |
+
+Local only: nothing here changes the wire. The dial's own `LinkErr` stays in the failure's message.
+
+The order: these docs (#69); the verbs above (#70); the driver (`AmpDriver`, #71, with the mesh's pump thread as the
+internal `DriverThread` and its tests); the port (`ProtocolPort`); then v7.2.0. Each is additive.

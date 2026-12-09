@@ -305,6 +305,8 @@ public:
    */
   PeerLink* ResolveConnectedLink(const std::string& peer_key);
   const PeerLink* ResolveConnectedLink(const std::string& peer_key) const;
+  /** ResolveConnectedLink's link, as a handle (under the strand). */
+  std::optional<LinkHandle> ConnectedLinkFor(const std::string& peer_key) const;
 
   size_t CountConnectedLinksForPeerId(const std::string& peer_id) const;
   /** The Connected links to `peer_id`, ADP and carrier-backed. */
