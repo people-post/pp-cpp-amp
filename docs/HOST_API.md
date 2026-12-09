@@ -159,7 +159,10 @@ at the same point, after the capability exchange started, later than `LinkEvent:
 `ParseAdpMultiaddr` (supported), not `DialBook::CheckEndpoint`. And `AmpRuntime::SendPrimer(peer, ttl)`: a NAT primer (one
 byte any endpoint drops, sent with a low IP TTL) that opens this side's NAT mapping before a punch's burst and dies
 before the peer's NAT, so the peer's first datagram finds a mapping instead of taking our port (pp-cpp-mesh's lab, L2:
-two Linux NATs lost the race about half the time). `DatagramIo::SendWithTtl` underneath; an IO without it sends nothing.
+two Linux NATs lost the race about half the time). `DatagramIo::SendWithTtl` underneath; an IO without it sends nothing. A punch asks for them through **`BurstDial`'s
+`BurstDialOptions`** (`primer_ttls`, sent at once; `hold`, before the burst): the peer is marked punched from the
+primers until the burst settles, so a link to it that lands meanwhile — whichever dial took it — is
+`LinkPathKind::Punched` (the lab, L2: 10/10 punched and usable, from 5/10 without).
 
 The order: these docs (#69); the verbs above (#70); the driver (`AmpDriver`, #71, with the mesh's pump thread as the
 internal `DriverThread` and its tests); the port (`ProtocolPort`); then v7.2.0. Each is additive.

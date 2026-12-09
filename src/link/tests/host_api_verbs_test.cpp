@@ -206,6 +206,40 @@ TEST(HostApiVerbsTest, APrimerGoesOutWithItsTtl) {
   EXPECT_EQ(h->io_a->Primed()[0].second, 3);
 }
 
+// A burst with options (v7.3): its primers go at once, its burst after the hold, and a link to the peer that lands
+// meanwhile — here an ordinary dial — counts as punched: the way through the NATs is the punch's (the mesh's lab, L2).
+TEST(HostApiVerbsTest, ABurstWithOptionsPrimesHoldsAndALinkLandingMeanwhileIsPunched) {
+  auto h = Harness();
+  ASSERT_TRUE(h->runtime_a->RegisterEndpoint("b", h->ma_b));
+  auto burst = std::make_shared<std::optional<pp::amp::BurstDialResult>>();
+  pp::amp::BurstDialOptions options;
+  options.primer_ttls = {2, 3};
+  options.hold = 300ms;
+  h->runtime_a->BurstDial({h->ma_b}, 2s, [burst](pp::amp::BurstDialResult r) { *burst = std::move(r); }, options);
+  ASSERT_EQ(h->io_a->Primed().size(), 2u) << "one primer per address and TTL, at once";
+  EXPECT_EQ(h->io_a->Primed()[0].second, 2);
+  EXPECT_EQ(h->io_a->Primed()[1].second, 3);
+
+  auto dialed = std::make_shared<std::optional<bool>>();
+  h->runtime_a->EnsureAssociation("b", [dialed](pp::amp::LinkRoe r) { *dialed = r.isOk(); });
+  RunUntil(*h, [&] { return dialed->has_value(); }, 250); // inside the hold
+  ASSERT_EQ(*dialed, std::optional<bool>(true));
+  EXPECT_FALSE(burst->has_value()) << "still holding";
+  EXPECT_EQ(h->runtime_a->SnapshotByPeerId(h->peer_id_b).path_kind, pp::amp::LinkPathKind::Punched);
+
+  RunUntil(*h, [&] { return burst->has_value(); });
+  ASSERT_TRUE(burst->has_value());
+  EXPECT_TRUE((*burst)->ok);
+}
+
+// Without options a burst is as it was, and an ordinary dial is direct.
+TEST(HostApiVerbsTest, WithoutOptionsNothingIsPrimedAndADialIsDirect) {
+  auto h = Harness();
+  (void)Connect(*h);
+  EXPECT_TRUE(h->io_a->Primed().empty());
+  EXPECT_EQ(h->runtime_a->SnapshotByPeerId(h->peer_id_b).path_kind, pp::amp::LinkPathKind::Direct);
+}
+
 TEST(HostApiVerbsTest, NowMsIsTheAmpClock) {
   auto h = Harness();
   EXPECT_EQ(h->runtime_a->NowMs(), h->clock->NowMs());

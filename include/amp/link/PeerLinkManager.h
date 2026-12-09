@@ -309,6 +309,8 @@ public:
   std::optional<LinkHandle> ConnectedLinkFor(const std::string& peer_key) const;
 
   size_t CountConnectedLinksForPeerId(const std::string& peer_id) const;
+  /** AmpRuntime::BurstDial with options: `peer_ids` are being punched (`on`) or no longer (counted per burst). */
+  void NotePunching(const std::vector<std::string>& peer_ids, bool on);
   /** The Connected links to `peer_id`, ADP and carrier-backed. */
   std::vector<LinkSnapshotEx> LinksOfPeer(const std::string& peer_id) const;
   size_t CountLinks() const;
@@ -500,6 +502,8 @@ private:
   std::vector<LinkHandle> pending_inbound_;
   std::function<bool()> inbound_admission_;
   std::atomic<uint64_t> inbound_refused_by_admission_{0};
+  /** Peers a burst with options is punching, and by how many bursts (NotePunching; strand_mu_). */
+  std::unordered_map<std::string, int> punching_;
   std::atomic<uint64_t> opens_over_budget_{0};
   std::atomic<uint64_t> rekeys_held_{0};
   std::atomic<uint64_t> rekey_acks_ignored_{0};

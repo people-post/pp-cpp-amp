@@ -50,6 +50,23 @@ struct BurstDialResult {
 };
 
 /**
+ * How a burst opens the way through NATs (v7.3; pp-cpp-mesh's lab, L2). Default: neither — the burst starts at once.
+ */
+struct BurstDialOptions {
+  /**
+   * A NAT primer per address and TTL (SendPrimer), sent at once: this side's NAT maps the path before the peer's first
+   * datagram reaches it (one that arrived first would have taken our port). Empty: no primers.
+   */
+  std::vector<int> primer_ttls;
+  /**
+   * From the primers to the burst: time for the peer, told of the punch at another moment, to prime its own NAT
+   * before our burst reaches it. A link to a punched peer that lands from the primers until the burst settles counts
+   * as punched (LinkPathKind::Punched), whichever side dialed it.
+   */
+  std::chrono::milliseconds hold{0};
+};
+
+/**
  * Io-thread composer for Endpoint + PeerLinkManager + EndpointPump.
  * Sole product entry for link ops (ADR_LINK_PLANE). Prefer these APIs over bare Links().
  *
@@ -460,7 +477,8 @@ public:
    * Abort losers + on_done settle via PostDeferred. Prefer calling from PostToIo /
    * SM work already off the mux stack — do not start under ChannelMux delivery.
    */
-  void BurstDial(const std::vector<std::string>& multiaddrs, std::chrono::milliseconds window, BurstDialCb on_done);
+  void BurstDial(const std::vector<std::string>& multiaddrs, std::chrono::milliseconds window, BurstDialCb on_done,
+                 BurstDialOptions options = {});
 
   void EstablishNestedOverCarrier(const DialKey& peer_key, std::shared_ptr<ChannelSession> carrier, bool initiator,
                                   PeerLinkManager::LinkCb on_complete);
@@ -476,6 +494,9 @@ public:
   }
 
 private:
+  /** BurstDial's burst itself (after its primers and hold). */
+  void StartBurstDial(const std::vector<std::string>& multiaddrs, std::chrono::milliseconds window,
+                      BurstDialCb on_done);
   friend class ProtocolPort;
   /** One port serves a protocol id at a time: false when another does. Any thread. */
   bool ClaimPortProtocol(const std::string& protocol_id);

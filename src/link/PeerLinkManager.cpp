@@ -523,10 +523,12 @@ bool PeerLinkManager::OnLinkEstablished(PeerLink& link) {
       budgets.min_rekey_interval.count(), [this] { rekeys_held_.fetch_add(1, std::memory_order_relaxed); },
       [this] { rekey_acks_ignored_.fetch_add(1, std::memory_order_relaxed); });
   std::lock_guard lock(strand_mu_);
-  // Punched: our burst dial won (ephemeral burst key), or the peer's punch reached us while we were
-  // bursting toward it (simultaneous open). Read before adopt may rekey the link.
+  // Punched: our burst dial won (ephemeral burst key), the peer's punch reached us while we were bursting toward it
+  // (simultaneous open), or any link to a peer we are punching (BurstDial's options: primed, maybe holding) — the
+  // way through the NATs is the punch's whichever dial took it. Read before adopt may rekey the link.
   if (!link.IsCarrierBacked() &&
-      (IsEphemeralDialKey(link.PeerKey()) || (!link.IsOutbound() && HasBurstDialFor(link.RemotePeerId())))) {
+      (IsEphemeralDialKey(link.PeerKey()) || (!link.IsOutbound() && HasBurstDialFor(link.RemotePeerId())) ||
+       punching_.contains(link.RemotePeerId()))) {
     link.MarkPunched();
   }
   if (!AdoptInboundOrDropDuplicate(link)) {
@@ -2335,6 +2337,17 @@ LinkPathKind PeerLinkManager::PathKindOf(const PeerLink& link) {
     return LinkPathKind::Carrier;
   }
   return link.Punched() ? LinkPathKind::Punched : LinkPathKind::Direct;
+}
+
+void PeerLinkManager::NotePunching(const std::vector<std::string>& peer_ids, const bool on) {
+  std::lock_guard lock(strand_mu_);
+  for (const std::string& peer_id : peer_ids) {
+    if (on) {
+      ++punching_[peer_id];
+    } else if (auto it = punching_.find(peer_id); it != punching_.end() && --it->second <= 0) {
+      punching_.erase(it);
+    }
+  }
 }
 
 bool PeerLinkManager::HasBurstDialFor(const std::string& peer_id) const {
