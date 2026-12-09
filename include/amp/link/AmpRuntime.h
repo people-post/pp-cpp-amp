@@ -1,6 +1,7 @@
 #pragma once
 
 #include "amp/L1/Endpoint.h"
+#include "amp/link/AmpGuest.h"
 #include "amp/link/EndpointPump.h"
 #include "amp/link/HostResolver.h"
 #include "amp/link/IoLaneMutex.h"
@@ -459,6 +460,11 @@ public:
    * of ports may open a protocol; one at a time serves it (ProtocolPort::Serve). This runtime must outlive its ports.
    */
   std::shared_ptr<ProtocolPort> Port(const std::string& protocol_id, ChannelPolicy policy);
+  /**
+   * The guest view of this node (AmpGuest, v7.6): what a library hosted on it uses — ports, the lane, the clock, dial
+   * registration, counts — and not the host's controls. Any thread. This runtime must outlive it and its ports.
+   */
+  AmpGuest Guest() { return AmpGuest(*this); }
   /** The Connected link an open by `peer_key` (a dial key or a PeerId) would use now (OpenChannel's rule), or none. */
   std::optional<LinkHandle> ConnectedLinkFor(const DialKey& peer_key) const;
   PeerLinkSnapshot GetLinkSnapshot(const DialKey& peer_key) const;

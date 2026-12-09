@@ -1,0 +1,71 @@
+#include "amp/link/AmpGuest.h"
+
+#include "amp/link/AmpRuntime.h"
+
+namespace pp::amp {
+
+const std::string& AmpGuest::LocalPeerId() const {
+  return runtime_->LocalPeerId();
+}
+
+std::shared_ptr<ProtocolPort> AmpGuest::Port(const std::string& protocol_id, ChannelPolicy policy) const {
+  return runtime_->Port(protocol_id, std::move(policy));
+}
+
+void AmpGuest::PostToIo(IoTask task) const {
+  runtime_->PostToIo(std::move(task));
+}
+
+void AmpGuest::PostDeferred(IoTask task) const {
+  runtime_->PostDeferred(std::move(task));
+}
+
+AmpGuest::TimerId AmpGuest::PostAfter(const std::chrono::milliseconds delay, IoTask task) const {
+  return runtime_->PostAfter(delay, std::move(task));
+}
+
+void AmpGuest::CancelTimer(const TimerId id) const {
+  runtime_->CancelTimer(id);
+}
+
+std::shared_ptr<SerialExecutor> AmpGuest::IoExecutor() const {
+  return runtime_->IoExecutor();
+}
+
+int64_t AmpGuest::NowMs() const {
+  return runtime_->NowMs();
+}
+
+Roe<void> AmpGuest::RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr) const {
+  return runtime_->RegisterEndpoint(peer_key, multiaddr);
+}
+
+Roe<void> AmpGuest::RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs) const {
+  return runtime_->RegisterEndpoints(peer_key, multiaddrs);
+}
+
+void AmpGuest::UnregisterEndpoint(const DialKey& peer_key) const {
+  runtime_->UnregisterEndpoint(peer_key);
+}
+
+size_t AmpGuest::CountLinks() const {
+  return runtime_->CountLinks();
+}
+
+bool AmpGuest::IsConnected(const DialKey& peer_key) const {
+  return runtime_->IsConnected(peer_key);
+}
+
+LinkSnapshotEx AmpGuest::SnapshotByDialKey(const DialKey& key) const {
+  return runtime_->SnapshotByDialKey(key);
+}
+
+adp::EndpointStats AmpGuest::DatagramStats() const {
+  return runtime_->DatagramStats();
+}
+
+PeerLinkBudgetStats AmpGuest::BudgetStats() const {
+  return runtime_->BudgetStats();
+}
+
+} // namespace pp::amp

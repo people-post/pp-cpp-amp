@@ -28,7 +28,7 @@ headers are test doubles consumers' tests may use.
 
 | Kind | Headers |
 |---|---|
-| **Supported** (25) | `link/AmpStack.h`, `link/AmpRuntime.h`, `link/AmpDriver.h`, `link/ProtocolPort.h`, `link/Types.h`, `link/LinkIdentity.h`, `link/LinkEvents.h`, `link/LinkStateView.h`, `link/LinkStatsView.h`, `link/CodedFailure.h`, `link/NamedTask.h`, `link/IoLaneMutex.h`, `link/AdpMultiaddr.h`, `link/PeerId.h`, `L3/ChannelSession.h`, `L3/ChannelPolicy.h`, `L3/ChannelBridge.h`, `L3/Capability.h`, `L3/AmpChannelLimits.h`, `L3/Types.h`, `L1/Clock.h`, `L1/CodedFailure.h`, `L1/Types.h`, `L1/DatagramIo.h`, `L1/OsUdpDatagramIo.h` |
+| **Supported** (26) | `link/AmpStack.h`, `link/AmpRuntime.h`, `link/AmpDriver.h`, `link/ProtocolPort.h`, `link/AmpGuest.h`, `link/Types.h`, `link/LinkIdentity.h`, `link/LinkEvents.h`, `link/LinkStateView.h`, `link/LinkStatsView.h`, `link/CodedFailure.h`, `link/NamedTask.h`, `link/IoLaneMutex.h`, `link/AdpMultiaddr.h`, `link/PeerId.h`, `L3/ChannelSession.h`, `L3/ChannelPolicy.h`, `L3/ChannelBridge.h`, `L3/Capability.h`, `L3/AmpChannelLimits.h`, `L3/Types.h`, `L1/Clock.h`, `L1/CodedFailure.h`, `L1/Types.h`, `L1/DatagramIo.h`, `L1/OsUdpDatagramIo.h` |
 | **Testing** (2) | `L1/MemoryDatagramIo.h`, `L1/LossyDatagramIo.h` |
 | **Old names** (1, v7.3; leave at v8) | `link/MeshRuntime.h` (includes `link/AmpRuntime.h`) |
 | **Internal** (29) | `link/PeerLink.h`, `link/PeerLinkManager.h`, `link/EndpointPump.h`, `link/MeshPump.h` (its old name), `link/DriverThread.h`, `link/DialBook.h`, `link/LinkTable.h`, `link/DualDialElector.h`, `link/CarrierLane.h`, `link/AmpAdpCarrier.h`, `link/HostResolver.h`, `link/MshAdpHandshake.h`, `L3/ChannelMux.h`, `L3/ChannelWire.h`, `L3/MessageReassembly.h`, `L2/Session.h`, `L2/SessionAead.h`, `L2/SessionControl.h`, `L2/SessionCrypto.h`, `L2/SessionKeys.h`, `L2/MshHandshake.h`, `L2/MshMessages.h`, `L2/Types.h`, `L1/Connection.h`, `L1/Endpoint.h`, `L1/HmacBinder.h`, `L1/PacketProtection.h`, `L1/ReplayWindow.h`, `L1/WireCodec.h` |
@@ -167,3 +167,22 @@ primers until the burst settles, so a link to it that lands meanwhile — whiche
 
 The order: these docs (#69); the verbs above (#70); the driver (`AmpDriver`, #71, with the mesh's pump thread as the
 internal `DriverThread` and its tests); the port (`ProtocolPort`); then v7.2.0. Each is additive.
+
+## The guest view (v7.6)
+
+Decided at CR031 step 6 (Hongwei, 2026-12-09; pp-dude capability-repos NETWORK_LAYERS § *Decided at step 6*). A library
+**hosted** on another's Amp node — pp-ledger inside pp-node — needs ports, the lane and dial registration, and must
+not touch what is the host's: the driver, admission, advertising, listen addresses, the refuse-unhandled switch,
+stopping. **`AmpGuest`** (`link/AmpGuest.h`, from `AmpRuntime::Guest()`) is that view, a value from any thread:
+
+| A guest has | From `AmpRuntime` |
+|---|---|
+| `Port(protocol_id, policy)` | `Port` |
+| `PostToIo`, `PostDeferred`, `PostAfter`, `CancelTimer`, `IoExecutor`, `NowMs` | the same |
+| `RegisterEndpoint(s)`, `UnregisterEndpoint` | the same (a port's open by that key dials it) |
+| `LocalPeerId`, `CountLinks`, `IsConnected`, `SnapshotByDialKey`, `DatagramStats`, `BudgetStats` | the same, to read |
+
+A library that also runs its own node (pp-ledger standalone) does the host's part itself — the node, the driver,
+advertising — and then takes its own runtime's guest, so it has one way in hosted or not. The runtime must outlive a
+guest and every port it made: a host stops its guests before its node. pp-cpp-mesh hands one out
+(`MeshHost::AmpGuest()`, v11.2), so a hosted library needs no `Amp()`.
