@@ -130,7 +130,8 @@ struct PreSessionBudget {
   size_t max_sources = 4096;
   int64_t window_ms = 1000;
   /**
-   * Plain (pre-key) datagrams one association takes before it has keys. A handshake needs a few dozen; beyond the
+   * Plain (pre-key) datagrams one association takes before it has keys. A handshake's need grows with the RTT (its
+   * chunks are resent and acked plain until it is done): ~64 at 100 ms, ~128 at 2 s (docs/TUNING.md). Beyond the
    * budget its datagrams are dropped unread and the handshake ends at its deadline. 0: no limit.
    */
   uint32_t per_association = 0;
