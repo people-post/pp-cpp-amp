@@ -1,6 +1,6 @@
 # The host API: what Amp gives a host
 
-**Status:** the supported surface, from v7.1.0 (pp-dude capability-repos
+**Status:** the supported surface, from v7.1.0; step 3e's additions in v7.2.0 (pp-dude capability-repos
 [CR031](https://github.com/people-post/pp-dude/blob/main/projects/capability-repos/DECISIONS.md), step 3; the design was
 proposed in #63, not merged). Builds on [ADR_LINK_PLANE](ADR_LINK_PLANE.md) (`MeshRuntime` is the product entry) and
 [STACK § Product entry](STACK.md#product-entry).
@@ -88,3 +88,37 @@ pp-cpp-core (`NodeMeshServices`). Each moves in its own CR031 step, while still 
   What each turned away: `MeshRuntime::BudgetStats()` (`PeerLinkBudgetStats`), any thread; the datagram counts are in
   `DatagramStats()` too. `ValidatePeerLinkConfig` refuses a budget that is on with no window to count in.
 - **The thread rule as a type** (later, after v8): the lock-taking calls take a token only the driver thread can mint.
+
+## Step 3e: what the mesh still reaches past the surface for (v7.2.0)
+
+Found at CR031 step 4 (Hongwei, 2026-12-09; pp-dude capability-repos NETWORK_LAYERS § *Decided at step 4*). **No user
+of Amp needs a mux, a `PeerLink` or the `Endpoint`, pp-cpp-mesh included:** each use of one is a verb missing on one of
+the six things above. The mesh's relays are Amp's most demanding user; when they are written on this surface, it is
+complete, and v8 can remove the escapes. Amp knows links and addresses; the mesh knows peers and paths.
+
+Most of the mesh's uses already have a replacement (the table above; `AwaitChannelOpen` for why an open failed; link
+events for peer-connected listeners). What is left, each added to the thing it belongs to:
+
+| The mesh reaches for | Where | Added to Amp |
+|---|---|---|
+| `OpenChannelOnLink` (open the target protocol on *that* link) | Circuit relay | **Channel:** `OpenChannel(LinkHandle, protocol, policy, …)` |
+| `Mux()->ApplyChannelPolicy` on a bound channel (the near leg, once the request is read) | Circuit relay | **Channel:** `ChannelSession::SetPolicy` |
+| `Mux()->SetTerminalHandler` to tell "the hop does not serve it" from other refusals | Media relay client | **Channel:** `ChannelOpenErr::RefusedNoHandler` (a split of `Refused`; switches that name `Refused` keep compiling) |
+| `Mux()->ResetChannel` on a lane that did not open in time | Media relay client | **Channel:** `AwaitChannelOpen` resets the channel when its deadline passes: nobody leaves a half-open channel behind (a behaviour change only for an open nobody waits on any more) |
+| `CountConnectedLinksForPeerId`, `FindConnectedLinkByPeerId`, `ResolveConnectedLink` | Relays, punch | **Snapshot:** `LinksOfPeer(peer_id)` (the connected links' `LinkSnapshotEx`) |
+| `VerifyLink` (probe now; alive or dead) | The chat link port | **Dial:** `VerifyLink(peer key, …)` (a dial key or PeerId, as the mesh holds them): liveness is Amp's |
+| `GetEndpoint().WaitReadable` / `WakeIdleWait` (the pump's idle wait) | `MeshHost`'s pump thread | **Driver:** the mesh's pump thread moves into Amp as **the driver** (claim, drive, idle wait on the socket until the next deadline, wake on a post); pp-ledger's standalone node uses it too |
+| `SetReceiveErrorObserver`, `Io().Reopen()` | `MeshHost` | **Node:** the socket heals itself (one that fails every receive is reopened by Amp; `NotifyNetworkChanged` as today); the host reads it in a snapshot, not an observer |
+| `SetRttObserver` | `MeshHost`'s link log | **Snapshot:** `SetRttObserver` on `MeshRuntime`, beside `DatagramStats` |
+| `GetClock().NowMs()` | `MeshHost`, `AmpChannelOpen.h` | **Node:** `MeshRuntime::NowMs()` |
+| `SetMaxAcceptedConnections` | `MeshHost` | **Budgets:** derived by Amp from `max_links` and `max_pending_inbound`; the host stops setting it |
+| `PeerLinkManager::Err` / `Failure` in public headers | `AmpLinkErr.h`, DHT, directory | **Dial:** the enum in the supported `link/Types.h` (`LinkErr`, same values; `PeerLinkManager::Err` an alias until v8) |
+
+**The port, Amp's half.** Amp's port is **a protocol on a link**: serve a protocol id (each inbound channel arrives
+bound, as a `ChannelSession` with its link handle) and open it on a link or a dial key (a coded result and a
+`ChannelSession`), with warm and clear warm, built only from the surface above. The mesh's port is the same shape for
+**a protocol to a peer** (it reaches the peer, then opens through Amp's). pp-ledger asks for a port, hosted (pp-node
+hands it over) or standalone (its own node); comms takes the mesh's. The port is the hand-off: a mesh does not hand
+out its Amp node.
+
+The order: these docs; the verbs above (one PR); the driver; the port; then v7.2.0. Each is additive.
