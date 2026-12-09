@@ -268,6 +268,9 @@ TEST(ChannelMuxTest, RemoteResetNotifiesChannelSession) {
 }
 
 TEST(ChannelSessionTest, ReadOnceClosesAfterFirstFrame) {
+  // Before the link: a session not owned by a shared_ptr gives the mux handlers on `this`, so it must outlive the mux
+  // (its closing channel's record keeps them until the mux goes; clang's ASan sees the use after scope).
+  ChannelSession session;
   auto link_result = test::AmpTestLink::Create();
   ASSERT_TRUE(static_cast<bool>(link_result));
   auto& link = **link_result;
@@ -275,7 +278,6 @@ TEST(ChannelSessionTest, ReadOnceClosesAfterFirstFrame) {
   auto ch = link.initiator.mux.OpenOutbound("/test/chat/1.0.0", ControlJsonChannelPolicy());
   ASSERT_TRUE(static_cast<bool>(ch));
 
-  ChannelSession session;
   int deliveries = 0;
   session.Bind(link.responder.mux, *ch, ControlJsonChannelPolicy(), [&](Roe<std::vector<uint8_t>> body) {
     EXPECT_TRUE(static_cast<bool>(body));
