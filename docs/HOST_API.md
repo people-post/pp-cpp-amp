@@ -106,7 +106,7 @@ events for peer-connected listeners). What is left, each added to the thing it b
 | `Mux()->SetTerminalHandler` to tell "the hop does not serve it" from other refusals | Media relay client | **Channel:** `ChannelOpenErr::RefusedNoHandler` (a split of `Refused`; switches that name `Refused` keep compiling) |
 | `Mux()->ResetChannel` on a lane that did not open in time | Media relay client | **Channel:** `AwaitChannelOpen` resets the channel when its deadline passes: nobody leaves a half-open channel behind (a behaviour change only for an open nobody waits on any more) |
 | `CountConnectedLinksForPeerId`, `FindConnectedLinkByPeerId`, `ResolveConnectedLink` | Relays, punch | **Snapshot:** `LinksOfPeer(peer_id)` (the connected links' `LinkSnapshotEx`) |
-| `VerifyLink` (probe now; alive or dead) | The chat link port | **Dial:** `VerifyLink(LinkHandle, …)`: liveness is Amp's |
+| `VerifyLink` (probe now; alive or dead) | The chat link port | **Dial:** `VerifyLink(peer key, …)` (a dial key or PeerId, as the mesh holds them): liveness is Amp's |
 | `GetEndpoint().WaitReadable` / `WakeIdleWait` (the pump's idle wait) | `MeshHost`'s pump thread | **Driver:** the mesh's pump thread moves into Amp as **the driver** (claim, drive, idle wait on the socket until the next deadline, wake on a post); pp-ledger's standalone node uses it too |
 | `SetReceiveErrorObserver`, `Io().Reopen()` | `MeshHost` | **Node:** the socket heals itself (one that fails every receive is reopened by Amp; `NotifyNetworkChanged` as today); the host reads it in a snapshot, not an observer |
 | `SetRttObserver` | `MeshHost`'s link log | **Snapshot:** `SetRttObserver` on `MeshRuntime`, beside `DatagramStats` |
