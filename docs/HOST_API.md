@@ -30,7 +30,7 @@ headers are test doubles consumers' tests may use.
 |---|---|
 | **Supported** (25) | `link/AmpStack.h`, `link/AmpRuntime.h`, `link/AmpDriver.h`, `link/ProtocolPort.h`, `link/Types.h`, `link/LinkIdentity.h`, `link/LinkEvents.h`, `link/LinkStateView.h`, `link/LinkStatsView.h`, `link/CodedFailure.h`, `link/NamedTask.h`, `link/IoLaneMutex.h`, `link/AdpMultiaddr.h`, `link/PeerId.h`, `L3/ChannelSession.h`, `L3/ChannelPolicy.h`, `L3/ChannelBridge.h`, `L3/Capability.h`, `L3/AmpChannelLimits.h`, `L3/Types.h`, `L1/Clock.h`, `L1/CodedFailure.h`, `L1/Types.h`, `L1/DatagramIo.h`, `L1/OsUdpDatagramIo.h` |
 | **Testing** (2) | `L1/MemoryDatagramIo.h`, `L1/LossyDatagramIo.h` |
-| **Old names** (1, v7.3; leave at v8) | `link/MeshRuntime.h` (`MeshRuntime` = `AmpRuntime`) |
+| **Old names** (1, v7.3; leave at v8) | `link/MeshRuntime.h` (includes `link/AmpRuntime.h`) |
 | **Internal** (29) | `link/PeerLink.h`, `link/PeerLinkManager.h`, `link/EndpointPump.h`, `link/MeshPump.h` (its old name), `link/DriverThread.h`, `link/DialBook.h`, `link/LinkTable.h`, `link/DualDialElector.h`, `link/CarrierLane.h`, `link/AmpAdpCarrier.h`, `link/HostResolver.h`, `link/MshAdpHandshake.h`, `L3/ChannelMux.h`, `L3/ChannelWire.h`, `L3/MessageReassembly.h`, `L2/Session.h`, `L2/SessionAead.h`, `L2/SessionControl.h`, `L2/SessionCrypto.h`, `L2/SessionKeys.h`, `L2/MshHandshake.h`, `L2/MshMessages.h`, `L2/Types.h`, `L1/Connection.h`, `L1/Endpoint.h`, `L1/HmacBinder.h`, `L1/PacketProtection.h`, `L1/ReplayWindow.h`, `L1/WireCodec.h` |
 
 `ChannelBridge` stays supported: it is the splice a relay uses to forward opaque bytes between two sessions.
@@ -145,7 +145,11 @@ Local only: nothing here changes the wire. The dial's own `LinkErr` stays in the
 
 **v7.3: the runtime is Amp's.** `MeshRuntime` is now **`AmpRuntime`** (`link/AmpRuntime.h`; Hongwei, 2026-12-09): a
 class in Amp is not named for the layer above it — any host drives it, pp-ledger's standalone node with no mesh at all.
-`link/MeshRuntime.h` stays as `using MeshRuntime = AmpRuntime;` so no build breaks on a minor; it leaves at v8. The
+Until v8 the class itself keeps the name `MeshRuntime` and `AmpRuntime` is the alias (`using AmpRuntime =
+MeshRuntime;`): a host's `class MeshRuntime;` forward declaration keeps building (an alias cannot be forward-declared,
+pp-cpp-mesh's `MeshPorts.h` has one), so no build breaks on a minor. Write `AmpRuntime` and include
+`link/AmpRuntime.h` (do not forward-declare it until v8); `link/MeshRuntime.h` only includes it. At v8 the class is
+`AmpRuntime` and the old name and header leave. The
 internal `MeshPump` is `EndpointPump` (its old name an alias too). Each consumer moves at its CR031 step.
 
 **Also v7.3** (found at CR031 step 4c-1): `AmpRuntime::AddPeerConnectedListener` / `RemovePeerConnectedListener` (and

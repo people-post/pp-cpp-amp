@@ -99,8 +99,8 @@ private:
 
 } // namespace
 
-AmpRuntime::AmpRuntime(adp::Endpoint& endpoint, MshIdentity local_identity, std::string local_peer_id,
-                       PeerLinkConfig config)
+MeshRuntime::MeshRuntime(adp::Endpoint& endpoint, MshIdentity local_identity, std::string local_peer_id,
+                         PeerLinkConfig config)
     : endpoint_(endpoint),
       links_(endpoint, std::move(local_identity), std::move(local_peer_id), std::move(config), io_mu_),
       pump_(endpoint, links_),
@@ -115,7 +115,7 @@ AmpRuntime::AmpRuntime(adp::Endpoint& endpoint, MshIdentity local_identity, std:
   io_mu_.SetReleaseHook(this, &AmpRuntime::OnLaneRelease);
 }
 
-AmpRuntime::~AmpRuntime() {
+MeshRuntime::~MeshRuntime() {
   io_lifetime_.InvalidateAndWait();
   std::lock_guard lock(io_mu_);
   io_mu_.SetReleaseHook(nullptr, nullptr); // the members it reads go before the lock does

@@ -93,7 +93,12 @@ struct DriveResult {
   static constexpr std::chrono::milliseconds kNothingDue = std::chrono::milliseconds::max();
 };
 
-class AmpRuntime {
+/**
+ * The class keeps its old name, MeshRuntime, until v8: a host that forward-declares `class MeshRuntime;` keeps building
+ * on v7.x (an alias cannot be forward-declared). Write AmpRuntime (below); include this header rather than
+ * forward-declare `class AmpRuntime;` until v8, when the class itself is AmpRuntime and the old name goes.
+ */
+class MeshRuntime {
 public:
   using IoTask = std::function<void()>;
   /** An io tick that says how soon it wants to run again (kIoTickIdle: not before the lane is active again). */
@@ -103,12 +108,12 @@ public:
   using TimerId = uint64_t;
   using BurstDialCb = std::function<void(BurstDialResult)>;
 
-  AmpRuntime(adp::Endpoint& endpoint, MshIdentity local_identity, std::string local_peer_id,
-             PeerLinkConfig config = {});
+  MeshRuntime(adp::Endpoint& endpoint, MshIdentity local_identity, std::string local_peer_id,
+              PeerLinkConfig config = {});
   /** Its IoExecutor's calls stop here: they are no-ops from now on (one running elsewhere is waited for). */
-  ~AmpRuntime();
-  AmpRuntime(const AmpRuntime&) = delete;
-  AmpRuntime& operator=(const AmpRuntime&) = delete;
+  ~MeshRuntime();
+  MeshRuntime(const MeshRuntime&) = delete;
+  MeshRuntime& operator=(const MeshRuntime&) = delete;
 
   adp::Endpoint& GetEndpoint() { return endpoint_; }
   const std::string& LocalPeerId() const { return links_.LocalPeerId(); }
@@ -630,5 +635,8 @@ private:
   Lifetime io_lifetime_;
   std::shared_ptr<SerialExecutor> io_executor_;
 };
+
+/** The runtime's name (v7.3; pp-dude CR031): a class in Amp is not named for the layer above it. */
+using AmpRuntime = MeshRuntime;
 
 } // namespace pp::amp

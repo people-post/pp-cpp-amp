@@ -17,6 +17,12 @@
 // Step 3e's verbs (docs/HOST_API.md): what pp-cpp-mesh reached past the surface for — a mux, a PeerLink, the
 // Endpoint — asked of AmpRuntime and ChannelSession alone.
 
+// What a host wrote on v7.2 (pp-cpp-mesh's MeshPorts.h) still compiles on v7.3: the class keeps the old name until
+// v8, and AmpRuntime is the name to write (an alias cannot be forward-declared).
+namespace pp::amp {
+class MeshRuntime;
+} // namespace pp::amp
+
 namespace pbr::test {
 namespace {
 

@@ -14,7 +14,8 @@
 
 namespace pp::amp {
 
-class AmpRuntime;
+class MeshRuntime;
+using AmpRuntime = MeshRuntime; // its name from v7.3 (link/AmpRuntime.h)
 
 /** A channel of a port: the link it is on, the peer's PeerId, and the session bound to it. */
 struct PortChannel {
@@ -108,7 +109,7 @@ public:
   void ClearWarm(const DialKey& peer);
 
 private:
-  friend class AmpRuntime;
+  friend class MeshRuntime;
   struct Attempt;
 
   ProtocolPort(AmpRuntime& runtime, std::string protocol_id, ChannelPolicy policy);
