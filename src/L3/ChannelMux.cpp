@@ -419,6 +419,13 @@ std::vector<std::function<void()>> ChannelMux::DetachAllChannels() {
       notices.push_back([handler = std::move(handler), channel_id = id]() { handler(channel_id, kLinkDroppedReason); });
     }
   }
+  // A session bound to a channel with no record yet (bound before the peer's OPEN came, or its open still to come)
+  // waits here: it is told as well, or it kept the freed mux and never heard its channel end.
+  for (auto& [id, handler] : pending_terminal_handlers_) {
+    if (auto taken = std::exchange(handler, nullptr)) {
+      notices.push_back([handler = std::move(taken), channel_id = id]() { handler(channel_id, kLinkDroppedReason); });
+    }
+  }
   pending_handlers_.clear();
   pending_terminal_handlers_.clear();
   pending_open_data_.clear();

@@ -131,8 +131,10 @@ public:
   /**
    * The mux is about to be destroyed with its link: close every channel record and hand back each
    * channel's terminal notice (reason kLinkDroppedReason) for the caller to run **after** the mux is
-   * gone. Sessions bound to it forget the mux in that notice and report the channel closed — without
-   * this they kept a dangling mux pointer (use-after-free on the next write or on destruction).
+   * gone — an opening channel's too, and a terminal handler set for a channel not recorded yet (a
+   * session bound before its OPEN). Sessions bound to it forget the mux in that notice and report the
+   * channel closed, once — without this they kept a dangling mux pointer (use-after-free on the next
+   * write or on destruction).
    */
   std::vector<std::function<void()>> DetachAllChannels();
 
