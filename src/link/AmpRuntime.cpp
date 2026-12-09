@@ -1188,12 +1188,47 @@ void AmpRuntime::NotifyNetworkChanged() {
   PostToIo([this]() { (void)links_.OnNetworkChanged(); });
 }
 
-void AmpRuntime::BurstDial(const std::vector<std::string>& multiaddrs, std::chrono::milliseconds window,
-                           BurstDialCb on_done) {
+void AmpRuntime::BurstDial(const std::vector<std::string>& multiaddrs, const std::chrono::milliseconds window,
+                           BurstDialCb on_done, BurstDialOptions options) {
   if (!on_done) {
     return;
   }
+  if (options.primer_ttls.empty() && options.hold.count() <= 0) {
+    StartBurstDial(multiaddrs, window, std::move(on_done));
+    return;
+  }
+  // Prime now; the peers are being punched until the burst settles (a link to one that lands meanwhile is punched).
+  std::vector<std::string> peers;
+  for (const std::string& multiaddr : multiaddrs) {
+    auto parsed = ParseAdpMultiaddr(multiaddr);
+    if (!parsed) {
+      continue;
+    }
+    if (!parsed->IsHostname()) {
+      for (const int ttl : options.primer_ttls) {
+        (void)SendPrimer(parsed->endpoint, ttl); // an IO without per-datagram TTL sends none: the burst still runs
+      }
+    }
+    if (!parsed->peer_id.empty() && std::find(peers.begin(), peers.end(), parsed->peer_id) == peers.end()) {
+      peers.push_back(parsed->peer_id);
+    }
+  }
+  links_.NotePunching(peers, true);
+  BurstDialCb done = [this, peers, on_done = std::move(on_done)](BurstDialResult result) mutable {
+    links_.NotePunching(peers, false);
+    on_done(std::move(result));
+  };
+  if (options.hold.count() <= 0) {
+    StartBurstDial(multiaddrs, window, std::move(done));
+    return;
+  }
+  PostAfter(options.hold, [this, multiaddrs, window, done = std::move(done)]() mutable {
+    StartBurstDial(multiaddrs, window, std::move(done));
+  });
+}
 
+void AmpRuntime::StartBurstDial(const std::vector<std::string>& multiaddrs, const std::chrono::milliseconds window,
+                                BurstDialCb on_done) {
   constexpr size_t kMaxAddrs = 8;
   std::vector<std::string> addrs;
   addrs.reserve(std::min(multiaddrs.size(), kMaxAddrs));
