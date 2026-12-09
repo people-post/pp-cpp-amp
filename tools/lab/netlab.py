@@ -1,0 +1,194 @@
+"""The labs' network shapes (pp-cpp-amp tools/lab; pp-cpp-mesh's lab imports it): namespaces, bridges, NAT routers,
+core routers, netem — built inside the lab's privileged container — and the scenario runner. A repository's lab is
+its node and its scenarios: `run(SCENARIOS, node_class)`.
+
+The "internet" has public-looking addresses (11.0.0.0/16: public to the mesh and Amp; they never leave the container).
+A flat one is a bridge on 11.0.0.0/24; a routed one puts two core routers between two edges, as the real one has hops
+between two homes — what a NAT primer needs to die on before the peer's NAT. A LAN is a bridge behind a router
+namespace doing NAT with nftables: cone (Linux's masquerade keeps the port: the same mapping for every destination)
+or symmetric (`fully-random`: a new port per destination). Every node listens on 4001.
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+import traceback
+
+PORT = 4001
+# veth names are unique for the whole run: a namespace's removal takes its pairs with it, but not at once.
+_veth_count = 0
+
+
+def sh(cmd):
+    subprocess.run(cmd, shell=True, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+
+class Topology:
+    """Namespaces, bridges and veth pairs; all removed on close."""
+
+    def __init__(self):
+        self.namespaces = []
+        self.routers = []
+        self.bridges = []
+        self.host_veths = []
+
+    def bridge(self, name):
+        sh(f"ip link add {name} type bridge && ip link set {name} up")
+        self.bridges.append(name)
+
+    def namespace(self, name):
+        sh(f"ip netns add {name} && ip -n {name} link set lo up")
+        self.namespaces.append(name)
+
+    def attach(self, ns, ifname, bridge, cidr, gateway=None):
+        global _veth_count
+        _veth_count += 1
+        host, peer = f"vh{_veth_count}", f"vp{_veth_count}"
+        self.host_veths.append(host)
+        sh(f"ip link add {host} type veth peer name {peer}")
+        sh(f"ip link set {peer} netns {ns} && ip -n {ns} link set {peer} name {ifname}")
+        sh(f"ip -n {ns} addr add {cidr} dev {ifname} && ip -n {ns} link set {ifname} up")
+        sh(f"ip link set {host} master {bridge} && ip link set {host} up")
+        if gateway:
+            sh(f"ip -n {ns} route add default via {gateway}")
+
+    def host(self, name, bridge, cidr, gateway=None):
+        self.namespace(name)
+        self.attach(name, "eth0", bridge, cidr, gateway)
+
+    def router(self, name, wan_bridge, wan_cidr, lan_bridge, lan_cidr, nat, wan_gateway=None):
+        """A NAT router: `nat` is "cone" or "symmetric"."""
+        self.namespace(name)
+        self.routers.append(name)
+        self.attach(name, "wan", wan_bridge, wan_cidr, wan_gateway)
+        self.attach(name, "lan", lan_bridge, lan_cidr)
+        sh(f"ip netns exec {name} sysctl -qw net.ipv4.ip_forward=1")
+        flags = " fully-random" if nat == "symmetric" else ""
+        rules = (
+            "table ip nat {\n"
+            "  chain post {\n"
+            "    type nat hook postrouting priority 100;\n"
+            f'    oifname "wan" masquerade{flags}\n'
+            "  }\n"
+            "}\n"
+        )
+        subprocess.run(["ip", "netns", "exec", name, "nft", "-f", "-"], input=rules, text=True, check=True)
+
+    def core(self, name, links, routes):
+        """A core router: `links` are (bridge, cidr) it sits on, `routes` (prefix, via) it adds."""
+        self.namespace(name)
+        for index, (bridge, cidr) in enumerate(links):
+            self.attach(name, f"c{index}", bridge, cidr)
+        sh(f"ip netns exec {name} sysctl -qw net.ipv4.ip_forward=1")
+        for prefix, via in routes:
+            sh(f"ip -n {name} route add {prefix} via {via}")
+
+    def routed_internet(self):
+        """Edges A (11.0.1.0/24) and B (11.0.2.0/24), joined through core1 – mid (11.0.0.0/24) – core2: an edge is
+        four hops from the other's router. Services sit on mid (11.0.0.10, …): `service_routes` reach both edges."""
+        for bridge in ("edgea", "mid", "edgeb"):
+            self.bridge(bridge)
+        self.core("core1", [("edgea", "11.0.1.1/24"), ("mid", "11.0.0.1/24")], [("11.0.2.0/24", "11.0.0.2")])
+        self.core("core2", [("edgeb", "11.0.2.1/24"), ("mid", "11.0.0.2/24")], [("11.0.1.0/24", "11.0.0.1")])
+
+    def service_routes(self, ns):
+        sh(f"ip -n {ns} route add 11.0.1.0/24 via 11.0.0.1")
+        sh(f"ip -n {ns} route add 11.0.2.0/24 via 11.0.0.2")
+
+    def netem(self, ns, ifname, spec):
+        sh(f"ip netns exec {ns} tc qdisc add dev {ifname} root netem {spec}")
+
+    def close(self):
+        for ns in reversed(self.namespaces):
+            subprocess.run(["ip", "netns", "del", ns], stderr=subprocess.DEVNULL)
+        for veth in self.host_veths:
+            subprocess.run(["ip", "link", "del", veth], stderr=subprocess.DEVNULL)
+        for bridge in self.bridges:
+            subprocess.run(["ip", "link", "del", bridge], stderr=subprocess.DEVNULL)
+
+
+    def conntrack(self, router):
+        """`router`'s UDP conntrack entries, as text lines (what its NAT mapped and saw)."""
+        out = subprocess.run(
+            ["ip", "netns", "exec", router, "conntrack", "-L", "-p", "udp"], capture_output=True, text=True
+        ).stdout
+        return [line for line in out.splitlines() if line.startswith("udp")]
+
+
+class Scenario:
+    """A topology, its nodes, and the checks; `failures` says what did not hold."""
+
+    def __init__(self, name, binary, out, node_class):
+        self.name, self.binary, self.out = name, binary, out
+        self.node_class = node_class
+        self.net = Topology()
+        self.nodes = []
+        self.failures = []
+        self.results = {}
+
+    def node(self, name, ns, *args):
+        node = self.node_class(
+            self.binary,
+            name,
+            ["--port", str(PORT), *args],
+            prefix=["ip", "netns", "exec", ns],
+            log_path=os.path.join(self.out, f"{self.name}-{name}.log"),
+        )
+        self.nodes.append(node)
+        return node
+
+    @staticmethod
+    def addr(node, ip):
+        return f"/ip4/{ip}/udp/{PORT}/adp/2/p2p/{node.peer_id}"
+
+    def expect(self, what, ok, detail):
+        self.results[what] = detail
+        if not ok:
+            self.failures.append(f"{what}: {detail}")
+
+    def close(self):
+        if self.failures:  # what each NAT mapped, for the failure's reader (e.g. a port changed under a race)
+            for router in self.net.routers:
+                with open(os.path.join(self.out, f"{self.name}-{router}.conntrack"), "w") as f:
+                    subprocess.run(["ip", "netns", "exec", router, "conntrack", "-L", "-p", "udp"], stdout=f,
+                                   stderr=subprocess.STDOUT)
+        for node in self.nodes:
+            node.quit()
+        self.net.close()
+
+def run(scenarios, node_class):
+    """The lab's command line: --node, --out, --repeat, scenario names (all when none)."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--node", required=True)
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--repeat", type=int, default=1, help="run each scenario this many times; every run must pass")
+    parser.add_argument("scenarios", nargs="*")
+    args = parser.parse_args()
+    names = args.scenarios or list(scenarios)
+    runs = [name if args.repeat == 1 else f"{name}#{i + 1}" for name in names for i in range(args.repeat)]
+    summary = {}
+    for run_name in runs:
+        name = run_name.split("#")[0]
+        s = Scenario(run_name.replace("#", "-"), args.node, args.out, node_class)
+        began = time.monotonic()
+        try:
+            scenarios[name](s)
+        except Exception:  # a scenario that breaks is a failure, with its trace
+            s.failures.append(traceback.format_exc().strip().splitlines()[-1])
+        finally:
+            s.close()
+        summary[run_name] = {
+            "ok": not s.failures,
+            "seconds": round(time.monotonic() - began, 1),
+            "failures": s.failures,
+            "results": s.results,
+        }
+        print(f"{run_name}: {'ok' if not s.failures else 'FAILED'} ({summary[run_name]['seconds']} s)", flush=True)
+        for failure in s.failures:
+            print(f"  {failure}", flush=True)
+    with open(os.path.join(args.out, "summary.json"), "w") as f:
+        json.dump(summary, f, indent=2, default=str)
+    return 0 if all(r["ok"] for r in summary.values()) else 1
