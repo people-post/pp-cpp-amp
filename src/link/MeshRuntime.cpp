@@ -1027,6 +1027,10 @@ adp::EndpointStats MeshRuntime::DatagramStats() const {
   return endpoint_.Stats();
 }
 
+std::unordered_map<std::string, size_t> MeshRuntime::CountOpenChannelsByProtocol() {
+  return WithIoLock([&] { return links_.CountOpenChannelsByProtocol(); });
+}
+
 std::vector<LinkSnapshotEx> MeshRuntime::LinksOfPeer(const std::string& peer_id) const {
   return links_.LinksOfPeer(peer_id);
 }

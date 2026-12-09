@@ -235,6 +235,20 @@ TEST(ProtocolPortTest, TheHolderHearsTheEndOfAnOpenedChannel) {
   EXPECT_FALSE(*never);
 }
 
+TEST(ProtocolPortTest, OpenChannelsAreCountedByProtocol) {
+  auto h = Harness();
+  auto held = std::make_shared<std::vector<std::shared_ptr<pp::amp::ChannelSession>>>();
+  auto served = ServeEcho(*h, held);
+  ASSERT_TRUE(h->runtime_a->RegisterEndpoint("b", h->ma_b));
+  auto port = h->runtime_a->Port(kEcho, ControlJsonChannelPolicy());
+  const auto first = Open(*h, *port, "b", 10s);
+  const auto second = Open(*h, *port, "b", 10s);
+  ASSERT_TRUE(first.has_value() && first->isOk() && second.has_value() && second->isOk());
+  const auto counts = h->runtime_a->CountOpenChannelsByProtocol();
+  ASSERT_TRUE(counts.contains(kEcho));
+  EXPECT_EQ(counts.at(kEcho), 2u);
+}
+
 TEST(ProtocolPortTest, EveryDialReasonHasAPortCode) {
   const struct {
     LinkErr link;

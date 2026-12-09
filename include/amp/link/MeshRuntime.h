@@ -30,6 +30,7 @@
 #include <string>
 #include <thread>
 #include <typeinfo>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -378,6 +379,11 @@ public:
   adp::EndpointStats DatagramStats() const;
   LinkSnapshotEx SnapshotByDialKey(const DialKey& key) const;
   LinkSnapshotEx SnapshotByPeerId(const std::string& peer_id, TransportClass prefer = TransportClass::Adp) const;
+  /**
+   * Open channels across every link, by protocol id (an operator's gauge). Any thread: off the lane it waits for the
+   * lane's turn (the io lock), so a host reads it now and then, not on every frame.
+   */
+  std::unordered_map<std::string, size_t> CountOpenChannelsByProtocol();
   /** Every Connected link to `peer_id` (ADP and carrier-backed): how many, and each one's handle and path. */
   std::vector<LinkSnapshotEx> LinksOfPeer(const std::string& peer_id) const;
   /**

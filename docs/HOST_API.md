@@ -128,6 +128,8 @@ The port is the hand-off: a mesh does not hand out its Amp node.
   relay's target link). The session is bound with the caller's handlers at once, so no frame the peer sends first is
   missed; the holder hears of the end only once the channel opened. `done` answers once, within the deadline.
 - **Warm** / **ClearWarm** a peer.
+- With it, `MeshRuntime::CountOpenChannelsByProtocol` (an operator's gauge; pp-node's metrics read it through
+  `Links()`).
 
 | `PortOpenErr` | From | What a caller does |
 |---|---|---|
