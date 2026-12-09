@@ -1847,7 +1847,7 @@ void PeerLinkManager::SweepLinksLocked(const int64_t now) {
   });
   for (const auto& [handle, reason] : evict) {
     // DropLink (not raw erase) so Mux/handlers/peer_id maps stay consistent — raw erase after a
-    // concurrent dial left MeshRuntime Io racing a half-dead hop (dirty-book StartBridge SIGSEGV).
+    // concurrent dial left AmpRuntime Io racing a half-dead hop (dirty-book StartBridge SIGSEGV).
     // By handle: the link judged dead, even if another link now holds its dial key (A024).
     DropLinkByHandle(handle, reason);
   }
@@ -1856,7 +1856,7 @@ void PeerLinkManager::SweepLinksLocked(const int64_t now) {
 
 int64_t PeerLinkManager::ComputeSweepDueLocked(const int64_t now) {
   // Each check of the walk above, as the time it next has something to do. A link whose state the walk acts on
-  // at once (refused, unreachable, closed, a failed lane) is due now: the next walk (at MeshRuntime's cadence)
+  // at once (refused, unreachable, closed, a failed lane) is due now: the next walk (at AmpRuntime's cadence)
   // takes it. Time-bound steps only: what a datagram or a call changes, the runtime walks again for anyway.
   int64_t due = kNotDue;
   const auto note = [&due](const int64_t at) { due = std::min(due, at); };

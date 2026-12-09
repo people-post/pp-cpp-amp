@@ -8,10 +8,10 @@
 namespace pp::amp {
 
 /**
- * The io lane's lock (MeshRuntime's io lock, PeerLinkManager's strand): a recursive mutex that tells its owner each
- * time a thread lets go of it for the last time (its outermost unlock), still holding it. MeshRuntime learns so that
+ * The io lane's lock (AmpRuntime's io lock, PeerLinkManager's strand): a recursive mutex that tells its owner each
+ * time a thread lets go of it for the last time (its outermost unlock), still holding it. AmpRuntime learns so that
  * a thread other than the driver changed the lane — posted work, armed a timer, sent a reliable packet, dialed — and
- * wakes an idle driver when that made something due before its planned wake (MeshRuntime::Drive's next_due).
+ * wakes an idle driver when that made something due before its planned wake (AmpRuntime::Drive's next_due).
  */
 class IoLaneMutex {
 public:
@@ -54,7 +54,7 @@ public:
     SetupScope(const SetupScope&) = delete;
     SetupScope& operator=(const SetupScope&) = delete;
   };
-  /** MeshRuntime: this thread is driving a lane by hand (Drive, Pump, Tick). Nests. */
+  /** AmpRuntime: this thread is driving a lane by hand (Drive, Pump, Tick). Nests. */
   class DriverScope {
   public:
     DriverScope() { ++Thread().driver_depth; }
@@ -73,7 +73,7 @@ public:
   private:
     CallSite previous_;
   };
-  /** MeshRuntime::ClaimDriver / ReleaseDriver: the thread that drives this lane (none: unclaimed). Any thread. */
+  /** AmpRuntime::ClaimDriver / ReleaseDriver: the thread that drives this lane (none: unclaimed). Any thread. */
   void SetDriver(std::thread::id driver) { driver_.store(driver, std::memory_order_release); }
 
   void lock() {
@@ -147,7 +147,7 @@ private:
   }
 
   static inline std::atomic<OffLaneReport> off_lane_report_{nullptr};
-  /** The thread that claimed this lane (MeshRuntime::ClaimDriver): it takes the lock between turns too. */
+  /** The thread that claimed this lane (AmpRuntime::ClaimDriver): it takes the lock between turns too. */
   std::atomic<std::thread::id> driver_{};
   static inline std::atomic<ForbiddenHere> forbidden_{nullptr};
   static inline std::atomic<ForbiddenReport> report_{nullptr};

@@ -1,5 +1,5 @@
 #include "amp/link/AmpDriver.h"
-#include "amp/link/MeshRuntime.h"
+#include "amp/link/AmpRuntime.h"
 #include "support/mesh_test_harness.h"
 
 #include <gtest/gtest.h>

@@ -1,6 +1,6 @@
 #include "amp/link/ProtocolPort.h"
 
-#include "amp/link/MeshRuntime.h"
+#include "amp/link/AmpRuntime.h"
 #include "amp/link/PeerLink.h"
 
 #include <algorithm>
@@ -104,11 +104,11 @@ PortOpenErr PortOpenErrOf(const ChannelOpenErr err) {
 
 /** One Open: answered once, by whichever comes first — the open's end or the deadline. On the io lane. */
 struct ProtocolPort::Attempt {
-  Attempt(MeshRuntime& rt, PortOpenCb cb) : runtime(rt), done(std::move(cb)) {}
-  MeshRuntime& runtime;
+  Attempt(AmpRuntime& rt, PortOpenCb cb) : runtime(rt), done(std::move(cb)) {}
+  AmpRuntime& runtime;
   PortOpenCb done;
   bool answered = false;
-  MeshRuntime::TimerId deadline_timer = 0;
+  AmpRuntime::TimerId deadline_timer = 0;
 
   /** False when it was answered already. `from_deadline`: the deadline's own timer (nothing to cancel). */
   bool Answer(PortOpenRoe result, const bool from_deadline = false) {
@@ -128,7 +128,7 @@ struct ProtocolPort::Attempt {
   }
 };
 
-ProtocolPort::ProtocolPort(MeshRuntime& runtime, std::string protocol_id, ChannelPolicy policy)
+ProtocolPort::ProtocolPort(AmpRuntime& runtime, std::string protocol_id, ChannelPolicy policy)
     : runtime_(runtime), protocol_id_(std::move(protocol_id)), policy_(std::move(policy)) {}
 
 ProtocolPort::~ProtocolPort() {

@@ -14,8 +14,8 @@
 namespace pp::amp {
 
 /**
- * The driver's thread (AmpDriver; from pp-cpp-mesh's MeshPumpThread, CR031 step 3e): the MeshRuntime::Drive loop —
- * the runtime's only driver: `on_thread_start` claims it (MeshRuntime::ClaimDriver), `on_thread_exit` releases it.
+ * The driver's thread (AmpDriver; from pp-cpp-mesh's EndpointPumpThread, CR031 step 3e): the AmpRuntime::Drive loop —
+ * the runtime's only driver: `on_thread_start` claims it (AmpRuntime::ClaimDriver), `on_thread_exit` releases it.
  *
  * A tick that says more is waiting (its drain used the whole budget) is followed by the next at once; only an idle
  * one waits. A fixed wait after every tick capped what a node could take in — the kernel dropped the rest of a busy

@@ -1,5 +1,5 @@
 // Internal to pp-cpp-amp, not part of the host API (docs/HOST_API.md): it leaves the public include at the next
-// major (v8). A host uses AmpStack and MeshRuntime instead.
+// major (v8). A host uses AmpStack and AmpRuntime instead.
 #pragma once
 
 #include "amp/L1/Connection.h"
@@ -40,7 +40,7 @@ public:
 
   /**
    * Drains up to `budget` datagrams (default kDefaultPumpBudget), not until EAGAIN, and returns how many: an
-   * unbounded drain under a packet flood could hold a caller-shared lock (MeshRuntime's io_mu_)
+   * unbounded drain under a packet flood could hold a caller-shared lock (AmpRuntime's io_mu_)
    * for as long as packets keep arriving, starving every other PeerLinkManager op. The caller's
    * own loop (Tick cadence) picks up any remainder on the next call.
    */
@@ -92,7 +92,7 @@ public:
   Roe<void> SendRaw(const IpEndpoint& peer, std::vector<uint8_t>&& datagram, const AssocId* assoc);
 
   /**
-   * Queue sends until FlushSends — a driver's round (MeshRuntime::Drive). A hop forwards each frame's packets to
+   * Queue sends until FlushSends — a driver's round (AmpRuntime::Drive). A hop forwards each frame's packets to
    * every member in one round; queued, each member's run of same-size packets goes in one GSO send.
    */
   void CorkSends() { corked_ = true; }

@@ -18,8 +18,8 @@
 namespace pbr::test {
 namespace {
 
+using pp::amp::AmpRuntime;
 using pp::amp::IoLaneMutex;
-using pp::amp::MeshRuntime;
 using std::chrono::milliseconds;
 
 std::unique_ptr<AmpMeshHarness> Harness() {
@@ -92,9 +92,9 @@ TEST(LaneGuardsTest, NoProbeNoReport) {
 TEST(LaneGuardsTest, ASlowTurnIsReportedWithItsSlowestPartAndWhereItWasWritten) {
   auto h = Harness();
   auto& rt = *h->runtime_a;
-  std::optional<MeshRuntime::SlowTurn> told;
+  std::optional<AmpRuntime::SlowTurn> told;
   int reports = 0;
-  rt.SetSlowTurnReporter(milliseconds(30), [&](const MeshRuntime::SlowTurn& turn) {
+  rt.SetSlowTurnReporter(milliseconds(30), [&](const AmpRuntime::SlowTurn& turn) {
     ++reports;
     told = turn;
   });
@@ -116,15 +116,15 @@ TEST(LaneGuardsTest, ASlowTurnIsReportedWithItsSlowestPartAndWhereItWasWritten) 
 TEST(LaneGuardsTest, ASlowTimerAndTheThresholdAreHonouredAndUnsetMeansNothingIsTimed) {
   auto h = Harness();
   auto& rt = *h->runtime_a;
-  std::optional<MeshRuntime::SlowTurn> told;
-  rt.SetSlowTurnReporter(milliseconds(20), [&](const MeshRuntime::SlowTurn& turn) { told = turn; });
+  std::optional<AmpRuntime::SlowTurn> told;
+  rt.SetSlowTurnReporter(milliseconds(20), [&](const AmpRuntime::SlowTurn& turn) { told = turn; });
   rt.PostAfter(milliseconds(0), [] { std::this_thread::sleep_for(milliseconds(40)); });
   (void)rt.Drive();
   ASSERT_TRUE(told.has_value());
   EXPECT_STREQ(told->slowest_part, "timer");
 
   told.reset();
-  rt.SetSlowTurnReporter(milliseconds(500), [&](const MeshRuntime::SlowTurn& turn) { told = turn; });
+  rt.SetSlowTurnReporter(milliseconds(500), [&](const AmpRuntime::SlowTurn& turn) { told = turn; });
   rt.PostToIo([] { std::this_thread::sleep_for(milliseconds(40)); });
   (void)rt.Drive();
   EXPECT_FALSE(told.has_value()) << "under the threshold";
@@ -138,8 +138,8 @@ TEST(LaneGuardsTest, ASlowTimerAndTheThresholdAreHonouredAndUnsetMeansNothingIsT
 TEST(LaneGuardsTest, ANamedTaskIsReportedByItsNameAndAPortThatWrapsItKeepsIt) {
   auto h = Harness();
   auto& rt = *h->runtime_a;
-  std::optional<MeshRuntime::SlowTurn> told;
-  rt.SetSlowTurnReporter(milliseconds(20), [&](const MeshRuntime::SlowTurn& turn) { told = turn; });
+  std::optional<AmpRuntime::SlowTurn> told;
+  rt.SetSlowTurnReporter(milliseconds(20), [&](const AmpRuntime::SlowTurn& turn) { told = turn; });
   rt.PostToIo(pp::amp::Named("warm a link", [] { std::this_thread::sleep_for(milliseconds(40)); }));
   (void)rt.Drive();
   ASSERT_TRUE(told.has_value());

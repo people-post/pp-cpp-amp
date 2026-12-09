@@ -20,7 +20,7 @@ Tier B cross-layer integration: [TEST_MATRIX.md](TEST_MATRIX.md) → `pp_amp_int
 |----|-------------|-------|--------|
 | LINK-L-01 | EnsureAssociation over memory I/O | `MeshLinkTest.EnsureAssociationOverMemoryIo` | done |
 | LINK-L-02 | OpenChannel DATA round-trip | `MeshLinkTest.OpenChannelDataRoundTrip` | done |
-| LINK-L-03 | MeshRuntime pump drives assoc | `MeshRuntimeTest.PumpDrivesAssociationRoundTrip` | done |
+| LINK-L-03 | AmpRuntime pump drives assoc | `AmpRuntimeTest.PumpDrivesAssociationRoundTrip` | done |
 | LINK-L-04 | Inbound link rekeys to registered alias | `MeshLinkTest.InboundLinkRekeysToRegisteredAlias` | done |
 
 ## Capability (ch0 over link)

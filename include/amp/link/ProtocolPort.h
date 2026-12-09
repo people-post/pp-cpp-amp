@@ -14,7 +14,7 @@
 
 namespace pp::amp {
 
-class MeshRuntime;
+class AmpRuntime;
 
 /** A channel of a port: the link it is on, the peer's PeerId, and the session bound to it. */
 struct PortChannel {
@@ -66,10 +66,10 @@ struct PortHandlers {
 
 /**
  * A protocol on a link: Amp's half of the protocol port (docs/HOST_API.md § Step 3e; pp-dude CR031). Serve a protocol
- * id, open it on a peer's link, warm a peer — built only from MeshRuntime's supported surface. The mesh's port is the
+ * id, open it on a peer's link, warm a peer — built only from AmpRuntime's supported surface. The mesh's port is the
  * same shape for a protocol to a peer (it reaches the peer, then opens through this one).
  *
- * Made by MeshRuntime::Port. The runtime must outlive its ports. Callbacks run on the runtime's io lane; Open, Warm
+ * Made by AmpRuntime::Port. The runtime must outlive its ports. Callbacks run on the runtime's io lane; Open, Warm
  * and ClearWarm may be called from any thread; Serve and StopServing are setup and teardown (as SetProtocolHandler).
  */
 class ProtocolPort : public std::enable_shared_from_this<ProtocolPort> {
@@ -108,17 +108,17 @@ public:
   void ClearWarm(const DialKey& peer);
 
 private:
-  friend class MeshRuntime;
+  friend class AmpRuntime;
   struct Attempt;
 
-  ProtocolPort(MeshRuntime& runtime, std::string protocol_id, ChannelPolicy policy);
+  ProtocolPort(AmpRuntime& runtime, std::string protocol_id, ChannelPolicy policy);
   /** On the lane: open on `link` and wait for the peer until `deadline_ms` (Amp clock). */
   void OpenOnLink(LinkHandle link, int64_t deadline_ms, PortHandlers handlers, const std::shared_ptr<Attempt>& attempt);
   /** On the lane: bind the just-opened channel with `handlers`, then answer when the peer takes it (or not). */
   void BindAndAwait(LinkHandle link, uint32_t channel_id, int64_t deadline_ms, const PortHandlers& handlers,
                     const std::shared_ptr<Attempt>& attempt);
 
-  MeshRuntime& runtime_;
+  AmpRuntime& runtime_;
   const std::string protocol_id_;
   const ChannelPolicy policy_;
   bool serving_ = false;

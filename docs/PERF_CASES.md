@@ -32,7 +32,7 @@ Correctness coverage lives under `src/*/tests/` and `tests/integration/`. This d
 | **C5** | Mux 3-channel interleave (control/bulk/rt) | **scaffold** |
 | **D3** | Hot/warm keepalive B/hour (simulated) | **scaffold** |
 | **E4** | Nested carrier assoc + DATA vs direct | **scaffold** |
-| **OsUdpAmp** | MeshRuntime on OsUdp paced 64 KiB | **scaffold** |
+| **OsUdpAmp** | AmpRuntime on OsUdp paced 64 KiB | **scaffold** |
 
 ## Layout
 

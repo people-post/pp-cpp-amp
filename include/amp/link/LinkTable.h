@@ -1,5 +1,5 @@
 // Internal to pp-cpp-amp, not part of the host API (docs/HOST_API.md): it leaves the public include at the next
-// major (v8). A host uses AmpStack and MeshRuntime instead.
+// major (v8). A host uses AmpStack and AmpRuntime instead.
 #pragma once
 
 #include "amp/link/LinkIdentity.h"
@@ -16,7 +16,7 @@ namespace pp::amp {
  * Owns PeerLink instances keyed by LinkId.
  * DialKey and PeerPresence are secondary indexes (ADR_LINK_PLANE) — rebinding a dial
  * alias does not move the unique_ptr (no map-key surgery / RekeyLink).
- * Strand-affine — caller holds MeshRuntime io lock.
+ * Strand-affine — caller holds AmpRuntime io lock.
  */
 class LinkTable {
 public:

@@ -1,6 +1,6 @@
 #include "amp/L3/ChannelPolicy.h"
 #include "amp/link/AdpMultiaddr.h"
-#include "amp/link/MeshRuntime.h"
+#include "amp/link/AmpRuntime.h"
 #include "amp/link/ProtocolPort.h"
 #include "support/mesh_test_harness.h"
 
@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-// Amp's port (docs/HOST_API.md § Step 3e): a protocol on a link — serve it, open it, warm a peer — from MeshRuntime
+// Amp's port (docs/HOST_API.md § Step 3e): a protocol on a link — serve it, open it, warm a peer — from AmpRuntime
 // alone. The mesh's port is the same shape for a protocol to a peer.
 
 namespace pbr::test {

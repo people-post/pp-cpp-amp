@@ -21,9 +21,9 @@
 namespace pbr::test {
 namespace {
 
+using pp::amp::AmpRuntime;
 using pp::amp::DriveResult;
 using pp::amp::kDefaultHousekeepingInterval;
-using pp::amp::MeshRuntime;
 using std::chrono::milliseconds;
 
 std::unique_ptr<AmpMeshHarness> Harness() {
@@ -34,7 +34,7 @@ std::unique_ptr<AmpMeshHarness> Harness() {
 }
 
 /** Drive `rt` through the pass that follows activity (due within the housekeeping interval), clock and all. */
-DriveResult Quiet(MeshRuntime& rt, pp::adp::VirtualClock& clock) {
+DriveResult Quiet(AmpRuntime& rt, pp::adp::VirtualClock& clock) {
   DriveResult r = rt.Drive();
   for (int i = 0; i < 50 && r.next_due <= kDefaultHousekeepingInterval; ++i) {
     clock.Advance(r.next_due.count());
@@ -46,7 +46,7 @@ DriveResult Quiet(MeshRuntime& rt, pp::adp::VirtualClock& clock) {
 /** Drives both runtimes as two idle pumps would: each when it is due, and both at once after a datagram. */
 struct DeadlineDriver {
   AmpMeshHarness& h;
-  /** The longest wait (MeshPumpThread's cap). */
+  /** The longest wait (EndpointPumpThread's cap). */
   milliseconds cap{1000};
   int turns = 0;
   milliseconds next{0};
@@ -433,7 +433,7 @@ TEST(DriveDueTest, StopDropsOffLanePostsAndADestructorThatPostsIsSafe) {
   auto h = Harness();
   auto& rt = *h->runtime_a;
   struct PostsWhenGone {
-    MeshRuntime* rt;
+    AmpRuntime* rt;
     ~PostsWhenGone() {
       if (rt) {
         rt->PostToIo([] {});

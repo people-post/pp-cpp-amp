@@ -1,4 +1,4 @@
-#include "amp/link/MeshRuntime.h"
+#include "amp/link/AmpRuntime.h"
 
 #include "amp/L3/ChannelMux.h"
 #include "amp/link/AdpMultiaddr.h"
@@ -33,26 +33,26 @@ std::string DemangledTypeName(const std::type_info& type) {
 }
 
 /** The runtimes whose io lock this thread holds through IoExecutor::RunAndWait, innermost last. */
-std::vector<const MeshRuntime*>& RunningAndWaiting() {
-  thread_local std::vector<const MeshRuntime*> runtimes;
+std::vector<const AmpRuntime*>& RunningAndWaiting() {
+  thread_local std::vector<const AmpRuntime*> runtimes;
   return runtimes;
 }
 
-/** A MeshRuntime's io lane as a SerialExecutor (MeshRuntime::IoExecutor). */
+/** A AmpRuntime's io lane as a SerialExecutor (AmpRuntime::IoExecutor). */
 class IoLaneExecutor final : public SerialExecutor {
 public:
   /** `with_runtime`: runs its argument on the runtime, or not at all once the runtime is gone. */
-  using WithRuntime = std::function<void(const std::function<void(MeshRuntime&)>&)>;
+  using WithRuntime = std::function<void(const std::function<void(AmpRuntime&)>&)>;
 
   explicit IoLaneExecutor(WithRuntime with_runtime) : with_runtime_(std::move(with_runtime)) {}
 
   void Post(Task task) override {
-    with_runtime_([&task](MeshRuntime& runtime) { runtime.PostToIo(std::move(task)); });
+    with_runtime_([&task](AmpRuntime& runtime) { runtime.PostToIo(std::move(task)); });
   }
 
   bool RunsTasksOnCurrentThread() const override {
     bool on = false;
-    with_runtime_([&on](MeshRuntime& runtime) {
+    with_runtime_([&on](AmpRuntime& runtime) {
       const auto& running = RunningAndWaiting();
       on = runtime.OnDriverThread() || std::find(running.begin(), running.end(), &runtime) != running.end();
     });
@@ -61,12 +61,12 @@ public:
 
   TimerId PostAfter(std::chrono::milliseconds delay, Task task) override {
     TimerId id = 0;
-    with_runtime_([&](MeshRuntime& runtime) { id = runtime.PostAfter(delay, std::move(task)); });
+    with_runtime_([&](AmpRuntime& runtime) { id = runtime.PostAfter(delay, std::move(task)); });
     return id;
   }
 
   void CancelTimer(TimerId id) override {
-    with_runtime_([id](MeshRuntime& runtime) { runtime.CancelTimer(id); });
+    with_runtime_([id](AmpRuntime& runtime) { runtime.CancelTimer(id); });
   }
 
   void RunAndWait(const Task& task) override {
@@ -76,12 +76,12 @@ public:
     // A lifecycle edge (a library's start or stop, its wiring): a setup call, so not an off-lane wait (#816 step 5).
     IoLaneMutex::SetupScope setup;
     bool ran = false;
-    with_runtime_([&](MeshRuntime& runtime) {
+    with_runtime_([&](AmpRuntime& runtime) {
       runtime.WithIoLock([&]() {
         auto& running = RunningAndWaiting();
         running.push_back(&runtime);
         struct Leave {
-          std::vector<const MeshRuntime*>& running;
+          std::vector<const AmpRuntime*>& running;
           ~Leave() { running.pop_back(); }
         } leave{running};
         ran = true;
@@ -99,8 +99,8 @@ private:
 
 } // namespace
 
-MeshRuntime::MeshRuntime(adp::Endpoint& endpoint, MshIdentity local_identity, std::string local_peer_id,
-                         PeerLinkConfig config)
+AmpRuntime::AmpRuntime(adp::Endpoint& endpoint, MshIdentity local_identity, std::string local_peer_id,
+                       PeerLinkConfig config)
     : endpoint_(endpoint),
       links_(endpoint, std::move(local_identity), std::move(local_peer_id), std::move(config), io_mu_),
       pump_(endpoint, links_),
@@ -111,11 +111,11 @@ MeshRuntime::MeshRuntime(adp::Endpoint& endpoint, MshIdentity local_identity, st
     resolver_.Resolve(host, family, port, std::move(done));
   });
   io_executor_ = std::make_shared<IoLaneExecutor>(
-      io_lifetime_.Bind([this](const std::function<void(MeshRuntime&)>& fn) { fn(*this); }));
-  io_mu_.SetReleaseHook(this, &MeshRuntime::OnLaneRelease);
+      io_lifetime_.Bind([this](const std::function<void(AmpRuntime&)>& fn) { fn(*this); }));
+  io_mu_.SetReleaseHook(this, &AmpRuntime::OnLaneRelease);
 }
 
-MeshRuntime::~MeshRuntime() {
+AmpRuntime::~AmpRuntime() {
   io_lifetime_.InvalidateAndWait();
   std::lock_guard lock(io_mu_);
   io_mu_.SetReleaseHook(nullptr, nullptr); // the members it reads go before the lock does
@@ -124,13 +124,13 @@ MeshRuntime::~MeshRuntime() {
   post_wake_ = nullptr;
 }
 
-void MeshRuntime::Start() {
+void AmpRuntime::Start() {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(io_mu_);
   started_ = true;
 }
 
-void MeshRuntime::Stop() {
+void AmpRuntime::Stop() {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(io_mu_);
   // Tell every peer before going quiet: a silent stop left each one holding our link until its
@@ -165,7 +165,7 @@ void MeshRuntime::Stop() {
   touched_ = false;
 }
 
-bool MeshRuntime::BeginDriveLocked() {
+bool AmpRuntime::BeginDriveLocked() {
   if (driving_.load(std::memory_order_relaxed)) {
     // Nested Pump/Tick/Drive is forbidden — callers must Post/PostDeferred instead.
     return false;
@@ -186,23 +186,23 @@ bool MeshRuntime::BeginDriveLocked() {
   return true;
 }
 
-void MeshRuntime::EndDriveLocked() {
+void AmpRuntime::EndDriveLocked() {
   driving_thread_.store(std::thread::id{}, std::memory_order_release);
   driving_.store(false, std::memory_order_release);
   ending_drive_ = true; // the release that follows is this drive's own (OnLaneReleaseLocked)
 }
 
-void MeshRuntime::ClaimDriver() {
+void AmpRuntime::ClaimDriver() {
   claimed_driver_.store(std::this_thread::get_id(), std::memory_order_release);
   io_mu_.SetDriver(std::this_thread::get_id()); // it takes the lock between turns too: never an off-lane wait
 }
 
-void MeshRuntime::ReleaseDriver() {
+void AmpRuntime::ReleaseDriver() {
   claimed_driver_.store(std::thread::id{}, std::memory_order_release);
   io_mu_.SetDriver(std::thread::id{});
 }
 
-bool MeshRuntime::OnDriverThread() const {
+bool AmpRuntime::OnDriverThread() const {
   const std::thread::id self = std::this_thread::get_id();
   const std::thread::id claimed = claimed_driver_.load(std::memory_order_acquire);
   if (claimed != std::thread::id{}) {
@@ -211,14 +211,14 @@ bool MeshRuntime::OnDriverThread() const {
   return driving_thread_.load(std::memory_order_acquire) == self;
 }
 
-void MeshRuntime::SetHousekeepingInterval(const std::chrono::milliseconds interval) {
+void AmpRuntime::SetHousekeepingInterval(const std::chrono::milliseconds interval) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(io_mu_);
   housekeeping_interval_ms_ = std::max<int64_t>(0, interval.count());
   housekeeping_interval_mirror_ms_.store(housekeeping_interval_ms_, std::memory_order_relaxed);
 }
 
-void MeshRuntime::SetWakeHandler(std::function<void()> wake) {
+void AmpRuntime::SetWakeHandler(std::function<void()> wake) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(io_mu_);
   {
@@ -228,11 +228,11 @@ void MeshRuntime::SetWakeHandler(std::function<void()> wake) {
   wake_ = std::move(wake);
 }
 
-void MeshRuntime::OnLaneRelease(void* self) {
-  static_cast<MeshRuntime*>(self)->OnLaneReleaseLocked();
+void AmpRuntime::OnLaneRelease(void* self) {
+  static_cast<AmpRuntime*>(self)->OnLaneReleaseLocked();
 }
 
-void MeshRuntime::OnLaneReleaseLocked() {
+void AmpRuntime::OnLaneReleaseLocked() {
   if (std::exchange(ending_drive_, false)) {
     return; // a Drive letting go: it planned its wake with everything it did
   }
@@ -258,7 +258,7 @@ void MeshRuntime::OnLaneReleaseLocked() {
   }
 }
 
-void MeshRuntime::MergeOffLanePostsLocked() {
+void AmpRuntime::MergeOffLanePostsLocked() {
   if (off_lane_count_.load(std::memory_order_acquire) == 0) {
     return;
   }
@@ -281,7 +281,7 @@ void MeshRuntime::MergeOffLanePostsLocked() {
   off_lane_count_.store(0, std::memory_order_release);
 }
 
-void MeshRuntime::WakeForOffLanePost() {
+void AmpRuntime::WakeForOffLanePost() {
   if (!wake_armed_.exchange(false, std::memory_order_acq_rel)) {
     return; // not waiting, or its wait was already ended: the driver sees the post at its next drain
   }
@@ -295,7 +295,7 @@ void MeshRuntime::WakeForOffLanePost() {
   }
 }
 
-void MeshRuntime::PullHousekeepingLocked() {
+void AmpRuntime::PullHousekeepingLocked() {
   if (last_sweep_ms_ != std::numeric_limits<int64_t>::min()) {
     sweep_due_ms_ = std::min(sweep_due_ms_, last_sweep_ms_ + housekeeping_interval_ms_);
   }
@@ -306,14 +306,14 @@ void MeshRuntime::PullHousekeepingLocked() {
   }
 }
 
-int64_t MeshRuntime::FastDueMsLocked(const int64_t now) const {
+int64_t AmpRuntime::FastDueMsLocked(const int64_t now) const {
   if (!io_queue_.empty() || !deferred_queue_.empty() || off_lane_count_.load(std::memory_order_acquire) > 0) {
     return now;
   }
   return std::min({timers_due_ms_, endpoint_.NextResendDueMs(), links_.EveryTickDueMsLocked(now)});
 }
 
-int64_t MeshRuntime::NextDueMsLocked(const int64_t now) const {
+int64_t AmpRuntime::NextDueMsLocked(const int64_t now) const {
   int64_t due = std::min(FastDueMsLocked(now), sweep_due_ms_);
   for (const auto& entry : io_ticks_) {
     due = std::min(due, entry.due_ms);
@@ -321,20 +321,20 @@ int64_t MeshRuntime::NextDueMsLocked(const int64_t now) const {
   return due;
 }
 
-std::chrono::milliseconds MeshRuntime::DueIn(const int64_t due_ms, const int64_t now) {
+std::chrono::milliseconds AmpRuntime::DueIn(const int64_t due_ms, const int64_t now) {
   if (due_ms == kNotDue) {
     return DriveResult::kNothingDue;
   }
   return std::chrono::milliseconds(due_ms <= now ? 0 : due_ms - now);
 }
 
-std::chrono::milliseconds MeshRuntime::NextDueIn() const {
+std::chrono::milliseconds AmpRuntime::NextDueIn() const {
   std::lock_guard lock(io_mu_);
   const int64_t now = endpoint_.GetClock().NowMs();
   return DueIn(NextDueMsLocked(now), now);
 }
 
-size_t MeshRuntime::RunDueIoTicksLocked(const int64_t now) {
+size_t AmpRuntime::RunDueIoTicksLocked(const int64_t now) {
   std::vector<IoTickId> ids;
   for (const auto& entry : io_ticks_) {
     if (housekeeping_interval_ms_ == 0 || entry.due_ms <= now) {
@@ -376,7 +376,7 @@ size_t MeshRuntime::RunDueIoTicksLocked(const int64_t now) {
   return ids.size();
 }
 
-size_t MeshRuntime::PumpLocked(size_t& ran) {
+size_t AmpRuntime::PumpLocked(size_t& ran) {
   // An io tick that ran is not activity by itself (it would keep itself at the cadence); what it posts is.
   (void)RunDueIoTicksLocked(endpoint_.GetClock().NowMs());
   ran += DrainPostedIoLocked();
@@ -389,7 +389,7 @@ size_t MeshRuntime::PumpLocked(size_t& ran) {
   return received;
 }
 
-void MeshRuntime::TickLocked() {
+void AmpRuntime::TickLocked() {
   const int64_t now = endpoint_.GetClock().NowMs();
   const bool sweep = housekeeping_interval_ms_ == 0 || now >= sweep_due_ms_;
   const auto walk_started = slow_watch_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
@@ -409,7 +409,7 @@ void MeshRuntime::TickLocked() {
   }
 }
 
-size_t MeshRuntime::DrainPostedIoLocked() {
+size_t AmpRuntime::DrainPostedIoLocked() {
   MergeOffLanePostsLocked();
   size_t budget = 0;
   for (; budget < 32 && !io_queue_.empty() && !OverTurnBudgetLocked(); ++budget) {
@@ -422,7 +422,7 @@ size_t MeshRuntime::DrainPostedIoLocked() {
   return budget;
 }
 
-size_t MeshRuntime::DrainDeferredLocked() {
+size_t AmpRuntime::DrainDeferredLocked() {
   // Drain all deferred posted this turn (teardown must not wait on a budget).
   MergeOffLanePostsLocked();
   size_t ran = 0;
@@ -439,7 +439,7 @@ size_t MeshRuntime::DrainDeferredLocked() {
   return ran;
 }
 
-size_t MeshRuntime::FireTimersLocked() {
+size_t AmpRuntime::FireTimersLocked() {
   MergeOffLanePostsLocked(); // a timer armed off the lane meanwhile, already due, fires in this turn
   const int64_t now = endpoint_.GetClock().NowMs();
   if (now < timers_due_ms_) {
@@ -473,7 +473,7 @@ size_t MeshRuntime::FireTimersLocked() {
   return fired;
 }
 
-MeshRuntime::TimerId MeshRuntime::NextTimerId() {
+AmpRuntime::TimerId AmpRuntime::NextTimerId() {
   TimerId id = next_timer_id_.fetch_add(1, std::memory_order_relaxed);
   while (id == 0) { // wrapped
     id = next_timer_id_.fetch_add(1, std::memory_order_relaxed);
@@ -481,12 +481,12 @@ MeshRuntime::TimerId MeshRuntime::NextTimerId() {
   return id;
 }
 
-void MeshRuntime::ArmTimerLocked(const TimerId id, int64_t deadline_ms_abs, IoTask task) {
+void AmpRuntime::ArmTimerLocked(const TimerId id, int64_t deadline_ms_abs, IoTask task) {
   timers_.push_back(TimerEntry{id, deadline_ms_abs, std::move(task)});
   timers_due_ms_ = std::min(timers_due_ms_, deadline_ms_abs);
 }
 
-void MeshRuntime::Pump() {
+void AmpRuntime::Pump() {
   IoLaneMutex::DriverScope driving; // the thread driving the lane by hand
   std::lock_guard lock(io_mu_);
   if (!BeginDriveLocked()) {
@@ -503,7 +503,7 @@ void MeshRuntime::Pump() {
   EndDriveLocked();
 }
 
-void MeshRuntime::Tick() {
+void AmpRuntime::Tick() {
   IoLaneMutex::DriverScope driving; // the thread driving the lane by hand
   std::lock_guard lock(io_mu_);
   if (!BeginDriveLocked()) {
@@ -524,7 +524,7 @@ void MeshRuntime::Tick() {
   EndDriveLocked();
 }
 
-DriveResult MeshRuntime::Drive() {
+DriveResult AmpRuntime::Drive() {
   IoLaneMutex::DriverScope driving; // the thread driving the lane by hand
   std::optional<SlowTurn> slow;
   std::function<void(const SlowTurn&)> report;
@@ -558,7 +558,7 @@ DriveResult MeshRuntime::Drive() {
   return result;
 }
 
-DriveResult MeshRuntime::DriveLocked() {
+DriveResult AmpRuntime::DriveLocked() {
   if (!BeginDriveLocked()) {
     return DriveResult{0, false, std::chrono::milliseconds(std::max<int64_t>(housekeeping_interval_ms_, 1))};
   }
@@ -598,8 +598,8 @@ DriveResult MeshRuntime::DriveLocked() {
   return DriveResult{received, worked, DueIn(due, now)};
 }
 
-void MeshRuntime::SetSlowTurnReporter(const std::chrono::milliseconds threshold,
-                                      std::function<void(const SlowTurn&)> report) {
+void AmpRuntime::SetSlowTurnReporter(const std::chrono::milliseconds threshold,
+                                     std::function<void(const SlowTurn&)> report) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(io_mu_);
   slow_threshold_ = threshold;
@@ -607,13 +607,13 @@ void MeshRuntime::SetSlowTurnReporter(const std::chrono::milliseconds threshold,
   slow_watch_ = static_cast<bool>(slow_report_);
 }
 
-void MeshRuntime::SetTurnBudget(const std::chrono::microseconds budget) {
+void AmpRuntime::SetTurnBudget(const std::chrono::microseconds budget) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(io_mu_);
   turn_budget_us_ = std::max<int64_t>(0, budget.count());
 }
 
-bool MeshRuntime::OverTurnBudgetLocked() {
+bool AmpRuntime::OverTurnBudgetLocked() {
   if (turn_budget_us_ == 0) {
     return false;
   }
@@ -630,7 +630,7 @@ bool MeshRuntime::OverTurnBudgetLocked() {
   return true;
 }
 
-void MeshRuntime::RunTimedLocked(const char* part, const IoTask& task) {
+void AmpRuntime::RunTimedLocked(const char* part, const IoTask& task) {
   if (!slow_watch_) {
     task();
     return;
@@ -640,14 +640,14 @@ void MeshRuntime::RunTimedLocked(const char* part, const IoTask& task) {
   NoteTurnPartLocked(part, std::chrono::steady_clock::now() - started, &task.target_type(), TaskName(task));
 }
 
-void MeshRuntime::NoteTurnPartLocked(const char* part, const std::chrono::steady_clock::duration took,
-                                     const std::type_info* what, const char* name) {
+void AmpRuntime::NoteTurnPartLocked(const char* part, const std::chrono::steady_clock::duration took,
+                                    const std::type_info* what, const char* name) {
   if (took > turn_slowest_.took) {
     turn_slowest_ = TurnPart{took, part, what, name};
   }
 }
 
-void MeshRuntime::PostToIo(IoTask task) {
+void AmpRuntime::PostToIo(IoTask task) {
   if (!task) {
     return;
   }
@@ -667,7 +667,7 @@ void MeshRuntime::PostToIo(IoTask task) {
   WakeForOffLanePost();
 }
 
-void MeshRuntime::PostDeferred(IoTask task) {
+void AmpRuntime::PostDeferred(IoTask task) {
   if (!task) {
     return;
   }
@@ -685,7 +685,7 @@ void MeshRuntime::PostDeferred(IoTask task) {
   WakeForOffLanePost();
 }
 
-MeshRuntime::TimerId MeshRuntime::PostAfter(std::chrono::milliseconds delay, IoTask task) {
+AmpRuntime::TimerId AmpRuntime::PostAfter(std::chrono::milliseconds delay, IoTask task) {
   if (!task) {
     return 0;
   }
@@ -693,7 +693,7 @@ MeshRuntime::TimerId MeshRuntime::PostAfter(std::chrono::milliseconds delay, IoT
   return PostAt(endpoint_.GetClock().NowMs() + delay_ms, std::move(task)); // the Amp clock reads on any thread
 }
 
-MeshRuntime::TimerId MeshRuntime::PostAt(int64_t deadline_ms_abs, IoTask task) {
+AmpRuntime::TimerId AmpRuntime::PostAt(int64_t deadline_ms_abs, IoTask task) {
   if (!task) {
     return 0;
   }
@@ -715,7 +715,7 @@ MeshRuntime::TimerId MeshRuntime::PostAt(int64_t deadline_ms_abs, IoTask task) {
   return id;
 }
 
-bool MeshRuntime::ClaimWakeForTimer(const int64_t deadline_ms) {
+bool AmpRuntime::ClaimWakeForTimer(const int64_t deadline_ms) {
   // As OnLaneReleaseLocked decides for a change made under the lock: wake an idle driver when the timer is due before
   // the wake it planned, or when it waits longer than the housekeeping interval; one wake per wait.
   int64_t until = pump_idle_until_ms_.load(std::memory_order_acquire);
@@ -729,7 +729,7 @@ bool MeshRuntime::ClaimWakeForTimer(const int64_t deadline_ms) {
   return pump_idle_until_ms_.compare_exchange_strong(until, now, std::memory_order_acq_rel);
 }
 
-void MeshRuntime::CancelTimer(TimerId id) {
+void AmpRuntime::CancelTimer(TimerId id) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   if (id == 0) {
     return;
@@ -744,7 +744,7 @@ void MeshRuntime::CancelTimer(TimerId id) {
   }
 }
 
-MeshRuntime::IoTickId MeshRuntime::AddIoTick(IoTask tick) {
+AmpRuntime::IoTickId AmpRuntime::AddIoTick(IoTask tick) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   if (!tick) {
     return 0;
@@ -761,7 +761,7 @@ MeshRuntime::IoTickId MeshRuntime::AddIoTick(IoTask tick) {
   return id;
 }
 
-MeshRuntime::IoTickId MeshRuntime::AddIoDueTick(IoDueTick tick) {
+AmpRuntime::IoTickId AmpRuntime::AddIoDueTick(IoDueTick tick) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   if (!tick) {
     return 0;
@@ -778,7 +778,7 @@ MeshRuntime::IoTickId MeshRuntime::AddIoDueTick(IoDueTick tick) {
   return id;
 }
 
-void MeshRuntime::RemoveIoTick(const IoTickId id) {
+void AmpRuntime::RemoveIoTick(const IoTickId id) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   if (id == 0) {
     return;
@@ -792,7 +792,7 @@ void MeshRuntime::RemoveIoTick(const IoTickId id) {
   }
 }
 
-void MeshRuntime::PublishLinkState() {
+void AmpRuntime::PublishLinkState() {
   if (publish_links_.exchange(true, std::memory_order_acq_rel)) {
     return;
   }
@@ -802,7 +802,7 @@ void MeshRuntime::PublishLinkState() {
   });
 }
 
-std::shared_ptr<const LinkStateView> MeshRuntime::LinkState() const {
+std::shared_ptr<const LinkStateView> AmpRuntime::LinkState() const {
   {
     std::lock_guard lock(link_state_mu_);
     if (link_state_) {
@@ -813,7 +813,7 @@ std::shared_ptr<const LinkStateView> MeshRuntime::LinkState() const {
   return kEmpty;
 }
 
-std::shared_ptr<const LinkStatsView> MeshRuntime::LinkStats() const {
+std::shared_ptr<const LinkStatsView> AmpRuntime::LinkStats() const {
   {
     std::lock_guard lock(link_stats_mu_);
     if (link_stats_) {
@@ -824,7 +824,7 @@ std::shared_ptr<const LinkStatsView> MeshRuntime::LinkStats() const {
   return kEmpty;
 }
 
-std::optional<adp::ConnectionStats> MeshRuntime::PublishedConnectionStats(const LinkHandle handle) {
+std::optional<adp::ConnectionStats> AmpRuntime::PublishedConnectionStats(const LinkHandle handle) {
   if (!OnDriverThread()) {
     if (const auto view = LinkStats(); view->generation > 0) {
       return view->StatsOf(handle);
@@ -833,7 +833,7 @@ std::optional<adp::ConnectionStats> MeshRuntime::PublishedConnectionStats(const 
   return links_.LinkConnectionStats(handle); // on the lane (no wait), or nothing published yet
 }
 
-std::optional<LinkHandle> MeshRuntime::PublishedLinkByDialKey(const DialKey& key) {
+std::optional<LinkHandle> AmpRuntime::PublishedLinkByDialKey(const DialKey& key) {
   if (!OnDriverThread()) {
     if (const auto view = LinkStats(); view->generation > 0) {
       return view->LinkByDialKey(key);
@@ -844,7 +844,7 @@ std::optional<LinkHandle> MeshRuntime::PublishedLinkByDialKey(const DialKey& key
   return found;
 }
 
-void MeshRuntime::PublishLinkStatsLocked() {
+void AmpRuntime::PublishLinkStatsLocked() {
   const auto started = slow_watch_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   auto next = std::make_shared<LinkStatsView>(links_.BuildLinkStatsView());
   {
@@ -857,26 +857,26 @@ void MeshRuntime::PublishLinkStatsLocked() {
   }
 }
 
-MeshRuntime::LinkStateListenerId MeshRuntime::AddLinkStateListener(LinkStateListener listener) {
+AmpRuntime::LinkStateListenerId AmpRuntime::AddLinkStateListener(LinkStateListener listener) {
   std::lock_guard lock(link_state_listeners_mu_);
   const LinkStateListenerId id = ++next_link_state_listener_;
   link_state_listeners_.emplace_back(id, std::move(listener));
   return id;
 }
 
-void MeshRuntime::RemoveLinkStateListener(const LinkStateListenerId id) {
+void AmpRuntime::RemoveLinkStateListener(const LinkStateListenerId id) {
   std::lock_guard lock(link_state_listeners_mu_);
   std::erase_if(link_state_listeners_, [id](const auto& entry) { return entry.first == id; });
 }
 
-void MeshRuntime::PublishIfChangedLocked() {
+void AmpRuntime::PublishIfChangedLocked() {
   if (links_.TakeLinkStateChanged() && publish_links_.load(std::memory_order_acquire)) {
     // A registration or a link event this turn: readers off the lane see it now, not at the next walk.
     PublishLinkStateLocked();
   }
 }
 
-void MeshRuntime::PublishLinkStateLocked() {
+void AmpRuntime::PublishLinkStateLocked() {
   const auto started = slow_watch_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   auto next = std::make_shared<LinkStateView>(links_.BuildLinkStateView());
   std::shared_ptr<const LinkStateView> previous;
@@ -917,80 +917,80 @@ void MeshRuntime::PublishLinkStateLocked() {
   }
 }
 
-LinkEventListenerId MeshRuntime::AddLinkEventListener(LinkEventListener listener) {
+LinkEventListenerId AmpRuntime::AddLinkEventListener(LinkEventListener listener) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   return links_.AddLinkEventListener(std::move(listener));
 }
 
-PeerConnectedListenerId MeshRuntime::AddPeerConnectedListener(PeerConnectedListener listener) {
+PeerConnectedListenerId AmpRuntime::AddPeerConnectedListener(PeerConnectedListener listener) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   return links_.AddPeerConnectedListener(std::move(listener));
 }
 
-void MeshRuntime::RemovePeerConnectedListener(const PeerConnectedListenerId id) {
+void AmpRuntime::RemovePeerConnectedListener(const PeerConnectedListenerId id) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   links_.RemovePeerConnectedListener(id);
 }
 
-void MeshRuntime::RemoveLinkEventListener(const LinkEventListenerId id) {
+void AmpRuntime::RemoveLinkEventListener(const LinkEventListenerId id) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   links_.RemoveLinkEventListener(id);
 }
 
-size_t MeshRuntime::RequestDropLink(const DialKey& peer_key) {
+size_t AmpRuntime::RequestDropLink(const DialKey& peer_key) {
   std::lock_guard lock(io_mu_);
   return links_.RequestDropLink(peer_key);
 }
 
-void MeshRuntime::EnsureAssociation(const DialKey& peer_key, PeerLinkManager::LinkCb on_complete) {
+void AmpRuntime::EnsureAssociation(const DialKey& peer_key, PeerLinkManager::LinkCb on_complete) {
   links_.EnsureAssociation(peer_key, std::move(on_complete));
 }
 
-void MeshRuntime::OpenChannel(const DialKey& peer_key, const std::string& protocol_id, ChannelPolicy policy,
-                              PeerLinkManager::ChannelCb on_complete) {
+void AmpRuntime::OpenChannel(const DialKey& peer_key, const std::string& protocol_id, ChannelPolicy policy,
+                             PeerLinkManager::ChannelCb on_complete) {
   links_.OpenChannel(peer_key, protocol_id, std::move(policy), std::move(on_complete));
 }
 
-void MeshRuntime::OpenChannel(const LinkHandle link, const std::string& protocol_id, ChannelPolicy policy,
-                              ChannelCb on_complete) {
+void AmpRuntime::OpenChannel(const LinkHandle link, const std::string& protocol_id, ChannelPolicy policy,
+                             ChannelCb on_complete) {
   links_.OpenChannelOnLink(link, protocol_id, std::move(policy), std::move(on_complete));
 }
 
-void MeshRuntime::WhenChannelOpen(const DialKey& peer_key, uint32_t channel_id, int64_t deadline_ms_abs,
-                                  std::function<void(bool ok)> done) {
+void AmpRuntime::WhenChannelOpen(const DialKey& peer_key, uint32_t channel_id, int64_t deadline_ms_abs,
+                                 std::function<void(bool ok)> done) {
   links_.WhenChannelOpen(peer_key, channel_id, deadline_ms_abs, std::move(done));
 }
 
-void MeshRuntime::WhenChannelOpenIn(const DialKey& peer_key, uint32_t channel_id, std::chrono::milliseconds remaining,
-                                    std::function<void(bool ok)> done) {
+void AmpRuntime::WhenChannelOpenIn(const DialKey& peer_key, uint32_t channel_id, std::chrono::milliseconds remaining,
+                                   std::function<void(bool ok)> done) {
   links_.WhenChannelOpenIn(peer_key, channel_id, remaining, std::move(done));
 }
 
-void MeshRuntime::AwaitChannelOpen(const DialKey& peer_key, const uint32_t channel_id,
-                                   const std::chrono::milliseconds remaining, ChannelOpenCb done) {
+void AmpRuntime::AwaitChannelOpen(const DialKey& peer_key, const uint32_t channel_id,
+                                  const std::chrono::milliseconds remaining, ChannelOpenCb done) {
   links_.AwaitChannelOpen(peer_key, channel_id, remaining, std::move(done));
 }
 
-void MeshRuntime::AwaitChannelOpen(const LinkHandle link, const uint32_t channel_id,
-                                   const std::chrono::milliseconds remaining, ChannelOpenCb done) {
+void AmpRuntime::AwaitChannelOpen(const LinkHandle link, const uint32_t channel_id,
+                                  const std::chrono::milliseconds remaining, ChannelOpenCb done) {
   links_.AwaitChannelOpenOnLink(link, channel_id, remaining, std::move(done));
 }
 
-std::shared_ptr<ChannelSession> MeshRuntime::BindChannel(const DialKey& peer_key, uint32_t channel_id,
-                                                         ChannelPolicy policy, ChannelSession::FrameHandler on_frame,
-                                                         ChannelSession::ClosedCallback on_closed) {
+std::shared_ptr<ChannelSession> AmpRuntime::BindChannel(const DialKey& peer_key, uint32_t channel_id,
+                                                        ChannelPolicy policy, ChannelSession::FrameHandler on_frame,
+                                                        ChannelSession::ClosedCallback on_closed) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   return links_.BindChannel(peer_key, channel_id, std::move(policy), std::move(on_frame), std::move(on_closed));
 }
 
-std::shared_ptr<ChannelSession> MeshRuntime::BindChannel(const LinkHandle link, const uint32_t channel_id,
-                                                         ChannelPolicy policy, ChannelSession::FrameHandler on_frame,
-                                                         ChannelSession::ClosedCallback on_closed) {
+std::shared_ptr<ChannelSession> AmpRuntime::BindChannel(const LinkHandle link, const uint32_t channel_id,
+                                                        ChannelPolicy policy, ChannelSession::FrameHandler on_frame,
+                                                        ChannelSession::ClosedCallback on_closed) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   return links_.BindChannelOnLink(link, channel_id, std::move(policy), std::move(on_frame), std::move(on_closed));
 }
 
-std::optional<ChannelState> MeshRuntime::GetChannelState(const LinkHandle link, const uint32_t channel_id) {
+std::optional<ChannelState> AmpRuntime::GetChannelState(const LinkHandle link, const uint32_t channel_id) {
   std::optional<ChannelState> state;
   (void)links_.WithLiveLink(link, [&](PeerLink& live) {
     if (const ChannelMux* mux = live.Mux()) {
@@ -1000,196 +1000,196 @@ std::optional<ChannelState> MeshRuntime::GetChannelState(const LinkHandle link, 
   return state;
 }
 
-pp::crypto::ByteVector MeshRuntime::RemoteIdentity(const LinkHandle link) {
+pp::crypto::ByteVector AmpRuntime::RemoteIdentity(const LinkHandle link) {
   pp::crypto::ByteVector key;
   (void)links_.WithLiveLink(link, [&](PeerLink& live) { key = live.RemoteIdentityPublicKey(); });
   return key;
 }
 
-void MeshRuntime::SetInboundAdmission(std::function<bool()> admit) {
+void AmpRuntime::SetInboundAdmission(std::function<bool()> admit) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   links_.SetInboundAdmission(std::move(admit));
 }
 
-uint64_t MeshRuntime::InboundRefusedByAdmission() const {
+uint64_t AmpRuntime::InboundRefusedByAdmission() const {
   return links_.InboundRefusedByAdmission();
 }
 
-PeerLinkBudgetStats MeshRuntime::BudgetStats() const {
+PeerLinkBudgetStats AmpRuntime::BudgetStats() const {
   return links_.BudgetStats();
 }
 
-size_t MeshRuntime::CountLinks() const {
+size_t AmpRuntime::CountLinks() const {
   return links_.CountLinks();
 }
 
-void MeshRuntime::SetListenAddrDisclosure(ListenAddrDisclosure disclosure) {
+void AmpRuntime::SetListenAddrDisclosure(ListenAddrDisclosure disclosure) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   links_.SetListenAddrDisclosure(std::move(disclosure));
 }
 
-void MeshRuntime::SetAcceptInbound(const bool accept) {
+void AmpRuntime::SetAcceptInbound(const bool accept) {
   IoLaneMutex::SetupScope setup;                           // setup or teardown: may wait off the lane (#816 step 5)
   WithIoLock([&] { endpoint_.SetAcceptEnabled(accept); }); // the lane reads it on every new association
 }
 
-adp::EndpointStats MeshRuntime::DatagramStats() const {
+adp::EndpointStats AmpRuntime::DatagramStats() const {
   return endpoint_.Stats();
 }
 
-std::unordered_map<std::string, size_t> MeshRuntime::CountOpenChannelsByProtocol() {
+std::unordered_map<std::string, size_t> AmpRuntime::CountOpenChannelsByProtocol() {
   return WithIoLock([&] { return links_.CountOpenChannelsByProtocol(); });
 }
 
-std::vector<LinkSnapshotEx> MeshRuntime::LinksOfPeer(const std::string& peer_id) const {
+std::vector<LinkSnapshotEx> AmpRuntime::LinksOfPeer(const std::string& peer_id) const {
   return links_.LinksOfPeer(peer_id);
 }
 
-void MeshRuntime::VerifyLink(const DialKey& peer_key, const std::chrono::milliseconds heard_within,
-                             std::function<void(bool alive)> done) {
+void AmpRuntime::VerifyLink(const DialKey& peer_key, const std::chrono::milliseconds heard_within,
+                            std::function<void(bool alive)> done) {
   links_.VerifyLink(peer_key, heard_within, std::move(done));
 }
 
-void MeshRuntime::SetRttObserver(std::function<void(int64_t rtt_ms)> observer) {
+void AmpRuntime::SetRttObserver(std::function<void(int64_t rtt_ms)> observer) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   WithIoLock([&] { endpoint_.SetRttObserver(std::move(observer)); });
 }
 
-Roe<void> MeshRuntime::SendPrimer(const adp::IpEndpoint& peer, const int ttl) {
+Roe<void> AmpRuntime::SendPrimer(const adp::IpEndpoint& peer, const int ttl) {
   return WithIoLock([&] { return endpoint_.SendPrimer(peer, ttl); }); // the driver's socket, between its sends
 }
 
-int64_t MeshRuntime::NowMs() const {
+int64_t AmpRuntime::NowMs() const {
   return endpoint_.GetClock().NowMs();
 }
 
-std::shared_ptr<ProtocolPort> MeshRuntime::Port(const std::string& protocol_id, ChannelPolicy policy) {
+std::shared_ptr<ProtocolPort> AmpRuntime::Port(const std::string& protocol_id, ChannelPolicy policy) {
   return std::shared_ptr<ProtocolPort>(new ProtocolPort(*this, protocol_id, std::move(policy)));
 }
 
-std::optional<LinkHandle> MeshRuntime::ConnectedLinkFor(const DialKey& peer_key) const {
+std::optional<LinkHandle> AmpRuntime::ConnectedLinkFor(const DialKey& peer_key) const {
   return links_.ConnectedLinkFor(peer_key);
 }
 
-bool MeshRuntime::ClaimPortProtocol(const std::string& protocol_id) {
+bool AmpRuntime::ClaimPortProtocol(const std::string& protocol_id) {
   std::lock_guard lock(port_protocols_mu_);
   return port_protocols_.insert(protocol_id).second;
 }
 
-void MeshRuntime::ReleasePortProtocol(const std::string& protocol_id) {
+void AmpRuntime::ReleasePortProtocol(const std::string& protocol_id) {
   std::lock_guard lock(port_protocols_mu_);
   port_protocols_.erase(protocol_id);
 }
 
-LinkSnapshotEx MeshRuntime::SnapshotByDialKey(const DialKey& key) const {
+LinkSnapshotEx AmpRuntime::SnapshotByDialKey(const DialKey& key) const {
   return links_.GetSnapshotByDialKey(key);
 }
 
-LinkSnapshotEx MeshRuntime::SnapshotByPeerId(const std::string& peer_id, TransportClass prefer) const {
+LinkSnapshotEx AmpRuntime::SnapshotByPeerId(const std::string& peer_id, TransportClass prefer) const {
   return links_.GetSnapshotByPeerId(peer_id, prefer);
 }
 
-PeerLinkSnapshot MeshRuntime::GetLinkSnapshot(const DialKey& peer_key) const {
+PeerLinkSnapshot AmpRuntime::GetLinkSnapshot(const DialKey& peer_key) const {
   return links_.GetLinkSnapshot(peer_key);
 }
 
-bool MeshRuntime::IsConnected(const DialKey& peer_key) const {
+bool AmpRuntime::IsConnected(const DialKey& peer_key) const {
   return links_.IsConnected(peer_key);
 }
 
-bool MeshRuntime::IsConnectedToPeerId(const std::string& peer_id) const {
+bool AmpRuntime::IsConnectedToPeerId(const std::string& peer_id) const {
   return links_.IsConnectedToPeerId(peer_id);
 }
 
-bool MeshRuntime::IsReachable(const std::string& peer_id) const {
+bool AmpRuntime::IsReachable(const std::string& peer_id) const {
   return links_.IsReachable(peer_id);
 }
 
-Roe<void> MeshRuntime::RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr) {
+Roe<void> AmpRuntime::RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr) {
   return links_.RegisterEndpoint(peer_key, multiaddr);
 }
 
-void MeshRuntime::UnregisterEndpoint(const DialKey& peer_key) {
+void AmpRuntime::UnregisterEndpoint(const DialKey& peer_key) {
   links_.UnregisterEndpoint(peer_key);
 }
 
-Roe<void> MeshRuntime::RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs) {
+Roe<void> AmpRuntime::RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs) {
   return links_.RegisterEndpoints(peer_key, multiaddrs);
 }
 
-std::optional<std::string> MeshRuntime::PreferredMultiaddr(const std::string& peer_id) const {
+std::optional<std::string> AmpRuntime::PreferredMultiaddr(const std::string& peer_id) const {
   return links_.PreferredMultiaddr(peer_id);
 }
 
-void MeshRuntime::SetProtocolHandler(const std::string& protocol_id, PeerLinkManager::ProtocolHandler handler) {
+void AmpRuntime::SetProtocolHandler(const std::string& protocol_id, PeerLinkManager::ProtocolHandler handler) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   links_.SetProtocolHandler(protocol_id, std::move(handler));
 }
 
-void MeshRuntime::SetRefuseUnhandledOpens(const bool refuse) {
+void AmpRuntime::SetRefuseUnhandledOpens(const bool refuse) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   links_.SetRefuseUnhandledOpens(refuse);
 }
 
-void MeshRuntime::RemoveProtocolHandler(const std::string& protocol_id) {
+void AmpRuntime::RemoveProtocolHandler(const std::string& protocol_id) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   links_.RemoveProtocolHandler(protocol_id);
 }
 
-void MeshRuntime::SetCapabilityHandler(PeerLinkManager::CapabilityHandler handler) {
+void AmpRuntime::SetCapabilityHandler(PeerLinkManager::CapabilityHandler handler) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   links_.SetCapabilityHandler(std::move(handler));
 }
 
-void MeshRuntime::SetLocalListenMultiaddrs(std::vector<std::string> multiaddrs) {
+void AmpRuntime::SetLocalListenMultiaddrs(std::vector<std::string> multiaddrs) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   links_.SetLocalListenMultiaddrs(std::move(multiaddrs));
 }
 
-void MeshRuntime::SetAdvertisedProtocols(std::vector<std::string> protocols) {
+void AmpRuntime::SetAdvertisedProtocols(std::vector<std::string> protocols) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   links_.SetAdvertisedProtocols(std::move(protocols));
 }
 
-void MeshRuntime::SetAdvertisedNodeInfo(std::string node_version, std::vector<std::string> features) {
+void AmpRuntime::SetAdvertisedNodeInfo(std::string node_version, std::vector<std::string> features) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   links_.SetAdvertisedNodeInfo(std::move(node_version), std::move(features));
 }
 
-std::optional<CapabilityPayload> MeshRuntime::RemoteCapability(const std::string& peer_id) const {
+std::optional<CapabilityPayload> AmpRuntime::RemoteCapability(const std::string& peer_id) const {
   return links_.RemoteCapability(peer_id);
 }
 
-std::optional<UnreadableCapabilityOffer> MeshRuntime::UnreadableCapability(const std::string& peer_id) const {
+std::optional<UnreadableCapabilityOffer> AmpRuntime::UnreadableCapability(const std::string& peer_id) const {
   return links_.UnreadableCapability(peer_id);
 }
 
-void MeshRuntime::MarkWarm(const DialKey& peer_key) {
+void AmpRuntime::MarkWarm(const DialKey& peer_key) {
   links_.MarkWarm(peer_key);
 }
 
-void MeshRuntime::MarkHot(const DialKey& peer_key) {
+void AmpRuntime::MarkHot(const DialKey& peer_key) {
   links_.MarkHot(peer_key);
 }
 
-void MeshRuntime::ClearWarm(const DialKey& peer_key) {
+void AmpRuntime::ClearWarm(const DialKey& peer_key) {
   links_.ClearWarm(peer_key);
 }
 
-void MeshRuntime::ClearDialBackoff(const DialKey& peer_key) {
+void AmpRuntime::ClearDialBackoff(const DialKey& peer_key) {
   links_.ClearDialBackoff(peer_key);
 }
 
-void MeshRuntime::AbortInflightDial(const DialKey& peer_key) {
+void AmpRuntime::AbortInflightDial(const DialKey& peer_key) {
   links_.AbortInflightDial(peer_key);
 }
 
-void MeshRuntime::NotifyNetworkChanged() {
+void AmpRuntime::NotifyNetworkChanged() {
   PostToIo([this]() { (void)links_.OnNetworkChanged(); });
 }
 
-void MeshRuntime::BurstDial(const std::vector<std::string>& multiaddrs, std::chrono::milliseconds window,
-                            BurstDialCb on_done) {
+void AmpRuntime::BurstDial(const std::vector<std::string>& multiaddrs, std::chrono::milliseconds window,
+                           BurstDialCb on_done) {
   if (!on_done) {
     return;
   }
@@ -1369,12 +1369,12 @@ void MeshRuntime::BurstDial(const std::vector<std::string>& multiaddrs, std::chr
   PostToIo([poll]() { (*poll)(); });
 }
 
-void MeshRuntime::EstablishNestedOverCarrier(const DialKey& peer_key, std::shared_ptr<ChannelSession> carrier,
-                                             bool initiator, PeerLinkManager::LinkCb on_complete) {
+void AmpRuntime::EstablishNestedOverCarrier(const DialKey& peer_key, std::shared_ptr<ChannelSession> carrier,
+                                            bool initiator, PeerLinkManager::LinkCb on_complete) {
   links_.EstablishNestedOverCarrier(peer_key, std::move(carrier), initiator, std::move(on_complete));
 }
 
-void MeshRuntime::EnableNestedCarrierAccept(bool enable, std::string protocol_id) {
+void AmpRuntime::EnableNestedCarrierAccept(bool enable, std::string protocol_id) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   links_.EnableNestedCarrierAccept(enable, std::move(protocol_id));
 }

@@ -168,7 +168,7 @@ starts at open / bind and restarts on every inbound DATA or FRAG, not on sends. 
   an inbound blob fetch drains its reply outbound-only after `Close`, so it gets the
   client's 15 s operation deadline.
 
-Checked on the mux tick (`MeshPump` io thread), so it fires up to one tick late.
+Checked on the mux tick (`EndpointPump` io thread), so it fires up to one tick late.
 
 **State tied to a channel is released in its closed callback.** A channel's end — the peer's
 CLOSE / RESET, a read timeout, the link dropping, a failed write, a local close — reaches L4

@@ -2,7 +2,7 @@
 #include "amp/L3/ChannelPolicy.h"
 #include "amp/link/AdpMultiaddr.h"
 #include "amp/link/CodedFailure.h"
-#include "amp/link/MeshRuntime.h"
+#include "amp/link/AmpRuntime.h"
 #include "support/mesh_test_harness.h"
 
 #include <gtest/gtest.h>
@@ -17,7 +17,7 @@
 #include <vector>
 
 // The host API's coded results (docs/HOST_API.md, step 3c): a host switches on a code for a channel's open, a send and
-// a burst dial, instead of reading a bool or matching text. Asked of MeshRuntime and ChannelSession alone.
+// a burst dial, instead of reading a bool or matching text. Asked of AmpRuntime and ChannelSession alone.
 
 namespace pbr::test {
 namespace {

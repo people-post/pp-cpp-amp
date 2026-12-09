@@ -305,7 +305,7 @@ using PathChangeHandler = std::function<void(const IpEndpoint& from, const IpEnd
 
 /**
  * Traffic totals for one Endpoint since it was made (all its associations; no per-peer split).
- * Read from any thread with `Endpoint::Stats()`, or a host's `MeshRuntime::DatagramStats()` (docs/HOST_API.md).
+ * Read from any thread with `Endpoint::Stats()`, or a host's `AmpRuntime::DatagramStats()` (docs/HOST_API.md).
  */
 struct EndpointStats {
   uint64_t tx_datagrams = 0;

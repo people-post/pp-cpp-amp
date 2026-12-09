@@ -31,7 +31,7 @@ enum class LinkDropReason : uint8_t {
   Requested,
   /** Local network changed and the link did not answer a probe within the grace (OnNetworkChanged). */
   NetworkChanged,
-  /** This side is shutting down (CloseAllLinks / MeshRuntime::Stop); each peer was told. */
+  /** This side is shutting down (CloseAllLinks / AmpRuntime::Stop); each peer was told. */
   LocalShutdown,
   /** The link table was full: this idle inbound link made room for a new peer (its peer was told). */
   IdleEvicted,
@@ -142,7 +142,7 @@ struct VersionMismatchInfo {
 
 /**
  * Link lifecycle event (ADR_LINK_PLANE: no PeerLink&). Delivered via the completion poster
- * (MeshRuntime::PostToIo) — never on the link's own callback stack.
+ * (AmpRuntime::PostToIo) — never on the link's own callback stack.
  */
 struct LinkEvent {
   enum class Kind : uint8_t {

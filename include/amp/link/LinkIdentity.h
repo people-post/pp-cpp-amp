@@ -44,7 +44,7 @@ using DialKey = std::string;
 
 /**
  * How a link reaches its peer — the truth for product path labels: a dialed ADP association, one
- * that came up through a punch (MeshRuntime::BurstDial, either side), or a nested link over a relay
+ * that came up through a punch (AmpRuntime::BurstDial, either side), or a nested link over a relay
  * carrier.
  */
 enum class LinkPathKind : uint8_t { Direct, Punched, Carrier };

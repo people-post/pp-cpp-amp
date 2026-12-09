@@ -1,5 +1,5 @@
 // Internal to pp-cpp-amp, not part of the host API (docs/HOST_API.md): it leaves the public include at the next
-// major (v8). A host uses AmpStack and MeshRuntime instead.
+// major (v8). A host uses AmpStack and AmpRuntime instead.
 #pragma once
 
 #include "amp/L3/ChannelWire.h"

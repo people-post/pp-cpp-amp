@@ -561,7 +561,7 @@ TEST(ChannelMuxTest, FragWaitsForWindowThenDeliversWholeMessage) {
 }
 
 // An ack frees window and what waited goes at once (OnTransportCredit), not at the next housekeeping walk: the walk
-// is slow now (MeshRuntime's cadence), and a bulk transfer must not crawl at one window per walk.
+// is slow now (AmpRuntime's cadence), and a bulk transfer must not crawl at one window per walk.
 TEST(ChannelMuxTest, QueuedFramesGoWhenTheTransportHasWindowAgain) {
   auto link_result = test::AmpTestLink::Create();
   ASSERT_TRUE(static_cast<bool>(link_result));

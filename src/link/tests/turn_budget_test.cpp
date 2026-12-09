@@ -8,14 +8,14 @@
 #include <thread>
 #include <vector>
 
-// A time budget per drive turn (MeshRuntime::SetTurnBudget): past it, the turn's remaining posted tasks and timers wait
+// A time budget per drive turn (AmpRuntime::SetTurnBudget): past it, the turn's remaining posted tasks and timers wait
 // for the next turn, which is due at once, in their order. Deferred work always runs to the end.
 
 namespace pbr::test {
 namespace {
 
+using pp::amp::AmpRuntime;
 using pp::amp::DriveResult;
-using pp::amp::MeshRuntime;
 using std::chrono::microseconds;
 using std::chrono::milliseconds;
 
@@ -69,7 +69,7 @@ TEST(TurnBudgetTest, DueTimersPastTheBudgetWaitInOrderAndCanStillBeCancelled) {
   auto& rt = *h->runtime_a;
   rt.SetTurnBudget(microseconds(5000));
   std::vector<int> ran;
-  std::vector<MeshRuntime::TimerId> ids;
+  std::vector<AmpRuntime::TimerId> ids;
   for (int i = 0; i < 3; ++i) {
     ids.push_back(rt.PostAfter(milliseconds(0), [&ran, i] {
       Slow();

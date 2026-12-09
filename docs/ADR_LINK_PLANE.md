@@ -8,7 +8,7 @@
 
 `PeerLinkManager` mixed dial book, association, dual-dial election, nested carriers, ch0,
 keepalive, and protocol fanout behind an overloaded `peer_key` string map and raw
-`PeerLink*` exports. Shared `MeshRuntime::io_mu_` closed map races but not pointer
+`PeerLink*` exports. Shared `AmpRuntime::io_mu_` closed map races but not pointer
 lifetime, sync-callback reentrancy, or PeerId vs dial-alias confusion.
 
 ## Decision
@@ -21,9 +21,9 @@ lifetime, sync-callback reentrancy, or PeerId vs dial-alias confusion.
 3. **No product `PeerLink*` / `&`.** Product uses `LinkHandle`, snapshots,
    `WhenChannelOpen`, `BindChannel`, and protocol handlers that receive
    `(LinkHandle, remote_peer_id, channel_id)`.
-4. **`MeshRuntime` is the sole product entry** for link ops. Completions run via
+4. **`AmpRuntime` is the sole product entry** for link ops. Completions run via
    `PostToIo` (never under association mutation). **Exclusive Drive:** only one
-   driver may call `Pump`/`Tick`/`Drive` (MeshPump thread or the test harness acting
+   driver may call `Pump`/`Tick`/`Drive` (EndpointPump thread or the test harness acting
    as Amp). Nested `Drive` is refused. Teardown-class work uses `PostDeferred`
    (Abort / Close / DropLink / `on_done`); deadlines use `PostAfter` on the Amp clock.
    Waiters and L4 must not call `Tick`/`Drive` to make progress.
@@ -39,8 +39,8 @@ lifetime, sync-callback reentrancy, or PeerId vs dial-alias confusion.
    carrier / capability / keepalive remain on the PeerLinkManager façade until a second
    consumer needs them (no empty placeholder types).
 8. **Strand mutex is non-recursive** once completions are deferred; affinity is
-   “called only from MeshRuntime Drive/PostToIo/PostDeferred.”
-9. **Link events** (`amp/link/LinkEvents.h`, `MeshRuntime::AddLinkEventListener`):
+   “called only from AmpRuntime Drive/PostToIo/PostDeferred.”
+9. **Link events** (`amp/link/LinkEvents.h`, `AmpRuntime::AddLinkEventListener`):
    `Connected` (after dual-dial adoption), `Dropped` (every `DropLink`, with a
    `LinkDropReason`, `was_connected`, last-RX age, the keepalive cadence it ran at — 0 means
    a `ConnectionDead` drop was an idle link timing out, not a dead peer), `PathChanged` (ADP remote

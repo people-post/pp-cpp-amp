@@ -7,7 +7,7 @@
 #include "amp/L3/ChannelSession.h"
 #include "amp/L3/Types.h"
 #include "amp/link/AdpMultiaddr.h"
-#include "amp/link/MeshRuntime.h"
+#include "amp/link/AmpRuntime.h"
 #include "amp/link/Types.h"
 #include "crypto/MlDsa.h"
 #include "perf_report.h"
@@ -417,8 +417,8 @@ bool RunOsUdpAmp(const int warmup, const int iters) {
       return false;
     }
     auto cfg = pbr::test::AmpMeshTestLinkConfig();
-    auto rt_a = std::make_unique<pp::amp::MeshRuntime>(*ep_a, alice, *peer_a, cfg);
-    auto rt_b = std::make_unique<pp::amp::MeshRuntime>(*ep_b, bob, *peer_b, cfg);
+    auto rt_a = std::make_unique<pp::amp::AmpRuntime>(*ep_a, alice, *peer_a, cfg);
+    auto rt_b = std::make_unique<pp::amp::AmpRuntime>(*ep_b, bob, *peer_b, cfg);
     rt_a->Start();
     rt_b->Start();
 
