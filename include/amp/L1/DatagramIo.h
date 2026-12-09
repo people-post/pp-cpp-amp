@@ -42,6 +42,17 @@ public:
   virtual std::optional<DatagramIoStats> Stats() const { return std::nullopt; }
 
   virtual Roe<void> SendTo(const IpEndpoint& peer, std::span<const uint8_t> datagram) = 0;
+  /**
+   * SendTo with this one datagram's IP TTL (IPv6: hop limit) set to `ttl`; the socket's own is put back after. A NAT
+   * primer (Endpoint::SendPrimer) uses it: a datagram that opens this side's NAT mapping and dies before the peer's.
+   * Default: unsupported — a primer sent with the full TTL would do the harm it exists to prevent.
+   */
+  virtual Roe<void> SendWithTtl(const IpEndpoint& peer, std::span<const uint8_t> datagram, int ttl) {
+    (void)peer;
+    (void)datagram;
+    (void)ttl;
+    return Error("datagram io: no per-datagram TTL");
+  }
 
   /** Most datagrams in one SendSegments call (the kernel's UDP GSO limit). */
   static constexpr size_t kMaxSegments = 64;

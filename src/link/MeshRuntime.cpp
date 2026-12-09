@@ -1055,6 +1055,10 @@ void MeshRuntime::SetRttObserver(std::function<void(int64_t rtt_ms)> observer) {
   WithIoLock([&] { endpoint_.SetRttObserver(std::move(observer)); });
 }
 
+Roe<void> MeshRuntime::SendPrimer(const adp::IpEndpoint& peer, const int ttl) {
+  return WithIoLock([&] { return endpoint_.SendPrimer(peer, ttl); }); // the driver's socket, between its sends
+}
+
 int64_t MeshRuntime::NowMs() const {
   return endpoint_.GetClock().NowMs();
 }

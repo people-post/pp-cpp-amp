@@ -146,7 +146,10 @@ Local only: nothing here changes the wire. The dial's own `LinkErr` stays in the
 `PeerConnectedListener` in `link/Types.h`), for the mesh's rendezvous park, which waited on the link manager's — told
 at the same point, after the capability exchange started, later than `LinkEvent::Kind::Connected`. Not a new
 `LinkEvent::Kind`: a host switching on the kinds would stop building on a minor. A multiaddr check is
-`ParseAdpMultiaddr` (supported), not `DialBook::CheckEndpoint`.
+`ParseAdpMultiaddr` (supported), not `DialBook::CheckEndpoint`. And `MeshRuntime::SendPrimer(peer, ttl)`: a NAT primer (one
+byte any endpoint drops, sent with a low IP TTL) that opens this side's NAT mapping before a punch's burst and dies
+before the peer's NAT, so the peer's first datagram finds a mapping instead of taking our port (pp-cpp-mesh's lab, L2:
+two Linux NATs lost the race about half the time). `DatagramIo::SendWithTtl` underneath; an IO without it sends nothing.
 
 The order: these docs (#69); the verbs above (#70); the driver (`AmpDriver`, #71, with the mesh's pump thread as the
 internal `DriverThread` and its tests); the port (`ProtocolPort`); then v7.2.0. Each is additive.

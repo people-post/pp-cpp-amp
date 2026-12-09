@@ -189,6 +189,14 @@ TEST(HostApiVerbsTest, APeerConnectedListenerHearsThePeerUntilRemoved) {
   EXPECT_EQ(heard->size(), 1u) << "removed: not told again";
 }
 
+TEST(HostApiVerbsTest, APrimerGoesOutWithItsTtl) {
+  auto h = Harness();
+  ASSERT_TRUE(h->runtime_a->SendPrimer(h->addr_b, 3).isOk());
+  ASSERT_EQ(h->io_a->Primed().size(), 1u);
+  EXPECT_EQ(h->io_a->Primed()[0].first, h->addr_b);
+  EXPECT_EQ(h->io_a->Primed()[0].second, 3);
+}
+
 TEST(HostApiVerbsTest, NowMsIsTheAmpClock) {
   auto h = Harness();
   EXPECT_EQ(h->runtime_a->NowMs(), h->clock->NowMs());
