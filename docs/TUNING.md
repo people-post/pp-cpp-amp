@@ -42,18 +42,20 @@ so Karn's rule never took a sample, the link never learned its round trip and re
 
 ### Budgets (`PeerLinkConfig::budgets`)
 
-`PeerLinkBudgets`: what a stranger or a peer may make this node do ([HOST_API](HOST_API.md) 3d). Every limit is 0 (off)
-by default in v7.x; pp-cpp-mesh's role presets set them, and v8 turns them on by default.
+`PeerLinkBudgets`: what a stranger or a peer may make this node do ([HOST_API](HOST_API.md) 3d). **On by default since
+v8**, at pp-cpp-mesh's desktop preset (the defaults below); a host overrides them — the mesh's roles do (a phone, a
+serving node). 0 turns a limit off; `PeerLinkBudgets::Off()` turns them all off (v7.x's default). The layers' own
+`PreSessionBudget` and `OpenBudget` are off when made bare: these are what a node gets.
 
 | Field | Default | Meaning |
 |-------|---------|---------|
-| `pre_session.per_source` | 0 (off) | Datagrams naming no association one source may send per window (each may start one). A source is an IPv4 address or an IPv6 /64; ports do not count. Past it they are dropped before the HMAC and the handshake (A-ADV-01) |
+| `pre_session.per_source` | 64 | Datagrams naming no association one source may send per window (each may start one). A source is an IPv4 address or an IPv6 /64; ports do not count. Past it they are dropped before the HMAC and the handshake (A-ADV-01) |
 | `pre_session.max_sources` | 4 096 | Sources counted in one window; a further source waits for the next window (the count cannot grow without bound) |
 | `pre_session.window_ms` | 1 000 | The window `per_source` counts in |
-| `pre_session.per_association` | 0 (off) | Plain datagrams one association takes before it has keys; the rest are dropped unread. An honest handshake's need grows with the RTT: the link seals only once the whole handshake is done, and its chunks are resent and acked plain until then. Measured (pp-cpp-mesh park tests): 64 is enough at 100 ms RTT, not at 200; 96 at 1.5 s; 128 at 2 s. pp-cpp-mesh's role presets use 256 |
-| `opens.per_window` | 0 (off) | Channel opens a peer may send per window; past it each is refused as "too many channels" (A-ADV-05) |
+| `pre_session.per_association` | 256 | Plain datagrams one association takes before it has keys; the rest are dropped unread. An honest handshake's need grows with the RTT: the link seals only once the whole handshake is done, and its chunks are resent and acked plain until then. Measured (pp-cpp-mesh park tests): 64 is enough at 100 ms RTT, not at 200; 96 at 1.5 s; 128 at 2 s; 256 leaves room |
+| `opens.per_window` | 64 | Channel opens a peer may send per window; past it each is refused as "too many channels" (A-ADV-05) |
 | `opens.window_ms` | 1 000 | The window `opens.per_window` counts in |
-| `min_rekey_interval` | 0 (off) | A peer's rekey request sooner than this since the last rekey waits until then; with it on, a rekey ack nobody asked for is ignored (A-ADV-07) |
+| `min_rekey_interval` | 10 s | A peer's rekey request sooner than this since the last rekey waits until then; with it on, a rekey ack nobody asked for is ignored (A-ADV-07) |
 
 The existing `PeerLinkConfig` fields (dial timeouts, keepalive intervals, link
 caps, `network_change_grace`) are tunable as before.

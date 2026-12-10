@@ -75,8 +75,8 @@ struct MuxTuning {
 };
 
 /**
- * Channel opens one peer may send (A-ADV-05, docs/HOST_API.md "Budgets"; PeerLinkBudgets::opens). Zero is no limit: off
- * unless a host sets one (pp-cpp-mesh's role presets do; on at v8). Each open past the budget is refused as
+ * Channel opens one peer may send (A-ADV-05, docs/HOST_API.md "Budgets"; PeerLinkBudgets::opens). Zero is no limit: a
+ * bare one is off; a node's (PeerLinkConfig::budgets) is on by default (v8). Each open past the budget is refused as
  * kOpenAckTooManyChannels, which every release reads as a refusal (no wire change). In L3/ChannelMux.h until v7.8.
  */
 struct OpenBudget {

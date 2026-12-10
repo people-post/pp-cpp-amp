@@ -118,7 +118,7 @@ struct AdpTuning {
 /**
  * Pre-session budget (A-ADV-01, docs/HOST_API.md "Budgets"): what an Endpoint takes from senders it has no keys for,
  * before the handshake's ML-KEM work. Anyone can make a pre-session packet (its HMAC key is public), so these are the
- * limits on strangers. Zero is no limit: off unless a host sets one (pp-cpp-mesh's role presets do; on at v8).
+ * limits on strangers. Zero is no limit: a bare one is off; a node's (PeerLinkConfig::budgets) is on by default (v8).
  */
 struct PreSessionBudget {
   /**

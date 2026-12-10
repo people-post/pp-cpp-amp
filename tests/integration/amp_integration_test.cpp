@@ -874,6 +874,44 @@ TEST_F(AmpIntegrationTest, AdversarialPreSessionFloodAdv01) {
   EXPECT_TRUE(h.mgr_a().IsConnected("b"));
 }
 
+// v8: a node with no budget configured has them on (the desktop preset): the 65th open a peer sends in a window is
+// refused, as A-ADV-05's below.
+TEST_F(AmpIntegrationTest, OpenBudgetIsOnByDefault) {
+  auto created = MakeAmpIntegrationHarness(); // the default config's budgets
+  ASSERT_TRUE(static_cast<bool>(created));
+  auto& h = **created;
+  ASSERT_TRUE(h.Associate());
+  h.AdvanceMs(1000); // a window of its own
+  constexpr int kOpens = 70;
+  auto ids = std::make_shared<std::vector<uint32_t>>();
+  for (int i = 0; i < kOpens; ++i) {
+    h.runtime_a->OpenChannel("b", "/test/flood/1.0.0", pp::amp::ControlJsonChannelPolicy(),
+                             [ids](pp::amp::ChannelRoe r) {
+                               if (r) {
+                                 ids->push_back(r.value());
+                               }
+                             });
+  }
+  h.PumpUntil([&] { return ids->size() == kOpens; });
+  ASSERT_EQ(ids->size(), static_cast<size_t>(kOpens));
+  auto opened = std::make_shared<int>(0);
+  auto refused = std::make_shared<int>(0);
+  for (const uint32_t id : *ids) {
+    h.runtime_a->AwaitChannelOpen("b", id, std::chrono::seconds(5), [opened, refused](pp::amp::ChannelOpenRoe r) {
+      if (r) {
+        ++*opened;
+      } else if (r.error().GetCode() == pp::amp::ChannelOpenErr::Refused) {
+        ++*refused;
+      }
+    });
+  }
+  h.PumpUntil([&] { return *opened + *refused == kOpens; });
+  EXPECT_EQ(*opened, 64);
+  EXPECT_EQ(*refused, kOpens - 64);
+  EXPECT_EQ(h.runtime_b->BudgetStats().opens_refused, static_cast<uint64_t>(kOpens - 64));
+  EXPECT_TRUE(h.runtime_a->IsConnected("b"));
+}
+
 // A-ADV-05: a peer's opens past its budget are refused (as "too many channels", which every release reads as a
 // refusal); the link stays, and the next window opens again.
 TEST_F(AmpIntegrationTest, AdversarialOpenFloodAdv05) {

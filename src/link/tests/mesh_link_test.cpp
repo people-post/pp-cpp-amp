@@ -3335,12 +3335,23 @@ TEST(PeerLinkConfigTest, RejectsCombinationsThatCannotWork) {
   }));
 }
 
-TEST(PeerLinkConfigTest, TheBudgetsAreOffByDefault) {
+// v8: a node's budgets are on by default, at pp-cpp-mesh's desktop preset (docs/TUNING.md); Off() is v7.x's.
+TEST(PeerLinkConfigTest, TheBudgetsAreOnByDefault) {
   const PeerLinkBudgets budgets;
-  EXPECT_EQ(budgets.pre_session.per_source, 0u);
-  EXPECT_EQ(budgets.pre_session.per_association, 0u);
-  EXPECT_EQ(budgets.opens.per_window, 0u);
-  EXPECT_EQ(budgets.min_rekey_interval.count(), 0);
+  EXPECT_EQ(budgets.pre_session.per_source, 64u);
+  EXPECT_EQ(budgets.pre_session.max_sources, 4096u);
+  EXPECT_EQ(budgets.pre_session.window_ms, 1000);
+  EXPECT_EQ(budgets.pre_session.per_association, 256u);
+  EXPECT_EQ(budgets.opens.per_window, 64u);
+  EXPECT_EQ(budgets.opens.window_ms, 1000);
+  EXPECT_EQ(budgets.min_rekey_interval, std::chrono::milliseconds(10'000));
+  EXPECT_TRUE(static_cast<bool>(ValidatePeerLinkConfig(PeerLinkConfig{}))) << "the defaults are a valid config";
+
+  const PeerLinkBudgets off = PeerLinkBudgets::Off();
+  EXPECT_EQ(off.pre_session.per_source, 0u);
+  EXPECT_EQ(off.pre_session.per_association, 0u);
+  EXPECT_EQ(off.opens.per_window, 0u);
+  EXPECT_EQ(off.min_rekey_interval.count(), 0);
 }
 
 TEST(PeerLinkConfigTest, AmpStackRefusesInvalidConfig) {

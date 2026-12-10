@@ -79,19 +79,31 @@ struct PeerLinkSnapshot {
 };
 
 /**
- * What a stranger or a peer may make this node do (docs/HOST_API.md "Budgets"). Built but off by default in v7.x:
- * pp-cpp-mesh's role presets turn them on, and v8 does by default. What each refused is in BudgetStats.
+ * What a stranger or a peer may make this node do (docs/HOST_API.md "Budgets"; docs/TUNING.md). On by default since
+ * v8, at pp-cpp-mesh's desktop preset: a host overrides them (the mesh's roles do — a phone, a serving node), and 0 turns
+ * one off (Off() turns them all off). What each refused is in AmpRuntime::BudgetStats. (The layers' own PreSessionBudget
+ * and OpenBudget are off when made bare; these are what a node gets.)
  */
 struct PeerLinkBudgets {
   /** A-ADV-01: strangers' datagrams before any handshake, per source and per association. */
-  adp::PreSessionBudget pre_session;
+  adp::PreSessionBudget pre_session{.per_source = 64, .max_sources = 4096, .window_ms = 1000, .per_association = 256};
   /** A-ADV-05: a peer's channel opens. */
-  OpenBudget opens;
+  OpenBudget opens{.per_window = 64, .window_ms = 1000};
   /**
    * A-ADV-07: a peer's rekey requests are answered at most once per this long; one sooner waits until then (its
    * asker's rekey completes late, never fails). With it on, a rekey ack nobody here asked for is ignored. 0: no limit.
    */
-  std::chrono::milliseconds min_rekey_interval{0};
+  std::chrono::milliseconds min_rekey_interval{10'000};
+
+  /** Every limit off (v7.x's default): a test, or a host that budgets elsewhere. */
+  static PeerLinkBudgets Off() {
+    PeerLinkBudgets off;
+    off.pre_session.per_source = 0;
+    off.pre_session.per_association = 0;
+    off.opens.per_window = 0;
+    off.min_rekey_interval = std::chrono::milliseconds{0};
+    return off;
+  }
 };
 
 /** What the budgets (PeerLinkBudgets) turned away, since start. */
