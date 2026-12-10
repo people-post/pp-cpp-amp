@@ -366,6 +366,12 @@ public:
    * the lane it does not wait). nullopt when that link is gone.
    */
   std::optional<adp::ConnectionStats> PublishedConnectionStats(LinkHandle handle);
+  /**
+   * What a producer streaming over `handle` may send now (v8.5; LinkSendBudget): for a nested link, the path carrying it.
+   * Any thread, as PublishedConnectionStats (the published stats: at most a housekeeping interval old). nullopt when that
+   * link is gone.
+   */
+  std::optional<LinkSendBudget> SendBudget(LinkHandle handle);
   /** The link `key` names now — its own, or the one it is an alias of (published off the lane). */
   std::optional<LinkHandle> PublishedLinkByDialKey(const DialKey& key);
   /** Drop the links `peer_key` (a dial key or PeerId) names, telling each peer: how many. Any thread. */

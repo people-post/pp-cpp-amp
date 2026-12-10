@@ -358,7 +358,8 @@ TEST(HostApiVerbsTest, APeerThatDoesNotOfferReportsGetsNone) {
  * the receiver's reports: the controller's reading).
  */
 std::optional<pp::adp::ConnectionStats> OverloadedUplink(const bool congestion_control, const int seconds,
-                                                         pp::amp::TrafficStats& traffic) {
+                                                         pp::amp::TrafficStats& traffic,
+                                                         std::optional<pp::amp::LinkSendBudget>* budget = nullptr) {
   EXPECT_GE(sodium_init(), 0);
   auto h = std::make_unique<AmpTestHarness>();
   pp::amp::PeerLinkConfig config = AmpTestLinkConfig();
@@ -384,6 +385,9 @@ std::optional<pp::adp::ConnectionStats> OverloadedUplink(const bool congestion_c
     h->clock->Advance(10);
   }
   traffic = h->runtime_a->TrafficByClass();
+  if (budget) {
+    *budget = h->runtime_a->SendBudget(link);
+  }
   return h->runtime_a->PublishedConnectionStats(link);
 }
 
@@ -392,7 +396,8 @@ std::optional<pp::adp::ConnectionStats> OverloadedUplink(const bool congestion_c
 // the bottleneck's queue stays short. Without it the queue fills (0.6 s) and stays full.
 TEST(HostApiVerbsTest, OnAnOverloadedUplinkTheControllerKeepsTheQueueShort) {
   pp::amp::TrafficStats with_traffic;
-  const auto with = OverloadedUplink(true, 10, with_traffic);
+  std::optional<pp::amp::LinkSendBudget> budget;
+  const auto with = OverloadedUplink(true, 10, with_traffic, &budget);
   ASSERT_TRUE(with.has_value());
   EXPECT_GT(with->path_limit_bytes_per_s, 50'000u) << "congestion seen: a limit near what the bottleneck carries";
   EXPECT_LT(with->path_limit_bytes_per_s, 100'000u);
@@ -400,6 +405,12 @@ TEST(HostApiVerbsTest, OnAnOverloadedUplinkTheControllerKeepsTheQueueShort) {
   EXPECT_LT(with->queue_delay_ms, 150) << "the queue kept short";
   EXPECT_GT(with_traffic.Of(pp::amp::TrafficClass::LiveVideo).deadline_drops, 0u) << "the excess dropped at the sender";
   EXPECT_LT(with->reported_lost, 20u) << "not lost at the bottleneck";
+  // What a call's adaptation reads (v8.5): the path's limit, and the facts behind it.
+  ASSERT_TRUE(budget.has_value());
+  EXPECT_TRUE(budget->congested);
+  EXPECT_EQ(budget->bytes_per_s, with->path_limit_bytes_per_s);
+  EXPECT_GT(budget->delivered_bytes_per_s, 50'000u);
+  EXPECT_EQ(budget->queue_delay_ms, with->queue_delay_ms);
 
   pp::amp::TrafficStats without_traffic;
   const auto without = OverloadedUplink(false, 10, without_traffic);
@@ -407,6 +418,25 @@ TEST(HostApiVerbsTest, OnAnOverloadedUplinkTheControllerKeepsTheQueueShort) {
   EXPECT_EQ(without->path_limit_bytes_per_s, 0u);
   EXPECT_GT(without->queue_delay_ms, 300) << "no controller: the bottleneck's queue full";
   EXPECT_GT(without->reported_lost, 100u) << "and what overflows it lost";
+}
+
+// A clear link has no limit; the uplink's cap applies to it; a link that is gone has no budget (v8.5).
+TEST(HostApiVerbsTest, AClearLinksSendBudgetIsTheUplinksAndAGoneLinkHasNone) {
+  auto h = Harness();
+  const LinkHandle link = Connect(*h);
+  RunUntil(*h, [] { return false; }, 200);
+  auto budget = h->runtime_a->SendBudget(link);
+  ASSERT_TRUE(budget.has_value());
+  EXPECT_FALSE(budget->congested);
+  EXPECT_EQ(budget->bytes_per_s, 0u) << "clear, no cap: no limit known";
+  h->runtime_a->SetUplinkRate(50'000);
+  RunUntil(*h, [] { return false; }, 100);
+  budget = h->runtime_a->SendBudget(link);
+  ASSERT_TRUE(budget.has_value());
+  EXPECT_EQ(budget->bytes_per_s, 50'000u);
+  EXPECT_FALSE(budget->congested);
+  EXPECT_EQ(h->runtime_a->Guest().SendBudget(link)->bytes_per_s, 50'000u) << "a guest reads the same";
+  EXPECT_FALSE(h->runtime_a->SendBudget(LinkHandle{}).has_value());
 }
 
 } // namespace

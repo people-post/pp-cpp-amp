@@ -113,6 +113,25 @@ struct TrafficBudget {
   uint64_t bytes_per_s = 0;
 };
 
+/**
+ * What a producer streaming over one link may send now (AmpRuntime::SendBudget; pp-specs traffic-classes TC006: "one
+ * controller per bitrate" — a call's adaptation takes it instead of estimating from its jitter buffer). The facts, not
+ * a policy: what to send within them is the producer's.
+ */
+struct LinkSendBudget {
+  /** The most the link's path should carry now, bytes per second: its controller's limit and the uplink's rate, the
+   * lower; 0: no limit known (the path is clear). */
+  uint64_t bytes_per_s = 0;
+  /** The path's controller has limited it: congestion seen. */
+  bool congested = false;
+  /** Queueing delay over the path's base (ms; -1: not known yet). */
+  int64_t queue_delay_ms = -1;
+  /** Loss on its best-effort packets, smoothed (‰). */
+  uint32_t loss_permille = 0;
+  /** What arrived at the other end, bytes per second (0: not known). */
+  uint64_t delivered_bytes_per_s = 0;
+};
+
 /** Tier 1 counts as active this long after its last audio or interactive frame. */
 inline constexpr int64_t kTierOneActiveWindowMs = 2000;
 

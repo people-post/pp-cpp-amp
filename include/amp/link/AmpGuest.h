@@ -88,6 +88,8 @@ public:
   /** AmpRuntime::TrafficByClass and TransferBudget (v8.1): any thread. */
   TrafficStats TrafficByClass() const;
   TrafficBudget TransferBudget(TrafficClass cls) const;
+  /** AmpRuntime::SendBudget (v8.5): any thread. */
+  std::optional<LinkSendBudget> SendBudget(LinkHandle handle) const;
 
 private:
   friend class AmpRuntime;

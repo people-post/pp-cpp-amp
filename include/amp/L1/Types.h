@@ -363,6 +363,9 @@ struct ConnectionStats {
    */
   uint64_t path_limit_bytes_per_s = 0;
   int64_t queue_delay_ms = -1;
+  /** Its loss on best-effort packets, smoothed (‰), and what arrived as the reports show (bytes/s; 0: not known). */
+  uint32_t path_loss_permille = 0;
+  uint64_t delivered_bytes_per_s = 0;
 };
 
 } // namespace pp::adp

@@ -2,6 +2,7 @@
 
 #include "amp/link/RuntimeCore.h"
 
+#include <algorithm>
 #include <utility>
 
 // AmpRuntime is the host's view; RuntimeCore (internal) does the work. Each call forwards (v8's pimpl).
@@ -205,6 +206,22 @@ std::shared_ptr<const LinkStatsView> AmpRuntime::LinkStats() const {
 
 std::optional<adp::ConnectionStats> AmpRuntime::PublishedConnectionStats(LinkHandle handle) {
   return core_->PublishedConnectionStats(handle);
+}
+
+std::optional<LinkSendBudget> AmpRuntime::SendBudget(const LinkHandle handle) {
+  const auto stats = core_->PublishedConnectionStats(handle);
+  if (!stats) {
+    return std::nullopt;
+  }
+  LinkSendBudget budget;
+  const uint64_t uplink = core_->UplinkRate();
+  const uint64_t path = stats->path_limit_bytes_per_s;
+  budget.bytes_per_s = path == 0 ? uplink : (uplink == 0 ? path : std::min(path, uplink));
+  budget.congested = path > 0;
+  budget.queue_delay_ms = stats->queue_delay_ms;
+  budget.loss_permille = stats->path_loss_permille;
+  budget.delivered_bytes_per_s = stats->delivered_bytes_per_s;
+  return budget;
 }
 
 std::optional<LinkHandle> AmpRuntime::PublishedLinkByDialKey(const DialKey& key) {
