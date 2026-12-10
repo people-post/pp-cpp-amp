@@ -7,7 +7,8 @@ pp_amp_add_library(pp_amp_l1
   MemoryDatagramIo.cpp
   OsUdpDatagramIo.cpp
   ReplayWindow.cpp
-  WireCodec.cpp)
+  WireCodec.cpp
+  WireTesting.cpp)
 
 target_link_libraries(pp_amp_l1 PUBLIC pp_crypto sodium)
 

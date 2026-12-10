@@ -2,6 +2,7 @@
 // include path (v8). A host uses AmpStack and AmpRuntime instead.
 #pragma once
 
+#include "amp/L1/Types.h"
 #include "amp/link/Types.h"
 #include "common/Error.h"
 #include "crypto/Types.h"
@@ -16,7 +17,7 @@ namespace pp::amp {
 using pp::Error;
 using pp::Roe;
 
-inline constexpr uint8_t kMshVersion = 1;
+inline constexpr uint8_t kMshVersion = adp::kMshWireVersion; // the supported constant (L1/Types.h)
 inline constexpr size_t kAssocKeyBytes = 32;
 inline constexpr size_t kSessionKeyBytes = 32;
 inline constexpr size_t kAeadNonceSize = 24;

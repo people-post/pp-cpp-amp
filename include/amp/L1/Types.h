@@ -23,6 +23,8 @@ using pp::Roe;
  * and an HMAC ends them.
  */
 inline constexpr uint8_t kWireVersion = 2;
+/** The MSH handshake's version this build speaks (the session layer above ADP; a host reports it beside kWireVersion). */
+inline constexpr uint8_t kMshWireVersion = 1;
 /**
  * Version negotiation (N032): the first-byte high nibble reserved for it in every wire version, never a wire version.
  * A node that receives a datagram of a version it does not speak answers with

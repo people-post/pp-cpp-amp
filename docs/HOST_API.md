@@ -38,7 +38,7 @@ since v8 they are not installed and not on a consumer's include path.
 | Kind | Where | Headers |
 |---|---|---|
 | **Supported** (26) | `include/` | `link/AmpStack.h`, `link/AmpRuntime.h`, `link/AmpDriver.h`, `link/ProtocolPort.h`, `link/AmpGuest.h`, `link/Types.h`, `link/LinkIdentity.h`, `link/LinkEvents.h`, `link/LinkStateView.h`, `link/LinkStatsView.h`, `link/CodedFailure.h`, `link/NamedTask.h`, `link/IoLaneMutex.h`, `link/AdpMultiaddr.h`, `link/PeerId.h`, `L3/ChannelSession.h`, `L3/ChannelPolicy.h`, `L3/ChannelBridge.h`, `L3/Capability.h`, `L3/AmpChannelLimits.h`, `L3/Types.h`, `L1/Clock.h`, `L1/CodedFailure.h`, `L1/Types.h`, `L1/DatagramIo.h`, `L1/OsUdpDatagramIo.h` |
-| **Testing** (3) | `include/` | `L1/MemoryDatagramIo.h`, `L1/LossyDatagramIo.h`, `testing/LinkFaults.h` |
+| **Testing** (4) | `include/` | `L1/MemoryDatagramIo.h`, `L1/LossyDatagramIo.h`, `testing/LinkFaults.h`, `testing/WireTesting.h` |
 | **Internal** (31) | `src/internal/` (not installed) | `link/PeerLink.h`, `link/PeerLinkManager.h`, `link/RuntimeCore.h`, `link/RuntimeAccess.h`, `link/EndpointPump.h`, `link/DriverThread.h`, `link/DialBook.h`, `link/LinkTable.h`, `link/DualDialElector.h`, `link/CarrierLane.h`, `link/AmpAdpCarrier.h`, `link/HostResolver.h`, `link/MshAdpHandshake.h`, `L3/ChannelMux.h`, `L3/ChannelSessionAccess.h`, `L3/ChannelWire.h`, `L3/MessageReassembly.h`, `L2/Session.h`, `L2/SessionAead.h`, `L2/SessionControl.h`, `L2/SessionCrypto.h`, `L2/SessionKeys.h`, `L2/MshHandshake.h`, `L2/MshMessages.h`, `L2/Types.h`, `L1/Connection.h`, `L1/Endpoint.h`, `L1/HmacBinder.h`, `L1/PacketProtection.h`, `L1/ReplayWindow.h`, `L1/WireCodec.h` |
 
 `ChannelBridge` stays supported: it is the splice a relay uses to forward opaque bytes between two sessions.
@@ -278,6 +278,11 @@ channel), so every `EnqueueOutbound` has a `Send` to move to.
 **The testing header** `amp/testing/LinkFaults.h` (namespace `pp::amp::testing`; tests only): faults that come from
 below the link plane, which no supported call makes on purpose. Both take the io lock (any thread; off the lane they
 wait for the turn).
+
+**`amp/testing/WireTesting.h`** (v8.0; tests only): `EncodeVersionNegotiation(received, versions)` — the datagram a node
+of another wire version answers with, so a host's test fakes one on a `MemoryDatagramIo` hub without copying the
+layout. And `adp::kMshWireVersion` (`L1/Types.h`, supported) is the MSH handshake's version, beside `kWireVersion`, for
+a host that reports both (pp-cpp-mesh's `WireVersions().msh`).
 
 | Call | Does | Replaces |
 |---|---|---|
