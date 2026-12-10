@@ -24,7 +24,8 @@ namespace pp::amp {
 class ChannelSession : public std::enable_shared_from_this<ChannelSession> {
 public:
   using FrameHandler = std::function<bool(Roe<std::vector<uint8_t>> body)>;
-  using ClosedCallback = std::function<void(const char* reason)>;
+  /** Told how the channel ended (v8: a ChannelEnd; its `text` is the log name the `const char*` was). */
+  using ClosedCallback = std::function<void(const ChannelEnd& end)>;
 
   ChannelSession() = default;
   ~ChannelSession();

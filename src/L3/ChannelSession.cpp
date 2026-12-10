@@ -238,7 +238,7 @@ void ChannelSession::FinishClosed(const char* reason) {
   on_frame_ = nullptr;
   on_closed_ = {};
   if (reason && closed) {
-    closed(reason);
+    closed(DescribeChannelEnd(reason));
   }
 }
 

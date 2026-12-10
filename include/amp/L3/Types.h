@@ -106,7 +106,7 @@ enum class ChannelSendErr : int32_t {
   Failed,
 };
 
-/** Why a channel ended, as a program reads it; the reason strings stay their log names (DescribeChannelEnd). */
+/** Why a channel ended, as a program reads it (ChannelEnd::reason); ChannelEnd::text is its log name. */
 enum class ChannelEndReason : uint8_t {
   /** This side closed it (ChannelSession::Close). */
   Closed,
@@ -136,13 +136,25 @@ enum class ChannelEndReason : uint8_t {
   Other,
 };
 
+/**
+ * How a channel ended: what ChannelSession's closed callback is told (v8; a `const char*` reason until then). Branch on
+ * `reason`; log `text`.
+ */
 struct ChannelEnd {
   ChannelEndReason reason = ChannelEndReason::Other;
-  /** PeerReset: the RESET code, when the reason carries one Amp can read (ChannelMux::PeerResetCode). */
+  /** PeerReset: the RESET code, when the reason carries one Amp can read. */
   std::optional<uint32_t> reset_code;
+  /**
+   * The end's log name, as Amp has always written it ("close", "peer_reset: code 7", "link-dropped" …): never null, a
+   * string that lives as long as the process (a callback may keep it). A program branches on `reason`, not on this.
+   */
+  const char* text = "";
 };
 
-/** What a ChannelSession::ClosedCallback's `reason` means. Null or unknown reasons are Other. */
+/**
+ * The ChannelEnd a reason's text names (a log name, as ChannelEnd::text holds it): `text` is the reason itself. Null or
+ * unknown reasons are Other.
+ */
 ChannelEnd DescribeChannelEnd(const char* reason);
 
 } // namespace pp::amp

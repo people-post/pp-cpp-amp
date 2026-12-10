@@ -131,7 +131,7 @@ TEST(LinkFaultsTest, AChannelClosedFromBelowEndsThePeersSession) {
   h->runtime_b->SetProtocolHandler(kProto, [b, served, ended](LinkHandle on, const std::string&, uint32_t channel) {
     *served = b->BindChannel(
         on, channel, pp::amp::ControlJsonChannelPolicy(), [](pp::Roe<std::vector<uint8_t>>) { return true; },
-        [ended](const char* reason) { *ended = pp::amp::DescribeChannelEnd(reason); });
+        [ended](const pp::amp::ChannelEnd& end) { *ended = end; });
   });
   ASSERT_TRUE(static_cast<bool>(h->runtime_a->RegisterEndpoint("b", h->ma_b)));
   const auto link = Associate(*h);

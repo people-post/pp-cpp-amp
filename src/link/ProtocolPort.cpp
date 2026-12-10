@@ -324,9 +324,9 @@ void ProtocolPort::BindAndAwait(const LinkHandle link, const uint32_t channel_id
   // only once the channel opened; an open that fails is told through `done`.
   auto opened = std::make_shared<bool>(false);
   auto session = runtime_.BindChannel(link, channel_id, attempt->policy, handlers.on_frame,
-                                      [opened, on_closed = handlers.on_closed](const char* reason) {
+                                      [opened, on_closed = handlers.on_closed](const ChannelEnd& end) {
                                         if (*opened && on_closed) {
-                                          on_closed(reason);
+                                          on_closed(end);
                                         }
                                       });
   if (!session) {

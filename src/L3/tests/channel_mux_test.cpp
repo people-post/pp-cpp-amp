@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <optional>
 #include <string>
 #include <unordered_map>
 
@@ -259,12 +260,46 @@ TEST(ChannelMuxTest, RemoteResetNotifiesChannelSession) {
   ChannelSession session;
   session.Bind(
       link.responder.mux, *ch1, ControlJsonChannelPolicy(), [](Roe<std::vector<uint8_t>>) { return true; },
-      [&](const char* reason) { terminal_reason = reason ? reason : ""; });
+      [&](const ChannelEnd& end) { terminal_reason = end.text; });
 
   ASSERT_TRUE(static_cast<bool>(link.initiator.mux.ResetChannel(*ch1)));
   EXPECT_EQ(terminal_reason, "peer_reset");
   EXPECT_TRUE(session.IsClosed());
   EXPECT_EQ(link.initiator.mux.State(*ch2), ChannelState::Open);
+}
+
+// v8: the closed callback is told a ChannelEnd — the reason to branch on, a peer's RESET code, the log name to write.
+TEST(ChannelMuxTest, TheClosedCallbackIsToldAChannelEnd) {
+  auto link_result = test::AmpTestLink::Create();
+  ASSERT_TRUE(static_cast<bool>(link_result));
+  auto& link = **link_result;
+
+  auto reset = link.initiator.mux.OpenOutbound("/test/chat/1.0.0", ControlJsonChannelPolicy());
+  auto closed = link.initiator.mux.OpenOutbound("/test/chat/1.0.0", ControlJsonChannelPolicy());
+  ASSERT_TRUE(static_cast<bool>(reset));
+  ASSERT_TRUE(static_cast<bool>(closed));
+  std::optional<ChannelEnd> reset_end;
+  std::optional<ChannelEnd> closed_end;
+  ChannelSession reset_session;
+  reset_session.Bind(
+      link.responder.mux, *reset, ControlJsonChannelPolicy(), [](Roe<std::vector<uint8_t>>) { return true; },
+      [&](const ChannelEnd& end) { reset_end = end; });
+  ChannelSession closed_session;
+  closed_session.Bind(
+      link.responder.mux, *closed, ControlJsonChannelPolicy(), [](Roe<std::vector<uint8_t>>) { return true; },
+      [&](const ChannelEnd& end) { closed_end = end; });
+
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.ResetChannel(*reset, 7)));
+  ASSERT_TRUE(reset_end.has_value());
+  EXPECT_EQ(reset_end->reason, ChannelEndReason::PeerReset);
+  EXPECT_EQ(reset_end->reset_code, std::optional<uint32_t>(7));
+  EXPECT_STREQ(reset_end->text, "peer_reset: code 7");
+
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.CloseChannel(*closed)));
+  ASSERT_TRUE(closed_end.has_value());
+  EXPECT_EQ(closed_end->reason, ChannelEndReason::PeerClosed);
+  EXPECT_FALSE(closed_end->reset_code.has_value());
+  EXPECT_STREQ(closed_end->text, "peer_close");
 }
 
 TEST(ChannelSessionTest, ReadOnceClosesAfterFirstFrame) {
@@ -313,7 +348,7 @@ TEST(ChannelSessionTest, ClosedSessionDropsHandlersThatOwnIt) {
       (*holder)->Bind(
           link.responder.mux, *ch, policy,
           [holder](Roe<std::vector<uint8_t>>) { return holder != nullptr; }, // owns the session
-          [holder, &closed_reason](const char* reason) { closed_reason = reason ? reason : ""; });
+          [holder, &closed_reason](const ChannelEnd& end) { closed_reason = end.text; });
     }
     ASSERT_FALSE(watch.expired()) << "the handlers own it while open";
 
@@ -366,11 +401,11 @@ TEST(ChannelSessionTest, AMuxDestroyedWithItsOwnerEndsTheSessionsBoundToIt) {
       (*holder)->Bind(
           link.responder.mux, *owned_ch, ControlJsonChannelPolicy(),
           [holder](Roe<std::vector<uint8_t>>) { return holder != nullptr; }, // owns the session
-          [holder, &closed_called](const char*) { closed_called = true; });
+          [holder, &closed_called](const ChannelEnd&) { closed_called = true; });
     }
     held_elsewhere->Bind(
         link.responder.mux, *held_ch, ControlJsonChannelPolicy(), [](Roe<std::vector<uint8_t>>) { return true; },
-        [&closed_called](const char*) { closed_called = true; });
+        [&closed_called](const ChannelEnd&) { closed_called = true; });
     ASSERT_FALSE(owned_by_handlers.expired());
   } // both muxes go with the link, no DetachAllChannels first
   EXPECT_TRUE(owned_by_handlers.expired()) << "the session its handlers own leaked";
@@ -437,11 +472,11 @@ TEST(ChannelSessionTest, ALinkDropEndsSessionsOnOpeningAndUnrecordedChannelsOnce
   auto on_opening = std::make_shared<ChannelSession>();
   on_opening->Bind(
       *mux, *opening, ControlJsonChannelPolicy(), [](Roe<std::vector<uint8_t>>) { return true; },
-      [&opening_ends](const char* reason) { opening_ends.emplace_back(reason ? reason : ""); });
+      [&opening_ends](const ChannelEnd& end) { opening_ends.emplace_back(end.text); });
   auto unrecorded = std::make_shared<ChannelSession>();
   unrecorded->Bind(
       *mux, kNotOpenedYet, ControlJsonChannelPolicy(), [](Roe<std::vector<uint8_t>>) { return true; },
-      [&unrecorded_ends](const char* reason) { unrecorded_ends.emplace_back(reason ? reason : ""); });
+      [&unrecorded_ends](const ChannelEnd& end) { unrecorded_ends.emplace_back(end.text); });
   ASSERT_EQ(mux->State(kNotOpenedYet), ChannelState::Closed) << "no record: its handlers wait for the OPEN";
 
   auto notices = mux->DetachAllChannels();
@@ -870,7 +905,7 @@ TEST(ChannelMuxTest, SilentChannelIsResetAfterReadTimeout) {
   ChannelSession session;
   session.Bind(
       link.responder.mux, *ch, ReplyChannelPolicy(std::chrono::milliseconds{1000}),
-      [](Roe<std::vector<uint8_t>>) { return true; }, [&](const char* r) { reason = r ? r : ""; });
+      [](Roe<std::vector<uint8_t>>) { return true; }, [&](const ChannelEnd& end) { reason = end.text; });
 
   link.responder.mux.Tick(5000); // arms the clock
   link.responder.mux.Tick(5999);
@@ -896,7 +931,7 @@ TEST(ChannelMuxTest, MessageOverTheReadersLimitResetsTheChannel) {
   ChannelSession session;
   session.Bind(
       link.responder.mux, *ch, small, [&](Roe<std::vector<uint8_t>>) { return delivered = true; },
-      [&](const char* r) { reason = r ? r : ""; });
+      [&](const ChannelEnd& end) { reason = end.text; });
   std::string sender_reason;
   link.initiator.mux.SetTerminalHandler(*ch, [&](uint32_t, const char* r) { sender_reason = r ? r : ""; });
 
@@ -1080,11 +1115,11 @@ TEST(ChannelMuxTest, AnUnknownFrameTypeIsAnsweredWithACodedReset) {
   ChannelSession sender;
   sender.Bind(
       link.initiator.mux, *ch, ControlJsonChannelPolicy(), [](Roe<std::vector<uint8_t>>) { return true; },
-      [&](const char* reason) { sender_reason = reason ? reason : ""; });
+      [&](const ChannelEnd& end) { sender_reason = end.text; });
   ChannelSession reader;
   reader.Bind(
       link.responder.mux, *ch, ControlJsonChannelPolicy(), [](Roe<std::vector<uint8_t>>) { return true; },
-      [&](const char* reason) { reader_reason = reason ? reason : ""; });
+      [&](const ChannelEnd& end) { reader_reason = end.text; });
 
   ASSERT_TRUE(static_cast<bool>(link.initiator.mux.InjectFrameForTest(*ch, UnknownTypeFrame(*ch))));
   EXPECT_EQ(reader_reason, ChannelMux::kUnknownFrameTypeReason);

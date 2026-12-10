@@ -75,6 +75,7 @@ ChannelEnd DescribeChannelEnd(const char* reason) {
   if (!reason) {
     return end;
   }
+  end.text = reason;
   const std::string_view text(reason);
   if (const auto code = ChannelMux::PeerResetCode(reason)) {
     end.reason = ChannelEndReason::PeerReset;

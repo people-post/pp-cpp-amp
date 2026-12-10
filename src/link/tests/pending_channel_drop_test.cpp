@@ -64,7 +64,7 @@ TEST(PendingChannelDropTest, ALinkDropEndsSessionsOnOpeningAndNotYetOpenedChanne
   std::vector<std::string> opening_ends;
   auto on_opening = rt.BindChannel(
       "b", *opening, ControlJsonChannelPolicy(), [](pp::Roe<std::vector<uint8_t>>) { return true; },
-      [&](const char* reason) { opening_ends.emplace_back(reason ? reason : ""); });
+      [&](const pp::amp::ChannelEnd& end) { opening_ends.emplace_back(end.text); });
   ASSERT_NE(on_opening, nullptr);
 
   // Bound to the channel B opens next (A dialed: B's are even), before B opens it.
@@ -73,7 +73,7 @@ TEST(PendingChannelDropTest, ALinkDropEndsSessionsOnOpeningAndNotYetOpenedChanne
   std::vector<std::string> unopened_ends;
   auto unopened = rt.BindChannel(
       *link, kNotOpenedYet, ControlJsonChannelPolicy(), [](pp::Roe<std::vector<uint8_t>>) { return true; },
-      [&](const char* reason) { unopened_ends.emplace_back(reason ? reason : ""); });
+      [&](const pp::amp::ChannelEnd& end) { unopened_ends.emplace_back(end.text); });
   ASSERT_NE(unopened, nullptr);
 
   ASSERT_EQ(rt.RequestDropLink("b"), 1u);

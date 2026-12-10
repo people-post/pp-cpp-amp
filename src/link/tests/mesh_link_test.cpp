@@ -2017,7 +2017,7 @@ TEST(MeshLinkTest, DroppedLinkClosesItsChannelSessions) {
   std::string closed_reason;
   auto session = fixture->mgr_a->BindChannel(
       "bob", *id, ControlJsonChannelPolicy(), [](Roe<std::vector<uint8_t>>) { return true; },
-      [&](const char* reason) { closed_reason = reason ? reason : ""; });
+      [&](const ChannelEnd& end) { closed_reason = end.text; });
   ASSERT_NE(session, nullptr);
 
   const std::string bob_peer_id = fixture->mgr_a->FindLink("bob")->RemotePeerId();

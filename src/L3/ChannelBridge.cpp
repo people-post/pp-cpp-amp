@@ -70,7 +70,7 @@ void ChannelBridge::ArmOneWay(std::shared_ptr<ChannelSession> from, std::shared_
     forwarded->fetch_add(bytes, std::memory_order_relaxed);
     return true;
   });
-  from->SetClosedCallback([finish](const char*) { finish(); });
+  from->SetClosedCallback([finish](const ChannelEnd&) { finish(); });
 }
 
 void ChannelBridge::Stop() {

@@ -217,9 +217,9 @@ TEST(ProtocolPortTest, TheHolderHearsTheEndOfAnOpenedChannel) {
   ASSERT_TRUE(h->runtime_a->RegisterEndpoint("b", h->ma_b));
   auto port = h->runtime_a->Port(kEcho, ControlJsonChannelPolicy());
   auto ended = std::make_shared<bool>(false);
-  const auto opened =
-      Open(*h, *port, "b", 10s,
-           {[](pp::Roe<std::vector<uint8_t>>) { return true; }, [ended](const char*) { *ended = true; }});
+  const auto opened = Open(
+      *h, *port, "b", 10s,
+      {[](pp::Roe<std::vector<uint8_t>>) { return true; }, [ended](const pp::amp::ChannelEnd&) { *ended = true; }});
   ASSERT_TRUE(opened.has_value() && opened->isOk());
   ASSERT_EQ(held->size(), 1u);
   (*held)[0]->Close();
@@ -229,9 +229,9 @@ TEST(ProtocolPortTest, TheHolderHearsTheEndOfAnOpenedChannel) {
   auto never = std::make_shared<bool>(false);
   h->runtime_b->SetRefuseUnhandledOpens(true);
   auto unserved = h->runtime_a->Port("/test/port/unserved/1", ControlJsonChannelPolicy());
-  const auto refused =
-      Open(*h, *unserved, "b", 10s,
-           {[](pp::Roe<std::vector<uint8_t>>) { return true; }, [never](const char*) { *never = true; }});
+  const auto refused = Open(
+      *h, *unserved, "b", 10s,
+      {[](pp::Roe<std::vector<uint8_t>>) { return true; }, [never](const pp::amp::ChannelEnd&) { *never = true; }});
   ASSERT_TRUE(refused.has_value() && !refused->isOk());
   RunUntil(*h, [] { return false; }, 200);
   EXPECT_FALSE(*never);

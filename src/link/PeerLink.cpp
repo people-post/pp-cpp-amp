@@ -101,12 +101,12 @@ void PeerLink::AttachCarrierFrameHandler() {
     HandleCarrierFrame(*frame);
     return true;
   });
-  carrier_->SetClosedCallback([this](const char* reason) {
+  carrier_->SetClosedCallback([this](const ChannelEnd& end) {
     if (phase_ == PeerLinkPhase::Connected) {
       phase_ = PeerLinkPhase::Backoff;
       return;
     }
-    FailAssociation(Failure::Of(Err::CarrierClosed, reason && reason[0] ? reason : "amp carrier closed"));
+    FailAssociation(Failure::Of(Err::CarrierClosed, end.text[0] ? end.text : "amp carrier closed"));
   });
 }
 

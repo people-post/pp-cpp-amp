@@ -56,5 +56,11 @@ TEST(ChannelEndTest, NoReasonOrAnUnknownOneIsOther) {
   EXPECT_EQ(DescribeChannelEnd("peer_reset: code x").reason, ChannelEndReason::Other) << "not a number";
 }
 
+TEST(ChannelEndTest, ItsTextIsTheReasonItself) {
+  EXPECT_STREQ(DescribeChannelEnd(nullptr).text, "") << "never null";
+  EXPECT_STREQ(DescribeChannelEnd("close").text, "close");
+  EXPECT_STREQ(DescribeChannelEnd("a reason from a newer release").text, "a reason from a newer release");
+}
+
 } // namespace
 } // namespace pp::amp
