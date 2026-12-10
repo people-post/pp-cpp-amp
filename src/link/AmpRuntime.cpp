@@ -206,27 +206,35 @@ void AmpRuntime::EnsureAssociation(const DialKey& peer_key, LinkCb on_complete) 
   core_->EnsureAssociation(peer_key, std::move(on_complete));
 }
 
-void AmpRuntime::OpenChannel(const DialKey& peer_key, const std::string& protocol_id, ChannelPolicy policy, ChannelCb on_complete) {
+void AmpRuntime::OpenChannel(const DialKey& peer_key, const std::string& protocol_id, ChannelPolicy policy,
+                             ChannelCb on_complete) {
   core_->OpenChannel(peer_key, protocol_id, std::move(policy), std::move(on_complete));
 }
 
-void AmpRuntime::OpenChannel(LinkHandle link, const std::string& protocol_id, ChannelPolicy policy, ChannelCb on_complete) {
+void AmpRuntime::OpenChannel(LinkHandle link, const std::string& protocol_id, ChannelPolicy policy,
+                             ChannelCb on_complete) {
   core_->OpenChannel(link, protocol_id, std::move(policy), std::move(on_complete));
 }
 
-void AmpRuntime::AwaitChannelOpen(const DialKey& peer_key, uint32_t channel_id, std::chrono::milliseconds remaining, ChannelOpenCb done) {
+void AmpRuntime::AwaitChannelOpen(const DialKey& peer_key, uint32_t channel_id, std::chrono::milliseconds remaining,
+                                  ChannelOpenCb done) {
   core_->AwaitChannelOpen(peer_key, channel_id, remaining, std::move(done));
 }
 
-void AmpRuntime::AwaitChannelOpen(LinkHandle link, uint32_t channel_id, std::chrono::milliseconds remaining, ChannelOpenCb done) {
+void AmpRuntime::AwaitChannelOpen(LinkHandle link, uint32_t channel_id, std::chrono::milliseconds remaining,
+                                  ChannelOpenCb done) {
   core_->AwaitChannelOpen(link, channel_id, remaining, std::move(done));
 }
 
-std::shared_ptr<ChannelSession> AmpRuntime::BindChannel(const DialKey& peer_key, uint32_t channel_id, ChannelPolicy policy, ChannelSession::FrameHandler on_frame, ChannelSession::ClosedCallback on_closed) {
+std::shared_ptr<ChannelSession> AmpRuntime::BindChannel(const DialKey& peer_key, uint32_t channel_id,
+                                                        ChannelPolicy policy, ChannelSession::FrameHandler on_frame,
+                                                        ChannelSession::ClosedCallback on_closed) {
   return core_->BindChannel(peer_key, channel_id, std::move(policy), std::move(on_frame), std::move(on_closed));
 }
 
-std::shared_ptr<ChannelSession> AmpRuntime::BindChannel(LinkHandle link, uint32_t channel_id, ChannelPolicy policy, ChannelSession::FrameHandler on_frame, ChannelSession::ClosedCallback on_closed) {
+std::shared_ptr<ChannelSession> AmpRuntime::BindChannel(LinkHandle link, uint32_t channel_id, ChannelPolicy policy,
+                                                        ChannelSession::FrameHandler on_frame,
+                                                        ChannelSession::ClosedCallback on_closed) {
   return core_->BindChannel(link, channel_id, std::move(policy), std::move(on_frame), std::move(on_closed));
 }
 
@@ -286,7 +294,8 @@ std::vector<LinkSnapshotEx> AmpRuntime::LinksOfPeer(const std::string& peer_id) 
   return core_->LinksOfPeer(peer_id);
 }
 
-void AmpRuntime::VerifyLink(const DialKey& peer_key, std::chrono::milliseconds heard_within, std::function<void(bool alive)> done) {
+void AmpRuntime::VerifyLink(const DialKey& peer_key, std::chrono::milliseconds heard_within,
+                            std::function<void(bool alive)> done) {
   core_->VerifyLink(peer_key, heard_within, std::move(done));
 }
 
@@ -410,11 +419,13 @@ void AmpRuntime::AbortInflightDial(const DialKey& peer_key) {
   core_->AbortInflightDial(peer_key);
 }
 
-void AmpRuntime::BurstDial(const std::vector<std::string>& multiaddrs, std::chrono::milliseconds window, BurstDialCb on_done, BurstDialOptions options) {
+void AmpRuntime::BurstDial(const std::vector<std::string>& multiaddrs, std::chrono::milliseconds window,
+                           BurstDialCb on_done, BurstDialOptions options) {
   core_->BurstDial(multiaddrs, window, std::move(on_done), std::move(options));
 }
 
-void AmpRuntime::EstablishNestedOverCarrier(const DialKey& peer_key, std::shared_ptr<ChannelSession> carrier, bool initiator, LinkCb on_complete) {
+void AmpRuntime::EstablishNestedOverCarrier(const DialKey& peer_key, std::shared_ptr<ChannelSession> carrier,
+                                            bool initiator, LinkCb on_complete) {
   core_->EstablishNestedOverCarrier(peer_key, std::move(carrier), initiator, std::move(on_complete));
 }
 
