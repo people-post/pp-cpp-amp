@@ -280,12 +280,14 @@ public:
   PeerLink* FindConnectedLinkByPeerId(const std::string& peer_id, TransportClass transport);
   PeerLink* FindConnectedInboundLink();
   /**
-   * Peer lookup, as opposed to dial state: the link traffic "to `peer_key`" should use. The key's
-   * own link when Connected; else the best Connected link to the key's peer (ADP, then carrier) —
-   * a dial in flight or backing off under the key does not hide a live link (#235). Null when
-   * nothing to that peer is Connected. OpenChannel, WhenChannelOpen, BindChannel, IsConnected and
-   * GetLinkSnapshot resolve through this; dial state (EnsureAssociation, DropLink, backoff) stays
-   * on the key's own link.
+   * Peer lookup, as opposed to dial state: the link traffic "to `peer_key`" should use — Amp's one
+   * rule for a key (v8; the port's since v7.5). The key's own link when Connected, unless it is
+   * relayed (carrier-backed) while a direct (ADP) link to the same peer is up: then the direct one
+   * (a channel open on the relayed link stays there; a new one goes direct). Else the best Connected
+   * link to the key's peer (ADP, then carrier) — a dial in flight or backing off under the key does
+   * not hide a live link (#235). Null when nothing to that peer is Connected. OpenChannel,
+   * AwaitChannelOpen, BindChannel, ConnectedLinkFor, IsConnected, VerifyLink and GetLinkSnapshot
+   * resolve through this; dial state (EnsureAssociation, DropLink, backoff) stays on the key's own link.
    */
   PeerLink* ResolveConnectedLink(const std::string& peer_key);
   const PeerLink* ResolveConnectedLink(const std::string& peer_key) const;

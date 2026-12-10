@@ -1351,7 +1351,12 @@ std::optional<NestedReliableChannel> OpenNestedReliableChannel(MeshLinkFixture& 
     });
   });
   std::optional<uint32_t> id;
-  f.mgr_a->OpenChannel(nested_key, kNestedReliableProtocol, NestedReliablePolicy(), [&](ChannelRoe ch) {
+  // On the nested link itself: by its key, an open takes the direct link to the same peer (v8).
+  auto* nested_link = FindNestedLink(f, nested_key);
+  if (!nested_link) {
+    return std::nullopt;
+  }
+  f.mgr_a->OpenChannelOnLink(*nested_link, kNestedReliableProtocol, NestedReliablePolicy(), [&](ChannelRoe ch) {
     if (ch.isOk()) {
       id = ch.value();
     }
@@ -1421,7 +1426,10 @@ TEST(MeshLinkTest, ANestedLinkTurnsAwayAReplayedInnerPacket) {
     });
   });
   std::optional<uint32_t> id;
-  fixture->mgr_a->OpenChannel(nested->nested_key, kProtocol, CallMediaChannelPolicy(), [&](ChannelRoe ch) {
+  // On the nested link itself: by its key, an open takes the direct link to the same peer (v8).
+  auto* nested_link = FindNestedLink(*fixture, nested->nested_key);
+  ASSERT_NE(nested_link, nullptr);
+  fixture->mgr_a->OpenChannelOnLink(*nested_link, kProtocol, CallMediaChannelPolicy(), [&](ChannelRoe ch) {
     if (ch.isOk()) {
       id = ch.value();
     }

@@ -356,6 +356,14 @@ public:
   /** Drop the links `peer_key` (a dial key or PeerId) names, telling each peer: how many. Any thread. */
   size_t RequestDropLink(const DialKey& peer_key);
   void EnsureAssociation(const DialKey& peer_key, LinkCb on_complete);
+  /**
+   * Open `protocol_id` to `peer_key` (a dial key or a PeerId): on the Connected link ConnectedLinkFor names if there is
+   * one, else after dialing. The channel's id, or why not; AwaitChannelOpen next. A key's link, for an open, a bind
+   * (BindChannel), a wait (AwaitChannelOpen) or a read (ConnectedLinkFor, GetLinkSnapshot), is Amp's one rule (v8):
+   * the key's own link — but a direct link to the same peer over a relayed (carrier-backed) one under the key: a
+   * channel open while relayed stays where it is, a new one goes direct once a direct link is up — else the peer's
+   * best Connected link (direct, then relayed).
+   */
   void OpenChannel(const DialKey& peer_key, const std::string& protocol_id, ChannelPolicy policy,
                    ChannelCb on_complete);
   /**

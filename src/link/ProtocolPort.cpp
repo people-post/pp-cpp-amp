@@ -280,23 +280,8 @@ void ProtocolPort::OpenWith(const LinkHandle link, const ChannelPolicy& policy, 
 }
 
 std::optional<LinkHandle> ProtocolPort::LinkForOpen(const DialKey& peer) const {
-  const auto link = runtime_.ConnectedLinkFor(peer);
-  if (!link) {
-    return std::nullopt;
-  }
-  // OpenChannel's rule takes the key's own link first — a relayed (nested) one too, while a direct link to the same
-  // peer has since come up (a punch or a dial upgraded the path). A port opens on the direct one then: a channel
-  // already open stays where it is, a new one goes direct (pp-cpp-mesh's lab, L4).
-  const std::string by_key = runtime_.SnapshotByDialKey(peer).peer_id;
-  const auto links = runtime_.LinksOfPeer(by_key.empty() ? peer : by_key);
-  const auto chosen =
-      std::find_if(links.begin(), links.end(), [&](const LinkSnapshotEx& s) { return s.handle == *link; });
-  if (chosen == links.end() || chosen->transport == TransportClass::Adp) {
-    return link;
-  }
-  const auto direct = std::find_if(links.begin(), links.end(),
-                                   [](const LinkSnapshotEx& s) { return s.transport == TransportClass::Adp; });
-  return direct != links.end() ? std::optional<LinkHandle>(direct->handle) : link;
+  // Amp's one rule for a key (v8): OpenChannel's — a direct link to the peer over a relayed one under the key.
+  return runtime_.ConnectedLinkFor(peer);
 }
 
 void ProtocolPort::OpenOnLink(const LinkHandle link, const int64_t deadline_ms, PortHandlers handlers,

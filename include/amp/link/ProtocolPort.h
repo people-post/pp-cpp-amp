@@ -114,8 +114,8 @@ public:
 
   /**
    * Open the protocol to `peer` (a dial key or a PeerId): on a Connected link to the peer if there is one (the one
-   * OpenChannel would use — but a direct link over a relayed one: a channel open while relayed stays put, a new one
-   * goes direct once a direct link is up), else after dialing. The session is bound with `handlers` at once; `done` is told once, on
+   * OpenChannel uses: a direct link over a relayed one — a channel open while relayed stays put, a new one goes direct
+   * once a direct link is up), else after dialing. The session is bound with `handlers` at once; `done` is told once, on
    * the io lane, within `within`: the channel when the peer took it, else why not.
    */
   void Open(const DialKey& peer, std::chrono::milliseconds within, PortHandlers handlers, PortOpenCb done);
@@ -144,10 +144,7 @@ private:
                 PortHandlers handlers, PortOpenCb done);
   void OpenWith(LinkHandle link, const ChannelPolicy& policy, std::chrono::milliseconds within, PortHandlers handlers,
                 PortOpenCb done);
-  /**
-   * The link an open by `peer` uses: OpenChannel's (the key's own Connected link, else the peer's best), except a
-   * relayed one while a direct link to the same peer is up — then the direct one.
-   */
+  /** The link an open by `peer` uses: OpenChannel's (AmpRuntime::ConnectedLinkFor). */
   std::optional<LinkHandle> LinkForOpen(const DialKey& peer) const;
   /** On the lane: open on `link` and wait for the peer until `deadline_ms` (Amp clock). */
   void OpenOnLink(LinkHandle link, int64_t deadline_ms, PortHandlers handlers, const std::shared_ptr<Attempt>& attempt);

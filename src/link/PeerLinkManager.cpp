@@ -294,7 +294,19 @@ const PeerLink* PeerLinkManager::ResolveConnectedLink(const std::string& peer_ke
   }
   if (const auto* occupant = table_.FindByDialKey(peer_key);
       occupant && occupant->Phase() == PeerLinkPhase::Connected) {
-    return occupant;
+    if (!occupant->IsCarrierBacked()) {
+      return occupant;
+    }
+    // Relayed under the key: a direct link to the same peer that has since come up (a punch, a dial) takes new
+    // traffic (pp-cpp-mesh's lab, L4). One rule for every open, bind and read by key (v8; the port's since v7.5).
+    const PeerLink* direct = nullptr;
+    table_.ForEach([&](const PeerLink& link) {
+      if (!direct && link.Phase() == PeerLinkPhase::Connected && !link.IsCarrierBacked() &&
+          !occupant->RemotePeerId().empty() && link.RemotePeerId() == occupant->RemotePeerId()) {
+        direct = &link;
+      }
+    });
+    return direct ? direct : occupant;
   }
   const std::string peer_id = PeerIdForKeyLocked(peer_key);
   const PeerLink* adp = nullptr;
@@ -1047,7 +1059,8 @@ void PeerLinkManager::OpenChannelOnLink(const LinkHandle link, const std::string
 void PeerLinkManager::OpenChannel(const std::string& peer_key, const std::string& protocol_id, ChannelPolicy policy,
                                   ChannelCb on_complete) {
   std::lock_guard lock(strand_mu_);
-  // Any Connected link to the peer carries the channel; only with none up do we dial (#235).
+  // Any Connected link to the peer carries the channel, by Amp's one rule for a key (ResolveConnectedLink: a direct
+  // link over a relayed one); only with none up do we dial (#235).
   if (auto* live = ResolveConnectedLink(peer_key)) {
     OpenChannelOnLink(*live, protocol_id, std::move(policy), std::move(on_complete));
     return;
