@@ -7,6 +7,7 @@
 #include "amp/L3/ChannelPolicy.h"
 #include "amp/L3/ChannelSession.h"
 #include "amp/L3/TrafficCounters.h"
+#include "amp/L3/UplinkPacer.h"
 #include "amp/L2/Types.h"
 #include "amp/link/CodedFailure.h"
 #include "amp/link/DialBook.h"
@@ -316,6 +317,9 @@ public:
   PeerLinkBudgetStats BudgetStats() const;
   /** Every link's sends by traffic class since start (pp-specs traffic-classes TC012). Any thread. */
   TrafficStats TrafficStatsSnapshot() const { return traffic_counters_->Snapshot(); }
+  /** The uplink's rate, bytes per second (0: none). Io lane. */
+  void SetUplinkRate(uint64_t bytes_per_s);
+  uint64_t UplinkRate() const { return uplink_.Rate(); }
   /** Open L3 channels across every link, by protocol id (aggregate; io-thread or under the io lock). */
   std::unordered_map<std::string, size_t> CountOpenChannelsByProtocol() const;
   /**
@@ -452,6 +456,8 @@ private:
   MshIdentity local_identity_;
   std::string local_peer_id_;
   DialBook book_;
+  /** The device's uplink every link's mux shares (declared before the links: it outlives their muxes). */
+  UplinkPacer uplink_;
   LinkTable table_;
   std::vector<std::string> local_listen_multiaddrs_;
   std::vector<std::string> advertised_protocols_;

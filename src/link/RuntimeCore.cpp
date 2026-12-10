@@ -1109,6 +1109,10 @@ PeerLinkBudgetStats RuntimeCore::BudgetStats() const {
   return links_.BudgetStats();
 }
 
+void RuntimeCore::SetUplinkRate(const uint64_t bytes_per_s) {
+  PostToIo([this, bytes_per_s] { links_.SetUplinkRate(bytes_per_s); });
+}
+
 TrafficStats RuntimeCore::TrafficStatsSnapshot() const {
   return links_.TrafficStatsSnapshot();
 }

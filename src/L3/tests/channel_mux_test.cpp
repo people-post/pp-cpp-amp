@@ -2,6 +2,7 @@
 #include "amp/L3/ChannelPolicy.h"
 #include "amp/L3/ChannelSession.h"
 #include "amp/L3/ChannelSessionAccess.h"
+#include "amp/L3/UplinkPacer.h"
 #include "amp_test_link.h"
 
 #include <gtest/gtest.h>
@@ -879,6 +880,47 @@ TEST(ChannelMuxTest, RefusalsOfAFullQueueAreCounted) {
   transport.Attach(link);
   EXPECT_FALSE(link.initiator.mux.SendData(*file, std::vector<uint8_t>(10 * 900, 1)).isOk());
   EXPECT_EQ(link.initiator.mux.Counters().Snapshot().Of(TrafficClass::ForegroundTransfer).refused, 1u);
+}
+
+// pp-specs traffic-classes phase 2: past the device's uplink rate, frames wait in the mux — best-effort ones too — and
+// go as the pacer allows, a control reply before video queued earlier; video past its deadline is dropped and counted.
+TEST(ChannelMuxTest, PastTheUplinkFramesWaitAndGoByClass) {
+  auto link_result = test::AmpTestLink::Create();
+  ASSERT_TRUE(static_cast<bool>(link_result));
+  auto& link = **link_result;
+  int64_t now = 0;
+  link.initiator.mux.SetClock([&now] { return now; });
+  UplinkPacer pacer;
+  pacer.SetRate(100'000, 0); // 100 kB/s
+  link.initiator.mux.SetUplink(&pacer);
+  auto media = link.initiator.mux.OpenOutbound("/test/call-media/1.0.0", TestRealtimePolicy());
+  auto chat = link.initiator.mux.OpenOutbound("/test/chat/1.0.0", ControlJsonChannelPolicy());
+  ASSERT_TRUE(static_cast<bool>(media) && static_cast<bool>(chat));
+  std::vector<std::string> arrivals;
+  link.responder.mux.SetDataHandler(*media, [&](uint32_t, std::vector<uint8_t>) { arrivals.push_back("video"); });
+  link.responder.mux.SetDataHandler(*chat, [&](uint32_t, std::vector<uint8_t>) { arrivals.push_back("reply"); });
+  pacer.Charge(10'000); // the burst (a tenth of a second's) spent
+  for (int i = 0; i < 3; ++i) {
+    ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*media, std::vector<uint8_t>(1000, 1))));
+  }
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*chat, {'o', 'k'})));
+  EXPECT_TRUE(arrivals.empty()) << "all wait for the uplink";
+  EXPECT_EQ(link.initiator.mux.QueuedFrameCount(), 4u);
+  EXPECT_EQ(pacer.Waiters(), 1u);
+  now = 15; // 1.5 kB refilled: the reply and two video frames (the last may overdraw by one frame)
+  (void)pacer.Release(now);
+  ASSERT_GE(arrivals.size(), 2u);
+  EXPECT_EQ(arrivals.front(), "reply") << "control before video queued earlier";
+  now = 1'000; // the last video frame is long past its deadline
+  (void)pacer.Release(now);
+  const TrafficStats stats = link.initiator.mux.Counters().Snapshot();
+  EXPECT_EQ(stats.Of(TrafficClass::LiveVideo).frames + stats.Of(TrafficClass::LiveVideo).deadline_drops, 4u)
+      << "its OPEN and three frames: each sent or dropped";
+  EXPECT_GE(stats.Of(TrafficClass::LiveVideo).deadline_drops, 1u);
+  EXPECT_EQ(link.initiator.mux.QueuedFrameCount(), 0u);
+  pacer.SetRate(0, now);
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*media, std::vector<uint8_t>(1000, 1))));
+  EXPECT_EQ(arrivals.back(), "video") << "no limit: at once";
 }
 
 TEST(ChannelMuxTest, BestEffortFramesNeverQueue) {

@@ -127,6 +127,10 @@ void AmpRuntime::PostToIo(IoTask task, const TrafficTier tier) {
   core_->PostToIo(std::move(task), tier);
 }
 
+void AmpRuntime::SetUplinkRate(const uint64_t bytes_per_s) {
+  core_->SetUplinkRate(bytes_per_s);
+}
+
 std::shared_ptr<SerialExecutor> AmpRuntime::IoExecutor() const {
   return core_->IoExecutor();
 }

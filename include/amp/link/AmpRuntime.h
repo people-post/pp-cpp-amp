@@ -246,6 +246,13 @@ public:
   void PostToIo(IoTask task, TrafficTier tier);
 
   /**
+   * The device's uplink, bytes per second, shared by every link (PeerLinkConfig::uplink_bytes_per_s; pp-specs
+   * traffic-classes phase 2): past it frames wait and go by class across links, and best-effort ones past their
+   * deadline are dropped. 0: no limit. Any thread: applied on the io lane.
+   */
+  void SetUplinkRate(uint64_t bytes_per_s);
+
+  /**
    * This runtime's io lane as a SerialExecutor, for code that runs on it without driving it (a
    * library's control logic, a guest's servers) and for tests to swap for a manual one:
    * - Post = PostToIo; PostAfter / CancelTimer = Amp-clock timers (PostAfter / CancelTimer).
