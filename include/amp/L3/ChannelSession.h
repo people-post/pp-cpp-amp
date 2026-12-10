@@ -26,7 +26,7 @@ struct ChannelSessionAccess;
  * A host gets one bound: from AmpRuntime::BindChannel, or from a port (ProtocolPort's Serve and Open). Binding it to a
  * mux is Amp's own plumbing (v8: private).
  *
- * Ownership (repo OWNERSHIP.md; mesh A027): durable owner is the L4 parent slot;
+ * Ownership (docs/OWNERSHIP.md; A027): durable owner is the L4 parent slot;
  * prefer `std::shared_ptr` so a bound session is pinned across mux dispatch. Callbacks request
  * close; parent destroys / unbinds.
  */

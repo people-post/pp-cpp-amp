@@ -1,7 +1,7 @@
 #include "amp/link/AmpGuest.h"
 #include "amp/link/IoLaneMutex.h"
 #include "amp/link/RuntimeAccess.h"
-#include "support/mesh_test_harness.h"
+#include "support/amp_test_harness.h"
 
 #include <gtest/gtest.h>
 #include <sodium.h>
@@ -18,7 +18,7 @@
 
 // The link-state reads any thread may make (v7.7.1) — IsConnected, IsConnectedToPeerId, IsReachable, GetLinkSnapshot,
 // SnapshotByDialKey, SnapshotByPeerId, ConnectedLinkFor, LinksOfPeer, PreferredMultiaddr, CountLinks, SnapshotOf (v7.8),
-// and the guest's — are safe off the lane and do not wait for its turn (pp-browser #816): published, they read the views; between
+// and the guest's — are safe off the lane and do not wait for its turn: published, they read the views; between
 // turns, the table, under a lock taken without a wait. Run under TSan, the first test is the race check.
 
 namespace amp_test {
@@ -31,21 +31,21 @@ using pp::amp::LinkRoe;
 using pp::amp::PeerLinkPhase;
 using std::chrono::milliseconds;
 
-std::unique_ptr<AmpMeshHarness> Harness() {
+std::unique_ptr<AmpTestHarness> Harness() {
   EXPECT_GE(sodium_init(), 0);
-  auto created = AmpMeshHarness::Create();
+  auto created = AmpTestHarness::Create();
   EXPECT_TRUE(created.isOk());
   return std::move(created.value());
 }
 
 /** One turn of each side, then the Amp clock on by `ms`. */
-void Turn(AmpMeshHarness& h, const int64_t ms = 5) {
+void Turn(AmpTestHarness& h, const int64_t ms = 5) {
   (void)h.runtime_a->Drive();
   (void)h.runtime_b->Drive();
   h.clock->Advance(ms);
 }
 
-bool Associate(AmpMeshHarness& h) {
+bool Associate(AmpTestHarness& h) {
   bool done = false;
   bool ok = false;
   h.runtime_a->EnsureAssociation("b", [&](LinkRoe r) {

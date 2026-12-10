@@ -1,5 +1,5 @@
 #include "amp/link/IoLaneMutex.h"
-#include "support/mesh_test_harness.h"
+#include "support/amp_test_harness.h"
 
 #include <gtest/gtest.h>
 #include <sodium.h>
@@ -11,7 +11,7 @@
 #include <thread>
 #include <vector>
 
-// The off-lane report (pp-browser #816, step 5): a host is told each time a thread that drives no lane takes the io
+// The off-lane report: a host is told each time a thread that drives no lane takes the io
 // lock outside a setup call, with WithIoLock's caller, so it can see what still waits for the lane's turn.
 
 namespace amp_test {
@@ -19,9 +19,9 @@ namespace {
 
 using pp::amp::IoLaneMutex;
 
-std::unique_ptr<AmpMeshHarness> Harness() {
+std::unique_ptr<AmpTestHarness> Harness() {
   EXPECT_GE(sodium_init(), 0);
-  auto created = AmpMeshHarness::Create();
+  auto created = AmpTestHarness::Create();
   EXPECT_TRUE(created.isOk());
   return std::move(created.value());
 }

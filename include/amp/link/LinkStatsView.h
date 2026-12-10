@@ -15,8 +15,8 @@ namespace pp::amp {
 /**
  * Each link's connection stats and snapshot as the io lane last published them (AmpRuntime::PublishLinkState turns it
  * on): for a thread that reads them often and must not wait for the lane — a call's counters and hop health after every
- * task of its owner (pp-browser #816). Rebuilt at each link walk, without a change check or listeners (the stats move
- * all the time), so at most a housekeeping interval old while the lane is active. Immutable once published.
+ * task of its owner. Rebuilt at each link walk, without a change check or listeners (the stats move all the time), so
+ * at most a housekeeping interval old while the lane is active. Immutable once published.
  */
 struct LinkStatsView {
   struct Link {

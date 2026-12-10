@@ -1,8 +1,8 @@
-"""The labs' network shapes (pp-cpp-amp tools/lab; pp-cpp-mesh's lab imports it): namespaces, bridges, NAT routers,
+"""The labs' network shapes (pp-cpp-amp tools/lab; a host's lab may import it): namespaces, bridges, NAT routers,
 core routers, netem — built inside the lab's privileged container — and the scenario runner. A repository's lab is
 its node and its scenarios: `run(SCENARIOS, node_class)`.
 
-The "internet" has public-looking addresses (11.0.0.0/16: public to the mesh and Amp; they never leave the container).
+The "internet" has public-looking addresses (11.0.0.0/16: public to Amp and its hosts; they never leave the container).
 A flat one is a bridge on 11.0.0.0/24; a routed one puts two core routers between two edges, as the real one has hops
 between two homes — what a NAT primer needs to die on before the peer's NAT. A LAN is a bridge behind a router
 namespace doing NAT with nftables: cone (Linux's masquerade keeps the port: the same mapping for every destination)

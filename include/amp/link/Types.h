@@ -79,10 +79,10 @@ struct PeerLinkSnapshot {
 };
 
 /**
- * What a stranger or a peer may make this node do (docs/HOST_API.md "Budgets"; docs/TUNING.md). On by default since
- * v8, at pp-cpp-mesh's desktop preset: a host overrides them (the mesh's roles do — a phone, a serving node), and 0 turns
- * one off (Off() turns them all off). What each refused is in AmpRuntime::BudgetStats. (The layers' own PreSessionBudget
- * and OpenBudget are off when made bare; these are what a node gets.)
+ * What a stranger or a peer may make this node do (docs/HOST_API.md "Budgets"; docs/TUNING.md). On by default since v8,
+ * at a desktop's preset: a host overrides them (by its role — a phone, a serving node), and 0 turns one off (Off()
+ * turns them all off). What each refused is in AmpRuntime::BudgetStats. (The layers' own PreSessionBudget and
+ * OpenBudget are off when made bare; these are what a node gets.)
  */
 struct PeerLinkBudgets {
   /** A-ADV-01: strangers' datagrams before any handshake, per source and per association. */
@@ -133,7 +133,7 @@ enum class LinkErr : int32_t {
   TransportFailed,
   DualDialLost,
   ChannelOpenFailed,
-  /** The peer speaks another wire version (its version negotiation reply, N032). */
+  /** The peer speaks another wire version (its version negotiation reply). */
   VersionMismatch,
   Generic,
 };
@@ -176,7 +176,7 @@ struct PeerLinkConfig {
   size_t max_concurrent_dials = 6;
   std::chrono::milliseconds dial_timeout{8000};
   /**
-   * Per-candidate handshake budget when DialBook has further fallbacks (B15/B28), while the candidate
+   * Per-candidate handshake budget when DialBook has further fallbacks, while the candidate
    * has not answered; one that answers keeps dial_timeout.
    */
   std::chrono::milliseconds dial_attempt_timeout{800};

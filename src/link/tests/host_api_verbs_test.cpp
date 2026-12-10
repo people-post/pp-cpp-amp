@@ -1,7 +1,7 @@
 #include "amp/L3/ChannelPolicy.h"
 #include "amp/link/AmpRuntime.h"
 #include "amp/link/Types.h"
-#include "support/mesh_test_harness.h"
+#include "support/amp_test_harness.h"
 
 #include <gtest/gtest.h>
 #include <sodium.h>
@@ -12,10 +12,10 @@
 #include <string>
 #include <vector>
 
-// Step 3e's verbs (docs/HOST_API.md): what pp-cpp-mesh reached past the surface for — a mux, a PeerLink, the
+// Step 3e's verbs (docs/HOST_API.md): what a host reached past the surface for — a mux, a PeerLink, the
 // Endpoint — asked of AmpRuntime and ChannelSession alone.
 
-// v8: the class itself is AmpRuntime, so a host may forward-declare it (pp-cpp-mesh's MeshPorts.h does).
+// v8: the class itself is AmpRuntime, so a host may forward-declare it.
 namespace pp::amp {
 class AmpRuntime;
 } // namespace pp::amp
@@ -34,15 +34,15 @@ using pp::amp::LinkHandle;
 
 constexpr const char* kServed = "/test/host-verbs/served/1";
 
-std::unique_ptr<AmpMeshHarness> Harness() {
+std::unique_ptr<AmpTestHarness> Harness() {
   EXPECT_GE(sodium_init(), 0);
-  auto created = AmpMeshHarness::Create();
+  auto created = AmpTestHarness::Create();
   EXPECT_TRUE(created.isOk());
   return std::move(created.value());
 }
 
 /** Drive A (and B unless `b_silent`), moving the virtual clock 10 ms a round, until `done` or `budget_ms`. */
-void RunUntil(AmpMeshHarness& h, const std::function<bool()>& done, const int64_t budget_ms = 9000,
+void RunUntil(AmpTestHarness& h, const std::function<bool()>& done, const int64_t budget_ms = 9000,
               const bool b_silent = false) {
   for (int64_t t = 0; t < budget_ms && !done(); t += 10) {
     h.runtime_a->Drive();
@@ -53,7 +53,7 @@ void RunUntil(AmpMeshHarness& h, const std::function<bool()>& done, const int64_
   }
 }
 
-LinkHandle Connect(AmpMeshHarness& h) {
+LinkHandle Connect(AmpTestHarness& h) {
   h.runtime_b->SetProtocolHandler(kServed, [](LinkHandle, const std::string&, uint32_t) {});
   EXPECT_TRUE(h.runtime_a->RegisterEndpoint("b", h.ma_b));
   auto ok = std::make_shared<std::optional<bool>>();
@@ -66,16 +66,16 @@ LinkHandle Connect(AmpMeshHarness& h) {
 }
 
 /** Open `protocol` on `link` and wait until the peer took it. */
-uint32_t OpenAndAwait(AmpMeshHarness& h, const LinkHandle link, const std::string& protocol);
+uint32_t OpenAndAwait(AmpTestHarness& h, const LinkHandle link, const std::string& protocol);
 
-std::optional<ChannelRoe> OpenOn(AmpMeshHarness& h, const LinkHandle link, const std::string& protocol) {
+std::optional<ChannelRoe> OpenOn(AmpTestHarness& h, const LinkHandle link, const std::string& protocol) {
   auto result = std::make_shared<std::optional<ChannelRoe>>();
   h.runtime_a->OpenChannel(link, protocol, ControlJsonChannelPolicy(), [result](ChannelRoe r) { *result = r; });
   RunUntil(h, [&] { return result->has_value(); });
   return *result;
 }
 
-uint32_t OpenAndAwait(AmpMeshHarness& h, const LinkHandle link, const std::string& protocol) {
+uint32_t OpenAndAwait(AmpTestHarness& h, const LinkHandle link, const std::string& protocol) {
   const auto opened = OpenOn(h, link, protocol);
   EXPECT_TRUE(opened.has_value() && opened->isOk());
   if (!opened.has_value() || !opened->isOk()) {
@@ -151,7 +151,7 @@ TEST(HostApiVerbsTest, VerifyLinkSaysAliveForALiveLinkAndNotForNone) {
   EXPECT_EQ(*none, std::optional<bool>(false));
 }
 
-// A rendezvous park waits on it (pp-cpp-mesh): told the peer's PeerId once its link is Connected; not after removal.
+// A host's rendezvous park waits on it: told the peer's PeerId once its link is Connected; not after removal.
 TEST(HostApiVerbsTest, APeerConnectedListenerHearsThePeerUntilRemoved) {
   auto h = Harness();
   auto heard = std::make_shared<std::vector<std::string>>();
@@ -181,7 +181,7 @@ TEST(HostApiVerbsTest, APrimerGoesOutWithItsTtl) {
 }
 
 // A burst with options (v7.3): its primers go at once, its burst after the hold, and a link to the peer that lands
-// meanwhile — here an ordinary dial — counts as punched: the way through the NATs is the punch's (the mesh's lab, L2).
+// meanwhile — here an ordinary dial — counts as punched: the way through the NATs is the punch's (a host's NAT lab).
 TEST(HostApiVerbsTest, ABurstWithOptionsPrimesHoldsAndALinkLandingMeanwhileIsPunched) {
   auto h = Harness();
   ASSERT_TRUE(h->runtime_a->RegisterEndpoint("b", h->ma_b));

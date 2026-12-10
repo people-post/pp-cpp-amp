@@ -1,4 +1,4 @@
-#include "support/mesh_test_harness.h"
+#include "support/amp_test_harness.h"
 
 #include <gtest/gtest.h>
 
@@ -10,8 +10,8 @@
 
 namespace {
 
-std::unique_ptr<amp_test::AmpMeshHarness> harness() {
-  auto created = amp_test::AmpMeshHarness::Create();
+std::unique_ptr<amp_test::AmpTestHarness> harness() {
+  auto created = amp_test::AmpTestHarness::Create();
   EXPECT_TRUE(created.isOk());
   return std::move(created.value());
 }

@@ -6,8 +6,8 @@ namespace pp::amp {
 
 /**
  * Shared AMP channel I/O budgets (frame sizes, channel count).
- * Formerly `Libp2pExecutorLimits` under `base/p2p` — kept in mesh so L3 does not
- * depend on product p2p (pp-cpp-amp extract readiness).
+ * Formerly `Libp2pExecutorLimits` under `base/p2p` — kept with Amp so L3 does not
+ * depend on a host's p2p code.
  */
 struct AmpChannelLimits {
   /** Control-plane JSON (dial-back, circuit-relay RPC). */

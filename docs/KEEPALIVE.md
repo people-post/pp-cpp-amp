@@ -43,20 +43,20 @@ On receipt: record the peer cadence; if echo is requested, reply at once with a 
 A link keeps the **highest** of three sources (the first two since v3.5.0):
 
 - **The product mark** — `MarkWarm` / `MarkHot` / `ClearWarm`, one slot per link (last write wins).
-- **Its open channels** — `ChannelPolicy::keepalive`: while a channel asking for a tier is open (or opening) on the link, at either end that bound it, the link keeps at least that tier; it goes when the channel closes. A link kept up because of what rides it says so by the channel (a call's paths: pp-cpp-mesh `CallMediaControlChannelPolicy`, on every path of a call — call-path-resilience K008), so links shared by several features (chat warms a peer, a call rides the same link) never undo each other: a call ending leaves chat's warm mark, and `ClearWarm` leaves an open channel's tier.
+- **Its open channels** — `ChannelPolicy::keepalive`: while a channel asking for a tier is open (or opening) on the link, at either end that bound it, the link keeps at least that tier; it goes when the channel closes. A link kept up because of what rides it says so by the channel (a call's paths: a host's call-control policy, on every path of a call), so links shared by several features (chat warms a peer, a call rides the same link) never undo each other: a call ending leaves chat's warm mark, and `ClearWarm` leaves an open channel's tier.
 
 - **The links it carries** — a nested (carrier-backed) link sends no keepalives of its own, so its tier (its mark and
   its channels) goes to the link whose mux carries it, recomputed every sweep (`PeerLink::CarriedKeepaliveTier`). A
   peer reached through a relay that chat warms keeps the relay link warm, a call through it keeps it hot. Before,
   the relay link fell to the cold window as soon as the call's media stopped (or the park on that relay lapsed),
-  died 5 s later, and took the carrier with it, so the next call to the same peer started cold (pp-browser #577).
+  died 5 s later, and took the carrier with it, so the next call to the same peer started cold.
 
 - **Any** Connected ADP link with a warm/hot tier sends scheduled keepalives — inbound too.
-- Warm/hot links are **not** exempt from eviction: with echoes, silence past the window means dead (reason `connection-dead` in `LinkEvent`). A closed Connection is evicted immediately (B25).
+- Warm/hot links are **not** exempt from eviction: with echoes, silence past the window means dead (reason `connection-dead` in `LinkEvent`). A closed Connection is evicted immediately.
 - `ClearWarm` — and the last channel asking for a tier closing — sends a stop notice (cadence 0, no echo) so both ends return to the cold window, unless the other source still keeps the link up.
 - `PeerLinkManager::Tick` sends due keepalives **before** eviction, so a freshly warmed link announces its cadence before it is judged against the cold window.
 
-Configure cadences via `PeerLinkConfig::keepalive_hot_interval` / `keepalive_warm_interval`; products choose tiers (pp-dude: call-path-resilience K008).
+Configure cadences via `PeerLinkConfig::keepalive_hot_interval` / `keepalive_warm_interval`; products choose tiers.
 
 ## Network change
 
@@ -67,7 +67,7 @@ A link's liveness window can be long (5/2 × a 20 s hot cadence = 50 s), and a l
 - Dial backoffs are cleared: a peer that failed from the old network may be reachable from the new one.
 - Nested (carrier-backed) links are not probed; they live and die with their carrier.
 
-Tests: `MeshLinkTest.NetworkChangeEvictsASilentLinkWithinTheGrace`, `NetworkChangeKeepsALinkThatAnswers`, `NetworkChangeResendsALostProbe`.
+Tests: `PeerLinkTest.NetworkChangeEvictsASilentLinkWithinTheGrace`, `NetworkChangeKeepsALinkThatAnswers`, `NetworkChangeResendsALostProbe`.
 
 ## Verifying one link
 
@@ -79,7 +79,7 @@ answers `done(true)`, silence for `network_change_grace` evicts it with reason *
 and answers `done(false)` (as does any other drop meanwhile, or no Connected link to begin with).
 Carrier-backed links answer `true` — their carrier lane judges them.
 
-Tests: `MeshLinkTest.VerifyLinkEvictsASilentLinkAndSaysSo`, `VerifyLinkKeepsALinkThatAnswers`.
+Tests: `PeerLinkTest.VerifyLinkEvictsASilentLinkAndSaysSo`, `VerifyLinkKeepsALinkThatAnswers`.
 
 ## Integration
 

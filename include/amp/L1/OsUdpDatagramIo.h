@@ -48,7 +48,7 @@ public:
    * pending that reading does not clear) is left out of the poll for a while (50 ms, doubling to 1 s) and RecvBatch
    * says so once. A wake handle that hangs up or fails (its write end closed) is replaced. A poll that fails waits
    * out the timeout instead. Before, each of these returned at once, the read found nothing, and a driver waiting
-   * here spun at 100 % of a core (pp-browser #596).
+   * here spun at 100 % of a core.
    */
   bool WaitReadable(std::chrono::milliseconds timeout) override;
   void WakeWaiter() override;

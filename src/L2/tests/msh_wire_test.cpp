@@ -101,7 +101,7 @@ TEST(MshWireTest, RejectUnsupportedHelloVersion) {
   EXPECT_FALSE(static_cast<bool>(MshMessages::DecodeHello(MshMessageType::ClientHello, *wire)));
 }
 
-// Release compatibility U4: a hello of another MSH version fails with a code of its own (the handshake reports a
+// Release compatibility: a hello of another MSH version fails with a code of its own (the handshake reports a
 // version mismatch, not a broken peer), and its version can be read before anything else in it.
 TEST(MshWireTest, AnotherHelloVersionFailsWithItsOwnCode) {
   auto wire = MshMessages::EncodeHello(MshMessageType::ServerHello, MakeHello());

@@ -26,7 +26,7 @@ inline constexpr int64_t kDefaultFragAssemblyTimeoutMs = 30'000;
 inline constexpr int64_t kLossyFragAssemblyTimeoutMs = 1'000;
 
 /**
- * Frame types. Rules for a type added later (release compatibility T9):
+ * Frame types. Rules for a type added later (STACK.md § Release compatibility):
  * - A reader that does not know the type answers it with a RESET of its channel, code
  *   ChannelMux::kResetCodeUnknownFrameType (on channel 0, the link's own channel, it drops it instead). A v6.0.0
  *   reader drops it silently. So a new type is either optional (safe to lose) or used only once the peer's offer

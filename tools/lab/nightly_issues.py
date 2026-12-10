@@ -22,7 +22,7 @@ def main():
     with open(summary_path) as f:
         summary = json.load(f)
     run_url = os.environ.get("RUN_URL", "")
-    # A scenario fails when any of its runs did ("L2#3" is L2's third run).
+    # A scenario fails when any of its runs did ("A3#3" is A3's third run).
     scenarios = {}
     for run, result in summary.items():
         name = run.split("#")[0]

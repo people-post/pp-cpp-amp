@@ -494,7 +494,7 @@ PeerLink::LinkRoe PeerLink::SendCarrierWire(std::vector<uint8_t> payload) {
 void PeerLink::OnHandshakeComplete(Roe<MshAdpEstablished> established) {
   if (!established) {
     if (established.error().code == MshAdpHandshake::kErrUnsupportedVersion) {
-      // The peer's hello names another MSH version: an update, not a broken peer (U4 / U5).
+      // The peer's hello names another MSH version: an update, not a broken peer.
       std::vector<uint8_t> theirs;
       if (handshake_) {
         if (const auto version = handshake_->RemoteHelloVersion()) {

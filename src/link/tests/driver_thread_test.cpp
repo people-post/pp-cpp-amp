@@ -9,13 +9,13 @@
 #include <mutex>
 #include <thread>
 
-// The driver's thread (AmpDriver's): from pp-cpp-mesh's EndpointPumpThreadTest, moved down with it (CR031 step 3e).
+// The driver's thread (AmpDriver's): from a host's pump thread tests, moved down with it (step 3e).
 
 namespace pp::amp {
 namespace {
 
 // A tick that says more is waiting is followed by the next at once, not after the interval: a fixed nap after every
-// tick capped what a node could take in, and the kernel dropped the rest (pp-dude stress lab, 2026-11-06).
+// tick capped what a node could take in, and the kernel dropped the rest (a stress lab, 2026-11-06).
 TEST(DriverThreadTest, AFullDrainIsFollowedAtOnce) {
   std::atomic<int> ticks{0};
   DriverThread pump;
@@ -127,8 +127,8 @@ int TicksAfter(const FakeTicks& fake, const std::chrono::milliseconds span) {
   return fake.ticks.load() - before;
 }
 
-// An idle pump waits until the tick's next deadline, not 5 ms: an idle phone woke 200 times a second for nothing
-// (pp-browser #596). Nothing due: the cap.
+// An idle pump waits until the tick's next deadline, not 5 ms: an idle phone woke 200 times a second for nothing.
+// Nothing due: the cap.
 TEST(DriverThreadTest, AnIdlePumpWaitsUntilTheNextDeadline) {
   FakeTicks fake;
   std::atomic<int64_t> asked_ms{0};
@@ -196,7 +196,7 @@ TEST(DriverThreadTest, AWakeEndsTheWaitAtOnce) {
 }
 
 // A wait that ends at once for nothing (a socket "ready" for ever with nothing to read) followed by a tick that reads
-// nothing is not repeated: the pump stops polling for a while and waits plainly. It spun at 100 % of a core (#596).
+// nothing is not repeated: the pump stops polling for a while and waits plainly. It spun at 100 % of a core.
 TEST(DriverThreadTest, AWaitThatEndsAtOnceForNothingDoesNotSpin) {
   FakeTicks fake;
   fake.next_due_ms.store(100);

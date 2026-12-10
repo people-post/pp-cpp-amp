@@ -50,7 +50,7 @@ protected:
   void SetUp() override { ASSERT_GE(sodium_init(), 0); }
 };
 
-// N032: the layout every wire version keeps — marker, a 16 B echo, the count, the versions.
+// The layout every wire version keeps — marker, a 16 B echo, the count, the versions.
 TEST_F(VersionNegotiationTest, GoldenLayoutAndRoundTrip) {
   const auto received = Foreign(3, 40);
   const uint8_t versions[] = {2};

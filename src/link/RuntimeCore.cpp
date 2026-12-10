@@ -74,7 +74,7 @@ public:
     if (!task) {
       return;
     }
-    // A lifecycle edge (a library's start or stop, its wiring): a setup call, so not an off-lane wait (#816 step 5).
+    // A lifecycle edge (a library's start or stop, its wiring): a setup call, so not an off-lane wait.
     IoLaneMutex::SetupScope setup;
     bool ran = false;
     with_runtime_([&](RuntimeCore& runtime) {
@@ -158,13 +158,13 @@ RuntimeCore::~RuntimeCore() {
 }
 
 void RuntimeCore::Start() {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(io_mu_);
   started_ = true;
 }
 
 void RuntimeCore::Stop() {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(io_mu_);
   // Tell every peer before going quiet: a silent stop left each one holding our link until its
   // alive timeout — enough short-lived clients filled a server's max_links and it refused new peers.
@@ -250,14 +250,14 @@ bool RuntimeCore::OnDriverThread() const {
 }
 
 void RuntimeCore::SetHousekeepingInterval(const std::chrono::milliseconds interval) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(io_mu_);
   housekeeping_interval_ms_ = std::max<int64_t>(0, interval.count());
   housekeeping_interval_mirror_ms_.store(housekeeping_interval_ms_, std::memory_order_relaxed);
 }
 
 void RuntimeCore::SetWakeHandler(std::function<void()> wake) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(io_mu_);
   {
     std::lock_guard posts(post_mu_);
@@ -653,7 +653,7 @@ DriveResult RuntimeCore::DriveLocked() {
 
 void RuntimeCore::SetSlowTurnReporter(const std::chrono::milliseconds threshold,
                                       std::function<void(const SlowTurn&)> report) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(io_mu_);
   slow_threshold_ = threshold;
   slow_report_ = std::move(report);
@@ -661,7 +661,7 @@ void RuntimeCore::SetSlowTurnReporter(const std::chrono::milliseconds threshold,
 }
 
 void RuntimeCore::SetTurnBudget(const std::chrono::microseconds budget) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(io_mu_);
   turn_budget_us_ = std::max<int64_t>(0, budget.count());
 }
@@ -805,7 +805,7 @@ bool RuntimeCore::ClaimWakeForTimer(const int64_t deadline_ms) {
 }
 
 void RuntimeCore::CancelTimer(TimerId id) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   if (id == 0 || Closing()) {
     return;
   }
@@ -820,7 +820,7 @@ void RuntimeCore::CancelTimer(TimerId id) {
 }
 
 RuntimeCore::IoTickId RuntimeCore::AddIoTick(IoTask tick) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   if (!tick || Closing()) {
     return 0;
   }
@@ -837,7 +837,7 @@ RuntimeCore::IoTickId RuntimeCore::AddIoTick(IoTask tick) {
 }
 
 RuntimeCore::IoTickId RuntimeCore::AddIoDueTick(IoDueTick tick) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   if (!tick || Closing()) {
     return 0;
   }
@@ -854,7 +854,7 @@ RuntimeCore::IoTickId RuntimeCore::AddIoDueTick(IoDueTick tick) {
 }
 
 void RuntimeCore::RemoveIoTick(const IoTickId id) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   if (id == 0 || Closing()) {
     return;
   }
@@ -932,7 +932,7 @@ auto RuntimeCore::ReadAnyThread(Live&& live, Published&& published) const -> dec
       view = LinkStats();
     }
     if (view->generation > 0) {
-      return published(*view); // no io lock: never a wait for the lane (pp-browser #816)
+      return published(*view); // no io lock: never a wait for the lane
     }
   }
   if (io_mu_.TryLockUnprobed()) {
@@ -1018,22 +1018,22 @@ void RuntimeCore::PublishLinkStateLocked() {
 }
 
 LinkEventListenerId RuntimeCore::AddLinkEventListener(LinkEventListener listener) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   return links_.AddLinkEventListener(std::move(listener));
 }
 
 PeerConnectedListenerId RuntimeCore::AddPeerConnectedListener(PeerConnectedListener listener) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   return links_.AddPeerConnectedListener(std::move(listener));
 }
 
 void RuntimeCore::RemovePeerConnectedListener(const PeerConnectedListenerId id) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   links_.RemovePeerConnectedListener(id);
 }
 
 void RuntimeCore::RemoveLinkEventListener(const LinkEventListenerId id) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   links_.RemoveLinkEventListener(id);
 }
 
@@ -1069,14 +1069,14 @@ void RuntimeCore::AwaitChannelOpen(const LinkHandle link, const uint32_t channel
 std::shared_ptr<ChannelSession> RuntimeCore::BindChannel(const DialKey& peer_key, uint32_t channel_id,
                                                          ChannelPolicy policy, ChannelSession::FrameHandler on_frame,
                                                          ChannelSession::ClosedCallback on_closed) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   return links_.BindChannel(peer_key, channel_id, std::move(policy), std::move(on_frame), std::move(on_closed));
 }
 
 std::shared_ptr<ChannelSession> RuntimeCore::BindChannel(const LinkHandle link, const uint32_t channel_id,
                                                          ChannelPolicy policy, ChannelSession::FrameHandler on_frame,
                                                          ChannelSession::ClosedCallback on_closed) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   return links_.BindChannelOnLink(link, channel_id, std::move(policy), std::move(on_frame), std::move(on_closed));
 }
 
@@ -1097,7 +1097,7 @@ pp::crypto::ByteVector RuntimeCore::RemoteIdentity(const LinkHandle link) {
 }
 
 void RuntimeCore::SetInboundAdmission(std::function<bool()> admit) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   links_.SetInboundAdmission(std::move(admit));
 }
 
@@ -1118,12 +1118,12 @@ size_t RuntimeCore::CountLinks() const {
 }
 
 void RuntimeCore::SetListenAddrDisclosure(ListenAddrDisclosure disclosure) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   links_.SetListenAddrDisclosure(std::move(disclosure));
 }
 
 void RuntimeCore::SetAcceptInbound(const bool accept) {
-  IoLaneMutex::SetupScope setup;                           // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup;                           // setup or teardown: may wait off the lane
   WithIoLock([&] { endpoint_.SetAcceptEnabled(accept); }); // the lane reads it on every new association
 }
 
@@ -1146,7 +1146,7 @@ void RuntimeCore::VerifyLink(const DialKey& peer_key, const std::chrono::millise
 }
 
 void RuntimeCore::SetRttObserver(std::function<void(int64_t rtt_ms)> observer) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   WithIoLock([&] { endpoint_.SetRttObserver(std::move(observer)); });
 }
 
@@ -1231,37 +1231,37 @@ std::optional<std::string> RuntimeCore::PreferredMultiaddr(const std::string& pe
 }
 
 void RuntimeCore::SetProtocolHandler(const std::string& protocol_id, ProtocolHandler handler) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   links_.SetProtocolHandler(protocol_id, std::move(handler));
 }
 
 void RuntimeCore::SetRefuseUnhandledOpens(const bool refuse) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   links_.SetRefuseUnhandledOpens(refuse);
 }
 
 void RuntimeCore::RemoveProtocolHandler(const std::string& protocol_id) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   links_.RemoveProtocolHandler(protocol_id);
 }
 
 void RuntimeCore::SetCapabilityHandler(CapabilityHandler handler) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   links_.SetCapabilityHandler(std::move(handler));
 }
 
 void RuntimeCore::SetLocalListenMultiaddrs(std::vector<std::string> multiaddrs) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   links_.SetLocalListenMultiaddrs(std::move(multiaddrs));
 }
 
 void RuntimeCore::SetAdvertisedProtocols(std::vector<std::string> protocols) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   links_.SetAdvertisedProtocols(std::move(protocols));
 }
 
 void RuntimeCore::SetAdvertisedNodeInfo(std::string node_version, std::vector<std::string> features) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   links_.SetAdvertisedNodeInfo(std::move(node_version), std::move(features));
 }
 
@@ -1624,7 +1624,7 @@ void RuntimeCore::EstablishNestedOverCarrier(const DialKey& peer_key, std::share
 }
 
 void RuntimeCore::EnableNestedCarrierAccept(bool enable, std::string protocol_id) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   links_.EnableNestedCarrierAccept(enable, std::move(protocol_id));
 }
 

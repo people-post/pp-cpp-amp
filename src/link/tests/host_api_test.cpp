@@ -1,6 +1,6 @@
 #include "amp/L3/ChannelPolicy.h"
 #include "amp/link/AmpRuntime.h"
-#include "support/mesh_test_harness.h"
+#include "support/amp_test_harness.h"
 
 #include <gtest/gtest.h>
 #include <sodium.h>
@@ -25,9 +25,9 @@ using pp::amp::LinkRoe;
 
 constexpr const char* kProtocol = "/test/host-api/1.0.0";
 
-std::unique_ptr<AmpMeshHarness> Harness() {
+std::unique_ptr<AmpTestHarness> Harness() {
   EXPECT_GE(sodium_init(), 0);
-  auto created = AmpMeshHarness::Create();
+  auto created = AmpTestHarness::Create();
   EXPECT_TRUE(created.isOk());
   return std::move(created.value());
 }
@@ -43,7 +43,7 @@ struct DialResult {
  * A dials B, driving both and moving the virtual clock 10 ms a round, for at most `budget_ms` of virtual time. A dial
  * still in flight when the budget ends completes later, into the shared result, never into this returned frame.
  */
-DialResult Dial(AmpMeshHarness& h, const int64_t budget_ms = 9000) {
+DialResult Dial(AmpTestHarness& h, const int64_t budget_ms = 9000) {
   DialResult out;
   if (!h.runtime_a->RegisterEndpoint("b", h.ma_b)) {
     out.ok = false;
@@ -61,7 +61,7 @@ DialResult Dial(AmpMeshHarness& h, const int64_t budget_ms = 9000) {
   return out;
 }
 
-void DriveBoth(AmpMeshHarness& h, const int rounds = 50) {
+void DriveBoth(AmpTestHarness& h, const int rounds = 50) {
   for (int i = 0; i < rounds; ++i) {
     h.runtime_a->Drive();
     h.runtime_b->Drive();
@@ -133,7 +133,7 @@ TEST(HostApiTest, AChannelBoundOnItsLinkCarriesDataAndReportsItsState) {
             nullptr);
 }
 
-// MeshHost set the gate and read its count through Links(); both are the runtime's now, with the link count.
+// A host set the gate and read its count through Links(); both are the runtime's now, with the link count.
 TEST(HostApiTest, TheAdmissionGateRefusesNewcomersAtOnceAndCountsThem) {
   auto h = Harness();
   EXPECT_EQ(h->runtime_b->CountLinks(), 0u);
@@ -164,7 +164,7 @@ TEST(HostApiTest, ANodeThatTakesNoInboundAssociationsIsNotReachedUntilItDoes) {
   EXPECT_EQ(Dial(*h).ok, std::optional<bool>(true));
 }
 
-// MeshHost set who is told our listen addresses through Links(); the peer sees them in our capability offer or not.
+// A host set who is told our listen addresses through Links(); the peer sees them in our capability offer or not.
 TEST(HostApiTest, ListenAddressesGoOnlyToPeersTheDisclosureRuleAllows) {
   for (const bool tell_b : {false, true}) {
     auto h = Harness();
@@ -186,7 +186,7 @@ TEST(HostApiTest, ListenAddressesGoOnlyToPeersTheDisclosureRuleAllows) {
   }
 }
 
-// pp-node's metrics read the socket's counters through GetEndpoint().Stats(); the runtime gives the same numbers.
+// A node's metrics read the socket's counters through GetEndpoint().Stats(); the runtime gives the same numbers.
 TEST(HostApiTest, DatagramStatsAreTheSocketsOwnCounters) {
   auto h = Harness();
   ASSERT_EQ(Dial(*h).ok, std::optional<bool>(true));

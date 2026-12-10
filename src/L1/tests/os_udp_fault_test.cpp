@@ -229,7 +229,7 @@ TEST_F(AdpOsUdpFaultTest, ReliableSurvivesReorderOnOsUdp) {
 
 } // namespace
 
-// pp-ledger load-resilience: a node asks for its socket buffers and can tell what it got, and on
+// Load resilience: a node asks for its socket buffers and can tell what it got, and on
 // Linux how many datagrams the kernel dropped for want of receive buffer.
 TEST(OsUdpBuffersTest, BuffersAreAskedForAndReported) {
   pp::adp::UdpSocketOptions small;
@@ -453,7 +453,7 @@ TEST(AdpOsUdpReopenTest, InMemoryIoHasNoSocketToReopen) {
 
 #if !defined(_WIN32)
 // The states that made an idle reader's wait return at once, forever, while its read found nothing — a driver
-// waiting there spun at 100 % of a core (pp-browser #596). Each test reads as a pump does (wait, then read) for a
+// waiting there spun at 100 % of a core. Each test reads as a pump does (wait, then read) for a
 // while and counts the rounds: a waiting reader does a handful, a spinning one thousands.
 
 using Peer = pp::adp::OsUdpDatagramIoTestPeer;
@@ -588,7 +588,7 @@ TEST(OsUdpWaitFaultTest, AnErrorTheReadDoesNotClearDoesNotSpin) {
 namespace pp::adp {
 namespace {
 
-// pp-browser #597: a kernel before UDP GSO (4.18) took a run's UDP_SEGMENT without a word and sent it as
+// A kernel before UDP GSO (4.18; seen on Android) took a run's UDP_SEGMENT without a word and sent it as
 // one datagram nobody could read, so no handshake ever completed. The socket now asks the kernel at open;
 // a socket that does not name the option (a TCP one answers as such a kernel does) gets one by one.
 TEST(OsUdpGsoTest, SegmentingIsAskedOfTheKernelNotAssumed) {

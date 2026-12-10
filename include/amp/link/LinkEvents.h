@@ -37,7 +37,7 @@ enum class LinkDropReason : uint8_t {
   IdleEvicted,
   /** Asked to prove it is alive (VerifyLink), the link did not answer a probe within the grace. */
   Unresponsive,
-  /** The dialed peer speaks another wire version (its version negotiation reply, N032). */
+  /** The dialed peer speaks another wire version (its version negotiation reply). */
   VersionMismatch,
 };
 
@@ -80,7 +80,7 @@ inline const char* LinkDropReasonName(const LinkDropReason reason) {
 }
 
 /**
- * Which side of a version mismatch is older, so the product can say who must update (release compatibility U5).
+ * Which side of a version mismatch is older, so the product can say who must update (STACK.md § Release compatibility).
  */
 enum class VersionSkew : uint8_t {
   /** Not known: the peer named no versions, or some above ours and some below. */
@@ -185,12 +185,12 @@ struct LinkEvent {
    */
   uint32_t keepalive_interval_ms = 0;
   /**
-   * Dropped and DialFailed with reason VersionMismatch: which version, ours and the peer's, and who must update
-   * (U5). Unset otherwise.
+   * Dropped and DialFailed with reason VersionMismatch: which version, ours and the peer's, and who must update.
+   * Unset otherwise.
    */
   std::optional<VersionMismatchInfo> version_mismatch;
   /**
-   * Dropped and DialFailed, ADP: why the peer closed the association, from its Close (U4). Unspecified when it sent
+   * Dropped and DialFailed, ADP: why the peer closed the association, from its Close. Unspecified when it sent
    * none, gave no reason (a v6.0.0 peer), or this side closed it.
    */
   adp::CloseReason peer_close_reason = adp::CloseReason::Unspecified;

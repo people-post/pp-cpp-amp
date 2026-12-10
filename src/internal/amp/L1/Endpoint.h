@@ -47,7 +47,7 @@ public:
   size_t Pump(size_t budget = kDefaultPumpBudget);
   /**
    * Told each receive error (an error from DatagramIo::RecvBatch: counted in EndpointStats::rx_errors), on the
-   * reading thread. Its owner checks the socket (mesh's MeshHost reopens a dead one); before, Pump dropped them and
+   * reading thread. Its owner checks the socket (a host reopens a dead one); before, Pump dropped them and
    * a socket that kept failing went unnoticed. Set before traffic starts.
    */
   using ReceiveErrorObserver = std::function<void(const Error& error)>;
@@ -61,7 +61,7 @@ public:
   void WakeIdleWait() { io_->WakeWaiter(); }
   /**
    * Resends: ticks the connections with reliable packets in flight (NoteResendPending), not every connection — a
-   * walk over every association each round was a busy node's largest cost (pp-dude STRESS_LAB, 2026-11-07).
+   * walk over every association each round was a busy node's largest cost (a stress lab, 2026-11-07).
    */
   void Tick();
   /** `id` has a reliable packet in flight, to resend at `due_ms` (Amp clock): Tick looks at it until none is left. */

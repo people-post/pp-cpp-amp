@@ -26,7 +26,7 @@ public:
 
   /**
    * Error::code of a failed handshake's result (on_complete's error; -1 for any other failure). Both fail the
-   * handshake at once (release compatibility T9 / U4) instead of leaving it to time out.
+   * handshake at once (STACK.md § Release compatibility) instead of leaving it to time out.
    */
   /** The peer's hello names an MSH version we do not speak (RemoteHelloVersion has it). */
   static constexpr int32_t kErrUnsupportedVersion = 1;

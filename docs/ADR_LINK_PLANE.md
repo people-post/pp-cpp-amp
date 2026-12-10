@@ -53,7 +53,7 @@ lifetime, sync-callback reentrancy, or PeerId vs dial-alias confusion.
    polling `FindLink`. Every drop site must pass a reason (`ScheduleDropLink(key, reason)`).
    Products drop a link they know is stale with `RequestDropLink(dial key or PeerId)` (reason
    `requested`, scheduled on Tick) — never via `FindLink` + `Connection::Close`.
-10. **Link hygiene** (pp-dude call-path-resilience k1): no link lingers.
+10. **Link hygiene**: no link lingers.
    - A carrier-backed link whose carrier closed is dropped (`CarrierClosed`) in any phase but
      Handshaking / Dialing (those keep their deferred drop); an inbound link whose handshake
      fails is dropped (`HandshakeFailed`).
@@ -76,7 +76,7 @@ lifetime, sync-callback reentrancy, or PeerId vs dial-alias confusion.
    - Snapshots and events carry `LinkPathKind` (Direct / Punched / Carrier — Punched when the
      link came up through `BurstDial`, either side); snapshots also carry the live `remote`
      endpoint and `last_rx_age_ms`.
-11. **Reliable lane on nested links** (A024 follow-on, pp-dude call-path-resilience k1). A relay
+11. **Reliable lane on nested links** (A024 follow-on). A relay
    splices the circuit carrier as best-effort bytes, so ADP's per-hop reliability ends at the relay
    and a nested link's Reliable-class mux frames (call control, chat, the call-media hello) had no
    retransmission: one lost or reordered frame wedged the channel (`out of order seq`) for good.
@@ -103,12 +103,12 @@ lifetime, sync-callback reentrancy, or PeerId vs dial-alias confusion.
      each (a message that fits one frame as one `Msh` frame), which the receiver keeps across
      resends, so a 7.5 KiB payload message does not have to come through whole on one try (until
      2026-11-12 a first send was one frame the outer mux fragmented, for builds that took no
-     pieces). pp-browser #502: a call over two lossy long legs.
+     pieces). Found on a call over two lossy long legs.
      Later (a wire version): the handshake as acked pieces on the lane.
 
 ## Consequences
 
 - Breaking Amp API for handlers / FindLink → bump major (`v2.x`).
-- Browser L4 migrates off `PeerLinkManager&` and `FindLink` (done: since v8 a host cannot reach either;
+- A host's L4 migrates off `PeerLinkManager&` and `FindLink` (done: since v8 a host cannot reach either;
   [HOST_API § v8](HOST_API.md#v8-what-left-and-what-to-use-instead)).
 - Dogfood call-media circuit hop remains the regression oracle.

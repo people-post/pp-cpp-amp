@@ -1,4 +1,4 @@
-#include "support/mesh_test_harness.h"
+#include "support/amp_test_harness.h"
 
 #include <gtest/gtest.h>
 #include <sodium.h>
@@ -8,7 +8,7 @@
 #include <utility>
 
 // A task still queued when its runtime goes is destroyed with it, and what it holds may post to that runtime as it
-// goes (an answer's destructor that reports on the lane). The runtime drops those posts: pp-cpp-mesh #48 crashed on
+// goes (an answer's destructor that reports on the lane). The runtime drops those posts: a host crashed on
 // macOS, where libc++'s ~unique_ptr nulled the runtime's core before deleting it, and posted into freed queues elsewhere.
 
 namespace amp_test {
@@ -43,7 +43,7 @@ AmpRuntime::IoTask Holding(AmpRuntime& rt, const std::shared_ptr<int>& destroyed
 
 TEST(RuntimeTeardownTest, ATaskDestroyedWithItsRuntimeMayPostToIt) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = AmpMeshHarness::Create();
+  auto created = AmpTestHarness::Create();
   ASSERT_TRUE(created.isOk());
   auto h = std::move(created.value());
   AmpRuntime& rt = *h->runtime_a;

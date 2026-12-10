@@ -3,7 +3,7 @@
 #include "amp/link/AmpRuntime.h"
 #include "amp/link/AmpStack.h"
 #include "crypto/MlDsa.h"
-#include "support/mesh_harness_support.h"
+#include "support/amp_harness_support.h"
 
 #include <gtest/gtest.h>
 #include <sodium.h>
@@ -81,7 +81,7 @@ struct Node {
     auto peer_id = DeriveTestPeerId(identity.ml_dsa_public_key);
     EXPECT_TRUE(peer_id);
     auto made =
-        pp::amp::AmpStack::Create(io, clock, {std::move(identity), peer_id.valueOr("QmLab"), AmpMeshTestLinkConfig()});
+        pp::amp::AmpStack::Create(io, clock, {std::move(identity), peer_id.valueOr("QmLab"), AmpTestLinkConfig()});
     EXPECT_TRUE(made);
     stack = std::move(*made);
     runtime = &stack->Runtime();

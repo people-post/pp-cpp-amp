@@ -261,7 +261,7 @@ TEST_F(AdpConnTest, PathMigrate) {
   EXPECT_EQ((*cb)->PeerEndpoint(), addr_c);
 }
 
-// k1 (call-path-resilience): the path followed any authenticated packet before the replay check —
+// The path followed any authenticated packet before the replay check —
 // a replayed packet from a new address redirected the association. A replayed data seq must not
 // move the path (or refresh liveness); a fresh packet from the new address still does.
 TEST_F(AdpConnTest, ReplayedPacketFromANewAddressDoesNotMoveThePath) {
@@ -426,7 +426,7 @@ TEST_F(AdpConnTest, DemuxMultipleAssocs) {
   EXPECT_NE(p.ep_b->Find(Aid(2)), nullptr);
 }
 
-// Release compatibility U4: a Close's payload says why. Unspecified is an empty payload, exactly what v6.0.0 sends.
+// Release compatibility: a Close's payload says why. Unspecified is an empty payload, exactly what v6.0.0 sends.
 TEST_F(AdpConnTest, ClosePayloadRoundTrip) {
   using pp::adp::CloseReason;
   using pp::adp::WireCodec;

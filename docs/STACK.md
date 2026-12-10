@@ -2,11 +2,11 @@
 
 Amp's big picture and layer map: the four layers and the objects they hold, how failures travel, one association per peer, QoS, security, the capability channel, fragmentation, circuits, addressing; then the entry points an embedder uses and the lifetimes it can rely on. Normative detail: [ADP](contracts/ADP.md) (L1), [AMP-SESSION](contracts/AMP-SESSION.md) (L2), [AMP-CHANNEL](contracts/AMP-CHANNEL.md) (L3); why: [DECISIONS.md](DECISIONS.md).
 
-> The big picture (§ Names to § Non-goals, and § Related docs) moved from pp-dude `projects/adp/STACK.md` at [3e407e3](https://github.com/people-post/pp-dude/blob/3e407e342320719794edd3025c0c7a632bb5f13a/projects/adp/STACK.md) (pp-dude [CR025](https://github.com/people-post/pp-dude/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)) and is merged here with this file's layer map and product entry. It is the stack as designed in D0 (2026-08-30); *Since D0* / *Now* notes say where it has changed since. Links back into pp-dude point at its `main`.
+> The big picture (§ Names to § Non-goals, and § Related docs) is merged here with this file's layer map and product entry. It is the stack as first designed (2026-08-30); *Since then* / *Now* notes say where it has changed.
 
 **Status:** Foundation spec (2026-08-30)  
 **Owner:** Hongwei + agents  
-**Related:** [ADP.md](contracts/ADP.md) (L1), [AMP-SESSION.md](contracts/AMP-SESSION.md) (L2), [AMP-CHANNEL.md](contracts/AMP-CHANNEL.md) (L3), [L4_PROTOCOL_KINDS.md](https://github.com/people-post/pp-dude/blob/main/docs/contracts/L4_PROTOCOL_KINDS.md) (L4 kinds / [A028](https://github.com/people-post/pp-dude/blob/main/projects/adp/DECISIONS.md#a028--l4-protocol-kinds--seven-conversation-shapes)), [DECISIONS.md](DECISIONS.md) (the transport's; the app's stay in pp-dude)
+**Related:** [ADP.md](contracts/ADP.md) (L1), [AMP-SESSION.md](contracts/AMP-SESSION.md) (L2), [AMP-CHANNEL.md](contracts/AMP-CHANNEL.md) (L3), [DECISIONS.md](DECISIONS.md) (the transport's; an app's stay with the app)
 
 ## Names
 
@@ -19,17 +19,17 @@ When migrating off TCP/QUIC/Yamux, say **AMP** or **ADP stack**. Reserve **ADP**
 
 ## North star
 
-Replace the product peer underlay (**TCP + Noise + Yamux**) with **UDP + AMP (L1–L3)**. Application payloads ([WIRE_SCHEMAS.md](https://github.com/people-post/pp-dude/blob/main/docs/contracts/WIRE_SCHEMAS.md)) stay at L4 unchanged.
+Replace the product peer underlay (**TCP + Noise + Yamux**) with **UDP + AMP (L1–L3)**. Application payloads stay at L4 unchanged.
 
-Libp2p shrinks to retained crypto/identity utilities; `Host::newStream` and stream transports retire from the product path ([A017](https://github.com/people-post/pp-dude/blob/main/projects/adp/DECISIONS.md#a017--libp2p-shrink-retain-crypto--peerid-only)).
+Libp2p shrinks to retained crypto/identity utilities; `Host::newStream` and stream transports retire from the product path.
 
 ## Four layers
 
 ```text
 ┌─────────────────────────────────────────────────────────┐
 │  L4  Application protocols (kinds: identify / discover /│
-│      reach / circuit / rpc / blob / realtime — A028)    │
-│      /pp/* /pp-mesh/* + WIRE_SCHEMAS payloads    │
+│      reach / circuit / rpc / blob / realtime)           │
+│      /pp/* and each layer's own ids and payloads        │
 └─────────────────────────┬───────────────────────────────┘
                           │ messages ≤ app max (e.g. 256 KiB)
 ┌─────────────────────────▼───────────────────────────────┐
@@ -55,7 +55,7 @@ Libp2p shrinks to retained crypto/identity utilities; `Host::newStream` and stre
 
 **Horizontal (not a layer):** `PeerLinkManager` — who to dial, warm/cold policy, circuit escalation, preferred multiaddrs. Evolves from today’s `PeerSessionManager`.
 
-*Since D0:* the diagram is the stack as designed (wire v1). Since v4.0.0 L1, the L2 envelope and the L3 frame header are one packet sealed once: a datagram is at most 1232 B, a sealed packet carries no HMAC and `K_assoc` keys only the handshake and control packets' HMAC (§ [Wire v2](#wire-v2-since-v400), [A029](DECISIONS.md#a029--a-smaller-packet-one-sealed-header-derived-nonces-no-second-tag)). The layers' headers and roles now: § [Layers](#layers).
+*Since then:* the diagram is the stack as designed (wire v1). Since v4.0.0 L1, the L2 envelope and the L3 frame header are one packet sealed once: a datagram is at most 1232 B, a sealed packet carries no HMAC and `K_assoc` keys only the handshake and control packets' HMAC (§ [Wire v2](#wire-v2-since-v400), [A029](DECISIONS.md#a029--a-smaller-packet-one-sealed-header-derived-nonces-no-second-tag)). The layers' headers and roles now: § [Layers](#layers).
 
 ## Layers
 
@@ -85,36 +85,35 @@ wire v1 are refused. Design: [A029](DECISIONS.md#a029--a-smaller-packet-one-seal
 
 ### Release compatibility: readers tolerate, refusals say why
 
-Additive on the wire in both directions with v6.0.0 (pp-dude `projects/release-compatibility/INVENTORY.md`
-T9, U4, U5, U6); no version byte changed.
+Additive on the wire in both directions with v6.0.0; no version byte changed.
 
-- **L3 frames (T9).** OPEN, OpenAck, CLOSE and RESET ignore bytes past the fields they know (new fields append). A
+- **L3 frames.** OPEN, OpenAck, CLOSE and RESET ignore bytes past the fields they know (new fields append). A
   frame type the reader does not know gets a RESET of its channel with code `ChannelMux::kResetCodeUnknownFrameType`
   (a bare RESET when the reader has no such channel; dropped on channel 0, the link's own). A new frame type must not
   use the channel seq, and must be optional or used only once the peer's offer says it is understood: a v6.0.0
   reader drops it silently. The RESET code reaches the terminal reason: the default code (1, every reset so far)
   still reads `"peer_reset"`; others read `"peer_reset: unknown-frame-type"` or `"peer_reset: code N"` — match with
   `ChannelMux::PeerResetCode`. Amp's own codes are from `0x1'0000`; the others are the product's.
-- **MSH (T9, U4).** A message type the handshake does not know fails it at once
+- **MSH.** A message type the handshake does not know fails it at once
   (`MshAdpHandshake::kErrUnknownMessageType`, `HandshakeFailed`) instead of waiting for the timeout. A hello of
   another MSH version fails as `kErrUnsupportedVersion`, reported as `VersionMismatch` (not `HandshakeFailed`) on
   either side.
-- **The ADP Close says why (U4).** Its payload, empty in v6.0.0 and ignored by a v6.0.0 reader, carries an
+- **The ADP Close says why.** Its payload, empty in v6.0.0 and ignored by a v6.0.0 reader, carries an
   `adp::CloseReason`: `TableFull` (refused, or an idle link evicted for room), `Admission`, `HandshakeFailed`,
   `UnsupportedMshVersion` (followed by `[count][versions]`, the ones the closer speaks) and `Shutdown`; a close no
   reason fits sends none. A dialer maps each (`Connection::PeerClose`, `PeerLink::FailRefused`): table full,
   admission and shutdown stay `TransportFailed`, a handshake failure is `HandshakeFailed`, an unsupported MSH
   version `VersionMismatch`; no reason (a v6.0.0 peer) reads as before. `LinkEvent::peer_close_reason` carries it.
-- **Who must update (U5).** A `VersionMismatch` — the peer's version negotiation (wire), its hello or its Close (MSH)
+- **Who must update.** A `VersionMismatch` — the peer's version negotiation (wire), its hello or its Close (MSH)
   — sets `LinkEvent::version_mismatch` (`VersionMismatchInfo`: layer, ours, theirs, `VersionSkew` `PeerNewer` /
   `PeerOlder` / `Unknown`) on the `DialFailed` and `Dropped` events, and the error text says which side updates.
-- **Channel 0's offer (U6).** Leading byte 4 is frozen; fields append. An offer that does not decode is recorded
+- **Channel 0's offer.** Leading byte 4 is frozen; fields append. An offer that does not decode is recorded
   (`PeerLinkManager::UnreadableCapability`, `AmpRuntime::UnreadableCapability`: "unreadable offer, byte N"), and
   the responder still answers with its own offer.
 
 ## Object hierarchy
 
-Carry forward the three-object discipline from [LIBP2P_STREAMS.md](https://github.com/people-post/pp-dude/blob/main/docs/architecture/LIBP2P_STREAMS.md) (pipe vs peer link vs domain session):
+Carry forward the three-object discipline of the earlier libp2p stream stack (pipe vs peer link vs domain session):
 
 | Object | Question | Lifetime | Notes |
 |--------|----------|----------|-------|
@@ -139,9 +138,8 @@ Carry forward the three-object discipline from [LIBP2P_STREAMS.md](https://githu
 Domain state (call roster, SQLite, jitter buffers) lives on L4 consumers — not on Channel/Session objects.
 
 **Error escalation** follows the same hierarchy: each owner wraps its immediate child's
-`CodedFailure` (code remap + `AppendFrom` on `message`). See
-[CODED_FAILURE.md](https://github.com/people-post/pp-dude/blob/main/docs/contracts/CODED_FAILURE.md); link-level code table in
-[AMP-LINK-ERRORS.md](https://github.com/people-post/pp-dude/blob/main/docs/contracts/AMP-LINK-ERRORS.md).
+`CodedFailure` (code remap + `AppendFrom` on `message`; the type is pp-cpp-common's). The link-level codes are `LinkErr`
+(`link/Types.h`).
 
 ## One association per peer pair (default)
 
@@ -154,9 +152,9 @@ Domain state (call roster, SQLite, jitter buffers) lives on L4 consumers — not
 | Assoc per call | Breaks warm-peer policy |
 | Keep both dual-dial links Connected | Two muxes → L4 TearDown / dangling `ChannelSession` |
 
-**Dual-dial:** both sides may dial briefly; mesh **elects** one Connected link (higher base58 PeerId’s outbound wins when both initiated; else keep already-Connected), then drops the loser **on Tick** (never `DropLink` the existing winner’s rival mid-`OnLinkEstablished` — UAF). Call-media OPEN glare stays on that single mux ([A021](https://github.com/people-post/pp-dude/blob/main/projects/adp/DECISIONS.md#a021--call-media--channel-bundle-on-meshruntime)).
+**Dual-dial:** both sides may dial briefly; the link plane **elects** one Connected link (higher base58 PeerId’s outbound wins when both initiated; else keep already-Connected), then drops the loser **on Tick** (never `DropLink` the existing winner’s rival mid-`OnLinkEstablished` — UAF). Call-media OPEN glare stays on that single mux.
 
-**Ownership:** only the parent destroys a child (manager → link/mux → `ChannelSession` → callbacks signal only) — repo-wide [OWNERSHIP.md](https://github.com/people-post/pp-dude/blob/main/docs/architecture/OWNERSHIP.md), mesh [A027](DECISIONS.md#a027--parent-only-destroy-l3l4-ownership-hierarchy), [AMP-CHANNEL § Ownership](contracts/AMP-CHANNEL.md#ownership-hierarchy-a027).
+**Ownership:** only the parent destroys a child (manager → link/mux → `ChannelSession` → callbacks signal only) — [A027](DECISIONS.md#a027--parent-only-destroy-l3l4-ownership-hierarchy), [AMP-CHANNEL § Ownership](contracts/AMP-CHANNEL.md#ownership-hierarchy-a027).
 
 Media vs control separation uses **channels + QoS**, not separate UDP associations.
 
@@ -182,7 +180,7 @@ are kept per runtime (`AmpRuntime::TrafficByClass`).
 
 ## L2-full security (summary)
 
-- **MSH** (Message Session Handshake): PQ peer authentication + forward secrecy — message-native transcript; semantic reference [libp2p-pq-transport](https://github.com/people-post/pp-dude/blob/main/projects/_archive/libp2p-pq-transport/DESIGN.md) (ML-KEM-768 + ML-DSA-65).
+- **MSH** (Message Session Handshake): PQ peer authentication + forward secrecy — message-native transcript; semantic reference: the earlier libp2p PQ transport (ML-KEM-768 + ML-DSA-65).
 - **Session profile:** **full only** on the product path ([A013](DECISIONS.md#a013--l2-full-session-only)).
 - **Key separation** ([A015](DECISIONS.md#a015--k_assoc-and-k_session-from-msh-transcript)):
   - `K_assoc` → ADP L1 HMAC only
@@ -191,7 +189,7 @@ are kept per runtime (`AmpRuntime::TrafficByClass`).
   *Now* (wire v2): the clear packet header is the associated data and the nonce derives from the packet number; channel id and seq travel sealed ([AMP-SESSION § Sealing packets](contracts/AMP-SESSION.md#sealing-packets)).
 - L4 E2E (chat body, call-media AEAD) remains; L2 hides metadata (envelope JSON, Identify addrs, relay control).
 
-Transitional call Opus path (`CallMediaAdpPath`, A008–A011) used TCP-hello `K_assoc`; **delete when AMP call-media ships** ([A015](DECISIONS.md#a015--k_assoc-and-k_session-from-msh-transcript)).
+Transitional call Opus path (`CallMediaAdpPath`) used TCP-hello `K_assoc`; **delete when AMP call-media ships** ([A015](DECISIONS.md#a015--k_assoc-and-k_session-from-msh-transcript)).
 
 ## Channel 0 — capability plane
 
@@ -201,7 +199,7 @@ Immediately after Session completes, open **well-known channel 0** ([A016](DECIS
 - Relay/circuit capability flags
 - Replaces libp2p Identify + partial peerstore on the product path
 
-Dynamic protocols use `OPEN` with `protocol_id` (same `/pp/*/1.0.0` and `/pp-mesh/*/1.0.0` strings where applicable).
+Dynamic protocols use `OPEN` with `protocol_id` (the same `/pp/*/1.0.0` and other layers' strings where applicable).
 
 ## Fragmentation
 
@@ -219,11 +217,11 @@ A ──Session──► R ──Session──► B
           └──── R forwards L3 frames opaque ────┘
 ```
 
-- **v1 (shipped D7a / [A022](https://github.com/people-post/pp-dude/blob/main/projects/adp/DECISIONS.md#a022--circuit-tunnel--non-blocking-coordinator-on-meshruntime)):** `CircuitTunnelCoordinator` splices opaque **L4 DATA** on A↔R and R↔B Sessions via `ChannelBridge` — message-oriented, non-blocking (not a sync `RequestBridge` port)
+- **v1 (shipped):** `CircuitTunnelCoordinator` splices opaque **L4 DATA** on A↔R and R↔B Sessions via `ChannelBridge` — message-oriented, non-blocking (not a sync `RequestBridge` port)
 - **Future:** nested A↔B Session so relay sees only L2 ciphertext (full [A019](DECISIONS.md#a019--circuit-relay--channel-tunnel) blind)
 - Target `protocol_id` in bridge JSON (replaces stream-bridge target protocol)
 
-*Now:* the nested A↔B Session is built ([A024](DECISIONS.md#a024--amp-call-media-over-circuit--nested-session), [AMP-CHANNEL § Nested Session carrier](contracts/AMP-CHANNEL.md#nested-session-carrier-a024)); the circuit and media-relay coordinators are pp-cpp-mesh's.
+*Now:* the nested A↔B Session is built ([A024](DECISIONS.md#a024--amp-call-media-over-circuit--nested-session), [AMP-CHANNEL § Nested Session carrier](contracts/AMP-CHANNEL.md#nested-session-carrier-a024)); the circuit and media-relay coordinators are a host's.
 
 ## Addressing
 
@@ -252,8 +250,8 @@ Its entry points:
   hides a live link, and a channel opened by key is bound and awaited where it was opened. Dial state
   (`EnsureAssociation`, drops, backoff) stays on the key's own link.
 - Handlers: `SetProtocolHandler`, `SetCapabilityHandler` (no `PeerLink&`)
-- Node info (N032): `SetAdvertisedNodeInfo` (node version, features) rides the capability offer with amp's wire version (channel 0's leading byte 4; the retired 1 and 3 are refused); `RemoteCapability(peer_id)` reads a connected peer's
-- Version negotiation (N032): a datagram of another wire version is answered (rate-limited, never larger than what it answers) with `[0xF0][16 B echo][count][versions]`; a dialer still handshaking fails at once as `VersionMismatch` (`LinkDropReason::VersionMismatch`, "version-mismatch")
+- Node info: `SetAdvertisedNodeInfo` (node version, features) rides the capability offer with amp's wire version (channel 0's leading byte 4; the retired 1 and 3 are refused); `RemoteCapability(peer_id)` reads a connected peer's
+- Version negotiation: a datagram of another wire version is answered (rate-limited, never larger than what it answers) with `[0xF0][16 B echo][count][versions]`; a dialer still handshaking fails at once as `VersionMismatch` (`LinkDropReason::VersionMismatch`, "version-mismatch")
 - `SetRefuseUnhandledOpens(true)`: inbound opens for protocols without a handler are refused
   (OpenAck `kOpenAckNoHandler`) — the opener's `AwaitChannelOpen` fails at once (`RefusedNoHandler`) instead of
   seeing an open channel whose requests vanish. Off by default (raw muxes / tests bind by channel id).
@@ -274,14 +272,14 @@ Its entry points:
   drain takes them, in the order they were posted. Posted from the lane itself (a task, a callback,
   inside `WithIoLock`), a task goes straight into the queue and can still run in the same turn. Why:
   a thread that holds a lock the lane needs — an app's UI lock inside a platform callback, while the
-  lane posts to the UI — must not wait for the io lock just to post (pp-browser #816). Everything
+  lane posts to the UI — must not wait for the io lock just to post. Everything
   else that takes the io lock (`WithIoLock`, the link manager's calls, timers) still waits for the
   turn: such a thread must not call it. One wake per wait: a post and a change made under the lock
   share it. Arming a timer (`PostAfter` / `PostAt`) never waits either: off the lane it is queued as
   a post is and armed by the next turn, its id valid at once; it wakes a waiting driver by the rule a
   change under the lock does. `CancelTimer` still takes the lock — once it returns the timer never
   fires — and cancels a timer whose arming is still on its way.
-- **Two guards a host can turn on** for the lane's two rules (pp-browser #816). *The lane stays short*:
+- **Two guards a host can turn on** for the lane's two rules. *The lane stays short*:
   `SetSlowTurnReporter(threshold, report)` tells the host, after the lock is let go, about any turn
   that ran longer than `threshold` (wall clock), with its slowest part (`posted task`, `deferred task`,
   `timer`, `io tick`, `datagrams`, `link walk`, `link state`, `link-state listener`) and, for a
@@ -290,7 +288,7 @@ Its entry points:
   keeps the name with `KeepTaskName`), else its type as C++ names it (a lambda's names the function
   it was written in). Unset, nothing is timed. *Nobody waits for the
   lane where the host forbids it*: `IoLaneMutex::SetLockProbe(forbidden, report)` (process-wide) asks
-  `forbidden()` at every lock and calls `report()` first when it says yes; pp-dude forbids the
+  `forbidden()` at every lock and calls `report()` first when it says yes; an app forbids the
   lock inside SDL's event watches, where waiting for it deadlocks against the lane posting to the UI. And
   `IoLaneMutex::SetOffLaneReporter(report)` (process-wide, off by default) tells a host each lock a
   thread that drives no lane takes outside a setup call: the waits for the lane's turn that are
@@ -307,7 +305,7 @@ Its entry points:
   waiting. Deferred (teardown) work always runs to the end; datagrams keep their per-pump count.
   `TurnsOverBudget()` counts the turns it cut short. 0 (the default): no time budget.
 - **Link state without the lock.** A host that reads link state where it must not wait for the lane
-  (a UI: pp-browser #816) calls `PublishLinkState()` once: from then on each link walk builds a
+  (a UI) calls `PublishLinkState()` once: from then on each link walk builds a
   `LinkStateView` — what `GetLinkSnapshot`, `IsConnected`, `IsConnectedToPeerId`, `IsReachable` and
   `CountLinks` answer then (and `PreferredMultiaddr`, and whether `GetSnapshotByPeerId` per transport
   shows a Connected link), for every key that can say more than Unavailable (the dial book's, the
@@ -351,7 +349,7 @@ Its entry points:
   `AddIoTick(fn)` keeps the fixed interval (an idle driver then wakes that often).
 - Receive errors: `Endpoint::Pump` returns the datagrams it handled; a receive that fails (not
   "nothing ready") is counted (`EndpointStats::rx_errors`) and handed to
-  `SetReceiveErrorObserver` — the owner checks the socket (pp-cpp-mesh reopens a dead one). Before,
+  `SetReceiveErrorObserver` — the owner checks the socket (a host reopens a dead one). Before,
   they were dropped.
 - `OsUdpDatagramIo::WaitReadable` never says "ready" for ever: a socket the poll reports hung up or
   invalid (POLLHUP / POLLNVAL — a shutdown, iOS's defunct socket, an fd closed under it) leaves the
@@ -360,13 +358,13 @@ Its entry points:
   so once; a wake pipe that hangs up is replaced; a failed poll waits out its timeout. Transient
   receive errors (a signal, an earlier send's ICMP error; Windows' `WSAECONNRESET`, also switched off
   with `SIO_UDP_CONNRESET`) are not errors.
-- PeerId: `amp/link/PeerId.h` — links name peers by the mesh PeerId of their ML-DSA-65 identity key
+- PeerId: `amp/link/PeerId.h` — links name peers by the PeerId of their ML-DSA-65 identity key
   (pp-cpp-crypto's `PeerIdFromMlDsaPublicKey`, the one derivation every embedder uses): set
   `PeerLinkConfig::peer_id_from_identity = PeerIdFromIdentityKey`. `PeerIdFromMultiaddr` reads the
   last `/p2p/` component.
 - Io executor: `IoExecutor()` is the io lane as a `pp::SerialExecutor` (pp-cpp-common), for code that
-  runs on the lane without driving it — a library's control logic (pp-cpp-mesh), a guest's servers
-  (pp-ledger) — and that tests may swap for a `pp::ManualExecutor`. `Post` is `PostToIo`; `PostAfter`
+  runs on the lane without driving it — a library's control logic, a guest's servers — and
+  that tests may swap for a `pp::ManualExecutor`. `Post` is `PostToIo`; `PostAfter`
   / `CancelTimer` are Amp-clock timers; `RunsTasksOnCurrentThread` is `OnDriverThread()` or inside
   `RunAndWait`. `RunAndWait` runs the task on the caller under the io lock (`WithIoLock`): serialized
   with everything on the lane, with no wait for a drive turn, so a thread that drives by hand cannot
@@ -399,7 +397,7 @@ Its entry points:
   only slow, and keeps the whole `dial_timeout` (a distant node, a post-quantum handshake). A
   nested handshake over a carrier is not a candidate: it always keeps the whole `dial_timeout`, even
   when the peer's record has untried addresses (two long legs through a relay need more than the
-  short budget, pp-browser #502).
+  short budget).
 - **Multiaddrs may name a host.** Besides `/ip4|ip6/<ip>/udp/<port>/adp/<wire>/p2p/<id>`, a
   dial candidate may be `/dns4|dns6|dns/<host>/udp/<port>/adp/<wire>/p2p/<id>` (`dns4` asks for an
   IPv4 address, `dns6` IPv6, `dns` either; `/dnsaddr` is not supported). The name is resolved when
@@ -417,34 +415,26 @@ Amp's white-box tests reach the internals through `RuntimeAccess` (internal).
 
 | Thread | Work |
 |--------|------|
-| **The driver (`AmpDriver`; the host owns it, e.g. pp-cpp-mesh's `MeshHost`)** | `AmpRuntime::Drive` when due → Endpoint drain → Session decrypt → Channel demux → L4 dispatch (fast) |
-| **MeshControlPool (MeshHost-owned, 1–2)** | Blocking Connect / `IoPumpUntil` facades; may call `MeshHost::Tick` while waiting |
-| **WorkerPool (shared)** | SQLite history serve, Brief HTTP, heavy decrypt/parse — **not** Amp dial waits |
+| **The driver (`AmpDriver`; the host owns it)** | `AmpRuntime::Drive` when due → Endpoint drain → Session decrypt → Channel demux → L4 dispatch (fast) |
+| **A control pool (the host's, 1–2)** | Blocking Connect / `IoPumpUntil` facades; may call the host's `Tick` while waiting |
+| **WorkerPool (shared)** | SQLite history serve, HTTP fetches, heavy decrypt/parse — **not** Amp dial waits |
 
-L3 channel objects are **pump/control affine** (same rule as former io-thread affinity). See [THREADING.md](https://github.com/people-post/pp-dude/blob/main/docs/architecture/THREADING.md).
+L3 channel objects are **pump/control affine** (same rule as former io-thread affinity).
 
-**Product pump:** Amp has no async reactor. `MeshHost::Start` owns an `AmpDriver` (before v7.2, its own `EndpointPumpThread`) that calls `AmpRuntime::Drive()`. `AttachAmpStack` (tests) installs `MeshControlPool` only and leaves Tick to the harness — VirtualClock is not continuous-pump safe. `Drive` is mutex-serialized so MeshControl waiters’ nested `Tick` and the pump do not race PeerLink/Mux.
+**Product pump:** Amp has no async reactor. A host's start owns an `AmpDriver` (before v7.2, its own pump thread) that calls `AmpRuntime::Drive()`. A host's tests attach the control pool only and leave Tick to the harness — VirtualClock is not continuous-pump safe. `Drive` is mutex-serialized so the control waiters’ nested `Tick` and the pump do not race PeerLink/Mux.
 
-**Known debt:** many L4 facades still use sync `IoPumpUntil` on MeshControlPool. Prefer A022-style non-blocking callbacks (`StartBridge` + completion) when touching a path; async `Connect(cb)` for call-media is deferred ([SESSION_MACHINES](https://github.com/people-post/pp-dude/blob/main/projects/p2p-av-calls/SESSION_MACHINES.md)).
+**Known debt:** many L4 facades still use sync `IoPumpUntil` on the control pool. Prefer non-blocking callbacks (`StartBridge` + completion) when touching a path; async `Connect(cb)` for call-media is deferred.
 
-*Now:* `MeshHost` is pp-cpp-mesh's; who drives the runtime, and when: § [Product entry](#product-entry) (one driver, `DriveResult::next_due`).
+*Now:* the node wrapper is the host's; who drives the runtime, and when: § [Product entry](#product-entry) (one driver, `DriveResult::next_due`).
 
 ## Code layout (planned)
 
-*History:* the layout planned in pp-dude before the extraction. This repo's: [README § Layout](../README.md#layout).
-
-```text
-src/lib/amp/L1/          → L1 (exists; no libp2p)
-src/lib/amp/L2/ → L2 MSH, Session, rekey
-src/lib/amp/L3/ → L3 mux, frag, ChannelSession
-src/lib/mesh/          → PeerLinkManager, reachability; libp2p glue shrinks
-```
-
-Acyclic: `crypto` → `adp` → `mesh` → `p2p` → `people`. `mesh` must not link libp2p ([A017](https://github.com/people-post/pp-dude/blob/main/projects/adp/DECISIONS.md#a017--libp2p-shrink-retain-crypto--peerid-only)).
+*History:* the layout planned before the stack had a repo of its own (`src/lib/amp/L1/` … `L3/`, the link layer beside
+them; no libp2p below the link layer). This repo's: [README § Layout](../README.md#layout).
 
 ## Transition
 
-*History:* pp-dude's move onto Amp, done (its D9 and D10, [PHASES](https://github.com/people-post/pp-dude/blob/main/projects/adp/PHASES.md)).
+*History:* an app's move onto Amp, done.
 
 | Phase | Milestone |
 |-------|-----------|
@@ -452,7 +442,7 @@ Acyclic: `crypto` → `adp` → `mesh` → `p2p` → `people`. `mesh` must not l
 | **B** | L4 protocols port one-by-one (chat → history → call → relay) |
 | **C** | Delete TCP/Yamux/Noise wire path; libp2p Host gone from product |
 
-No scattered `if (amp) … else (libp2p) …` in features — single `ChannelSession` entry per protocol ([A020](https://github.com/people-post/pp-dude/blob/main/projects/adp/DECISIONS.md#a020--single-transport-entry-per-protocol)).
+No scattered `if (amp) … else (libp2p) …` in features — single `ChannelSession` entry per protocol.
 
 ## Non-goals (v1)
 
@@ -472,8 +462,6 @@ See [OWNERSHIP.md](OWNERSHIP.md). Keepalive: [KEEPALIVE.md](KEEPALIVE.md). Fault
 | [DESIGN.md](DESIGN.md) | L1 detail |
 | [AMP-SESSION.md](contracts/AMP-SESSION.md) | L2 normative |
 | [AMP-CHANNEL.md](contracts/AMP-CHANNEL.md) | L3 normative |
-| [PHASES.md](https://github.com/people-post/pp-dude/blob/main/projects/adp/PHASES.md) | Implementation checklist (pp-dude's D0–D10, done) |
-| [LIBP2P_STREAMS.md](https://github.com/people-post/pp-dude/blob/main/docs/architecture/LIBP2P_STREAMS.md) | **Legacy** stream stack (until Phase C) |
 | [OWNERSHIP.md](OWNERSHIP.md) | What Amp owns, and what is the embedder's L4 |
 | [DECISIONS.md](DECISIONS.md) | Why the stack is as it is |
 | [testing/TEST_MATRIX.md](testing/TEST_MATRIX.md) | Test matrices: across layers (Tier B), and per layer from there |

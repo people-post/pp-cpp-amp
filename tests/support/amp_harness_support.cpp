@@ -1,4 +1,4 @@
-#include "support/mesh_harness_support.h"
+#include "support/amp_harness_support.h"
 
 #include "crypto/MlDsa.h"
 
@@ -34,7 +34,7 @@ pp::Roe<std::string> DeriveTestPeerId(const pp::amp::ByteVector& identity_public
   return DeriveTestPeerIdStub(identity_public_key);
 }
 
-pp::amp::PeerLinkConfig AmpMeshTestLinkConfig() {
+pp::amp::PeerLinkConfig AmpTestLinkConfig() {
   pp::amp::PeerLinkConfig config;
   config.peer_id_from_identity = [](const pp::amp::ByteVector& identity_public_key) -> std::string {
     auto peer_id = DeriveTestPeerId(identity_public_key);

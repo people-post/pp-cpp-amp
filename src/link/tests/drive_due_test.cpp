@@ -1,7 +1,7 @@
 #include "amp/L1/LossyDatagramIo.h"
 #include "amp/link/AdpMultiaddr.h"
 #include "amp/link/RuntimeAccess.h"
-#include "support/mesh_test_harness.h"
+#include "support/amp_test_harness.h"
 
 #include <gtest/gtest.h>
 #include <sodium.h>
@@ -16,7 +16,7 @@
 #include <vector>
 
 // An idle driver waits until the runtime's next deadline (DriveResult::next_due), not a fixed few ms, and a change
-// another thread makes on the lane wakes it when it is due sooner (STACK.md § Drive; pp-browser #596: an idle phone's
+// another thread makes on the lane wakes it when it is due sooner (STACK.md § Drive; an idle phone's
 // pump woke 200 times a second for nothing).
 
 namespace amp_test {
@@ -27,9 +27,9 @@ using pp::amp::DriveResult;
 using pp::amp::kDefaultHousekeepingInterval;
 using std::chrono::milliseconds;
 
-std::unique_ptr<AmpMeshHarness> Harness() {
+std::unique_ptr<AmpTestHarness> Harness() {
   EXPECT_GE(sodium_init(), 0);
-  auto created = AmpMeshHarness::Create();
+  auto created = AmpTestHarness::Create();
   EXPECT_TRUE(created.isOk());
   return std::move(created.value());
 }
@@ -46,7 +46,7 @@ DriveResult Quiet(AmpRuntime& rt, pp::adp::VirtualClock& clock) {
 
 /** Drives both runtimes as two idle pumps would: each when it is due, and both at once after a datagram. */
 struct DeadlineDriver {
-  AmpMeshHarness& h;
+  AmpTestHarness& h;
   /** The longest wait (EndpointPumpThread's cap). */
   milliseconds cap{1000};
   int turns = 0;
@@ -75,7 +75,7 @@ struct DeadlineDriver {
   }
 };
 
-bool Associate(AmpMeshHarness& h) {
+bool Associate(AmpTestHarness& h) {
   if (!h.runtime_a->RegisterEndpoint("b", h.ma_b)) {
     return false;
   }
@@ -207,7 +207,7 @@ TEST(DriveDueTest, ASilentPeerIsDroppedWhenItsWindowEnds) {
 enum class DriveMode { Poll5ms, WhenDue };
 
 /** Drives A alone (B, if linked, is silent) until `done` or `span_ms`; returns the Amp time `done` became true. */
-int64_t DriveAUntil(AmpMeshHarness& h, const DriveMode mode, const int64_t span_ms, const std::function<bool()>& done) {
+int64_t DriveAUntil(AmpTestHarness& h, const DriveMode mode, const int64_t span_ms, const std::function<bool()>& done) {
   const int64_t until = h.clock->NowMs() + span_ms;
   DriveResult r = h.runtime_a->Drive();
   while (h.clock->NowMs() < until && !done()) {
@@ -342,7 +342,7 @@ TEST(DriveDueTest, AReceiveErrorIsCountedAndTold) {
   EXPECT_EQ(told[0], "recvfrom errno=57");
 }
 
-// --- Posting off the lane (pp-browser #816): PostToIo / PostDeferred never wait for a drive turn. The pump holds the io
+// --- Posting off the lane: PostToIo / PostDeferred never wait for a drive turn. The pump holds the io
 // lock for a whole turn and may post to the UI from it; a thread holding a lock the lane needs (the UI's, inside a
 // platform callback) that waited for the io lock to post deadlocked.
 

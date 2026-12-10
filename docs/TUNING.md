@@ -24,13 +24,13 @@ SRTT + 4 × RTTVAR, `kRtoGranularityMs` at least), never sooner than `rtx_interv
 resend of the same packet waits twice as long as the one before, up to `kMaxRtoMs` (2 s).
 `ConnectionStats` carries `srtt_ms` and `rttvar_ms`. A fixed 50 ms on a 200 ms phone path resent
 every packet about four times; the copies filled the uplink and real traffic stopped getting
-through (pp-dude app lab `group_call_on_the_road`).
+through (an app lab: a group call on the road).
 
 A new packet starts from the most any resend has backed off since the last clean round trip (RFC
 6298 §5.7), and a packet acked without a resend clears it. Before that, each new packet started
 from `rtx_interval_ms` again: on a path slower than 50 ms every packet was resent before its ack,
 so Karn's rule never took a sample, the link never learned its round trip and resent everything
-(`link_rtt_ms=-1`, `link_resend_pct=100` on a US ↔ China relayed call, pp-browser #502).
+(`link_rtt_ms=-1`, `link_resend_pct=100` on a US ↔ China relayed call).
 
 `PeerLinkConfig::mux` (`MuxTuning`, applied to every link's channel mux):
 
@@ -43,8 +43,7 @@ so Karn's rule never took a sample, the link never learned its round trip and re
 ### Budgets (`PeerLinkConfig::budgets`)
 
 `PeerLinkBudgets`: what a stranger or a peer may make this node do ([HOST_API](HOST_API.md) 3d). **On by default since
-v8**, at pp-cpp-mesh's desktop preset (the defaults below); a host overrides them — the mesh's roles do (a phone, a
-serving node). 0 turns a limit off; `PeerLinkBudgets::Off()` turns them all off (v7.x's default). The layers' own
+v8**, at a desktop's preset (the defaults below); a host overrides them by its role (a phone, a serving node). 0 turns a limit off; `PeerLinkBudgets::Off()` turns them all off (v7.x's default). The layers' own
 `PreSessionBudget` and `OpenBudget` are off when made bare: these are what a node gets.
 
 | Field | Default | Meaning |
@@ -52,14 +51,14 @@ serving node). 0 turns a limit off; `PeerLinkBudgets::Off()` turns them all off 
 | `pre_session.per_source` | 64 | Datagrams naming no association one source may send per window (each may start one). A source is an IPv4 address or an IPv6 /64; ports do not count. Past it they are dropped before the HMAC and the handshake (A-ADV-01) |
 | `pre_session.max_sources` | 4 096 | Sources counted in one window; a further source waits for the next window (the count cannot grow without bound) |
 | `pre_session.window_ms` | 1 000 | The window `per_source` counts in |
-| `pre_session.per_association` | 256 | Plain datagrams one association takes before it has keys; the rest are dropped unread. An honest handshake's need grows with the RTT: the link seals only once the whole handshake is done, and its chunks are resent and acked plain until then. Measured (pp-cpp-mesh park tests): 64 is enough at 100 ms RTT, not at 200; 96 at 1.5 s; 128 at 2 s; 256 leaves room |
+| `pre_session.per_association` | 256 | Plain datagrams one association takes before it has keys; the rest are dropped unread. An honest handshake's need grows with the RTT: the link seals only once the whole handshake is done, and its chunks are resent and acked plain until then. Measured (a host's park tests): 64 is enough at 100 ms RTT, not at 200; 96 at 1.5 s; 128 at 2 s; 256 leaves room |
 | `opens.per_window` | 64 | Channel opens a peer may send per window; past it each is refused as "too many channels" (A-ADV-05) |
 | `opens.window_ms` | 1 000 | The window `opens.per_window` counts in |
 | `min_rekey_interval` | 10 s | A peer's rekey request sooner than this since the last rekey waits until then; with it on, a rekey ack nobody asked for is ignored (A-ADV-07) |
 
 The existing `PeerLinkConfig` fields (dial timeouts, keepalive intervals, link
 caps, `network_change_grace`) are tunable as before.
-Links behave like TCP connections (pp-ledger load-resilience LR005):
+Links behave like TCP connections:
 
 | Field | Default | Meaning |
 |-------|---------|---------|
@@ -76,7 +75,7 @@ it — and only someone who sees the association id on the path could forge it.
 **Socket buffers** (`UdpSocketOptions`, passed to `OsUdpDatagramIo::Bind`; 0 = the OS default).
 A node's one UDP socket carries every peer: when its receive buffer overflows, the kernel drops
 datagrams of all peers alike — handshakes, keepalives, other peers' requests — which a few peers
-sending large messages at once can cause (pp-ledger load-resilience M12: over a million datagrams
+sending large messages at once can cause (a load test: over a million datagrams
 dropped in 8 s on Linux's default 208 KiB). A product sizing its socket asks for more; Linux grants
 at most `net.core.rmem_max` / `wmem_max` unless the process may force it (CAP_NET_ADMIN), so hosts
 raise those (`sysctl -w net.core.rmem_max=16777216 net.core.wmem_max=16777216`). A container

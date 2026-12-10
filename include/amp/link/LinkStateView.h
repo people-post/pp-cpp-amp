@@ -15,9 +15,8 @@ namespace pp::amp {
 /**
  * The link plane's state as the io lane last published it (AmpRuntime::PublishLinkState): what GetLinkSnapshot,
  * IsConnected, ConnectedLinkFor, IsConnectedToPeerId, IsReachable and CountLinks answered at that walk, read on any
- * thread with no io lock. A thread that must not wait for the lane (the UI, inside a platform callback: pp-browser
- * #816) reads this, and redraws when the lane says it changed (AmpRuntime::AddLinkStateListener). Immutable once
- * published.
+ * thread with no io lock. A thread that must not wait for the lane (the UI, inside a platform callback) reads this,
+ * and redraws when the lane says it changed (AmpRuntime::AddLinkStateListener). Immutable once published.
  *
  * At most a housekeeping interval old while the lane is active; a backoff ends on time (it is kept as a deadline).
  */

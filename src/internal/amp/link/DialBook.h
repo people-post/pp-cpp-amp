@@ -26,7 +26,7 @@ public:
     std::string multiaddr; // active dial target (= candidates[dial_index] when non-empty)
     adp::IpEndpoint endpoint;
     std::string peer_id;
-    /** Best-first ordered candidates (B15/B28). Empty until first Register. */
+    /** Best-first ordered candidates. Empty until first Register. */
     std::vector<std::string> candidates;
     /** Index into `candidates` for the active / in-flight dial attempt. */
     size_t dial_index = 0;

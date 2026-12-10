@@ -73,7 +73,7 @@ struct SocketCheck {
 };
 
 /**
- * How a burst opens the way through NATs (v7.3; pp-cpp-mesh's lab, L2). Default: neither — the burst starts at once.
+ * How a burst opens the way through NATs (v7.3; a host's NAT lab). Default: neither — the burst starts at once.
  */
 struct BurstDialOptions {
   /**
@@ -117,7 +117,7 @@ struct BurstDialOptions {
  * (handshake and liveness timeouts, keepalives, FRAG sweeps, nested-carrier resends from 500 ms). What must be
  * prompt is not on it: resends of ADP reliable packets (every round, only connections with packets
  * in flight) and queued sends (flushed when an ack frees window). Walked every 5 ms, a node with 6k idle parked
- * clients spent ~85 % of its CPU walking (pp-dude STRESS_LAB, 2026-11-07).
+ * clients spent ~85 % of its CPU walking (a stress lab, 2026-11-07).
  */
 inline constexpr std::chrono::milliseconds kDefaultHousekeepingInterval{50};
 
@@ -213,7 +213,7 @@ public:
   };
   /**
    * Any thread: a Drive turn longer than `threshold` (wall clock, from the turn's start under the io lock) is told to
-   * `report`, after the lock is let go. The lane must stay short: what blocks belongs on a worker (pp-browser #816: a
+   * `report`, after the lock is let go. The lane must stay short: what blocks belongs on a worker (a
    * download run in a lane callback held the lock for its whole length). Unset (the default): nothing is timed.
    */
   void SetSlowTurnReporter(std::chrono::milliseconds threshold, std::function<void(const SlowTurn&)> report);
@@ -233,7 +233,7 @@ public:
    * Work lane — drained during Drive (after io ticks / before or with pump). Any thread, and it never waits for a drive
    * turn: a thread not holding the io lock queues the task under a lock of its own (the pump holds the io lock for a
    * whole turn, so waiting for it from a thread that holds a lock the lane may need — the UI's, inside a platform
-   * callback — deadlocks: pp-browser #816). Tasks run in the order they were posted; one posted from the lane (a task,
+   * callback — deadlocks). Tasks run in the order they were posted; one posted from the lane (a task,
    * a callback, inside WithIoLock) still runs in the same turn when the budget allows.
    */
   void PostToIo(IoTask task);
@@ -267,7 +267,7 @@ public:
   /**
    * Amp-clock delayed task (NowMs()). Prefer over steady_clock
    * polls so VirtualClock harnesses stay deterministic. Any thread, and it never waits for a drive turn: off the lane
-   * the timer is armed by the next turn, as a post is (pp-browser #816); its id is valid at once (CancelTimer it).
+   * the timer is armed by the next turn, as a post is; its id is valid at once (CancelTimer it).
    */
   TimerId PostAfter(std::chrono::milliseconds delay, IoTask task);
   /** Absolute Amp-clock deadline. */
@@ -336,7 +336,7 @@ public:
    * Any thread, with no io lock: the state as the lane last published it — what GetLinkSnapshot, IsConnected,
    * ConnectedLinkFor, IsConnectedToPeerId, IsReachable and CountLinks answered then; off the lane, those reads answer
    * from it themselves (v7.7.1). An empty view (generation 0) until the first publish
-   * or when PublishLinkState was never called. For a thread that must not wait for the lane (pp-browser #816).
+   * or when PublishLinkState was never called. For a thread that must not wait for the lane.
    */
   std::shared_ptr<const LinkStateView> LinkState() const;
   using LinkStateListener = std::function<void(const std::shared_ptr<const LinkStateView>& view)>;
@@ -438,7 +438,7 @@ public:
   /**
    * The link-state reads — SnapshotByDialKey, SnapshotByPeerId, LinksOfPeer, ConnectedLinkFor, GetLinkSnapshot,
    * IsConnected, IsConnectedToPeerId, IsReachable, PreferredMultiaddr — are any thread's (v7.7.1). On the lane they
-   * read the table, as always. Off it they do not wait for the lane's turn (pp-browser #816): while PublishLinkState
+   * read the table, as always. Off it they do not wait for the lane's turn: while PublishLinkState
    * is on they answer as the lane last published (LinkState, LinkStats: at most a housekeeping interval old, a link
    * event or a dial-book change at the end of its turn), with no io lock; else they read the table under the io lock
    * when the lane is between turns, taken without a wait. Only with nothing published while a turn runs does one wait
@@ -519,11 +519,11 @@ public:
   void SetCapabilityHandler(CapabilityHandler handler);
   void SetLocalListenMultiaddrs(std::vector<std::string> multiaddrs);
   void SetAdvertisedProtocols(std::vector<std::string> protocols);
-  /** The node version and features this node's capability offer carries (N032). */
+  /** The node version and features this node's capability offer carries. */
   void SetAdvertisedNodeInfo(std::string node_version, std::vector<std::string> features);
-  /** The last capability offer `peer_id` made (N032); nullopt before one arrived. */
+  /** The last capability offer `peer_id` made; nullopt before one arrived. */
   std::optional<CapabilityPayload> RemoteCapability(const std::string& peer_id) const;
-  /** A capability offer from `peer_id` this release could not read (U6), if one came. */
+  /** A capability offer from `peer_id` this release could not read, if one came. */
   std::optional<UnreadableCapabilityOffer> UnreadableCapability(const std::string& peer_id) const;
   /**
    * A copy of the capability offer this node makes (v7.8): its PeerId, listen addresses (all of them: the disclosure
@@ -539,7 +539,7 @@ public:
   /** Local network changed: probe every ADP link, evict the silent ones fast. Any thread. */
   void NotifyNetworkChanged();
   /**
-   * Is the UDP socket alive (v7.4; pp-dude CR031 — was the host's job, through the endpoint)? iOS can leave an app's
+   * Is the UDP socket alive (v7.4; was the host's job, through the endpoint)? iOS can leave an app's
    * socket dead across a suspend or a path change: sends fail, or nothing ever arrives. The check sends a short
    * datagram from the socket to its own port (dropped unread) and waits for any datagram to arrive
    * (kSocketProbeFirstWait, then once more kSocketProbeSecondWait). A dead socket is reopened on its port — peers and

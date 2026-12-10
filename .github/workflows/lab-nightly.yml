@@ -1,9 +1,8 @@
 name: lab-nightly
 
-# Amp's lab every night on main (tools/lab/README.md; pp-dude capability-repos CR031): every scenario three
-# times in the lab's container. A scenario that fails opens or updates an issue labelled lab-nightly (its failures,
-# and this run); one that passes again closes it. Never on pull requests — run it by hand for a change to the link
-# plane, the socket or NAT traversal.
+# Amp's lab every night on main (tools/lab/README.md): every scenario three times in the lab's container. A scenario
+# that fails opens or updates an issue labelled lab-nightly (its failures, and this run); one that passes again closes
+# it. Never on pull requests — run it by hand for a change to the link plane, the socket or NAT traversal.
 
 on:
   schedule:

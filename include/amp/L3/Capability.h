@@ -11,8 +11,8 @@
 namespace pp::amp {
 
 /**
- * Channel 0's capability offer: who the node is, where it listens, what protocols it serves, and what it runs
- * (N032). Later fields append: a decoder ignores bytes past the ones it knows.
+ * Channel 0's capability offer: who the node is, where it listens, what protocols it serves, and what it runs.
+ * Later fields append: a decoder ignores bytes past the ones it knows.
  */
 struct CapabilityPayload {
   std::string local_peer_id;
@@ -30,13 +30,13 @@ struct CapabilityPayload {
  * Channel 0's leading bytes: 2 session control (kSessionControlWireVersion), 4 the capability offer. 1 (the offer
  * before it said what the node runs) and 3 (that, alone) are retired: they are refused, never read.
  *
- * Frozen (release compatibility U6): the offer keeps leading byte 4 for good. A later release adds fields by
+ * Frozen (STACK.md § Release compatibility): the offer keeps leading byte 4 for good. A later release adds fields by
  * appending them after `features`; it never changes the byte, since a reader of another byte learns nothing.
  */
 inline constexpr uint8_t kCapabilityOfferVersion = 4;
 
 /**
- * A peer's channel-0 offer that did not decode (U6) — most likely a later release's, or a retired one. The reader
+ * A peer's channel-0 offer that did not decode — most likely a later release's, or a retired one. The reader
  * still answers with its own offer, so the peer learns what this side runs.
  */
 struct UnreadableCapabilityOffer {

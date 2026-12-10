@@ -25,13 +25,16 @@ public:
     bool candidate_outbound = false;
     /** The existing link received nothing authenticated for kSilentExistingMs. */
     bool existing_silent = false;
-    /** Our PeerId sorts above the remote's (A021 glare rule: the higher keeps its outbound link). */
+    /** Our PeerId sorts above the remote's (the glare rule: the higher keeps its outbound link). */
     bool local_above_remote = false;
   };
   /** True: the candidate wins and the existing link is dropped. */
   static bool CandidateWins(const Facts& facts);
 
-  /** Prefer outbound when local_peer_id > remote (same glare rule as A021), unless the existing link is silent. */
+  /**
+   * Prefer outbound when local_peer_id > remote (the same glare rule as call media), unless the existing link is
+   * silent.
+   */
   static PeerLink* Elect(PeerLink& existing, PeerLink& candidate, const std::string& local_peer_id, int64_t now_ms);
 };
 
