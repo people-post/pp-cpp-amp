@@ -1,6 +1,7 @@
 # Which internal headers each supported header reaches (docs/HOST_API.md § The headers; v7.8).
 #
-#   cmake -DCXX=<compiler> -DINCLUDE_DIR=<repo>/include "-DUNTIL_V8=<header;...>" -P check_stand_alone.cmake
+#   cmake -DCXX=<compiler> [-DCXX_FLAGS=<flags>] -DINCLUDE_DIR=<repo>/include "-DUNTIL_V8=<header;...>" \
+#         -P check_stand_alone.cmake
 #
 # An internal header is one whose first line says "Internal to pp-cpp-amp" (every one does); every other header under
 # include/amp is supported, and must reach no internal header, but the ones in UNTIL_V8 (they hold internal members
@@ -29,7 +30,7 @@ endfunction()
 # The internal headers `header` reaches, as the compiler follows its includes.
 function(internal_reached header out)
   execute_process(
-    COMMAND "${CXX}" -std=c++20 -x c++ -MM -MG "-I${include_dir}" "${include_dir}/${header}"
+    COMMAND "${CXX}" ${CXX_FLAGS} -std=c++20 -x c++ -MM -MG "-I${include_dir}" "${include_dir}/${header}"
     RESULT_VARIABLE rc
     OUTPUT_VARIABLE deps
     ERROR_VARIABLE err)
