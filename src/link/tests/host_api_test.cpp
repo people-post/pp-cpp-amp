@@ -14,13 +14,14 @@
 // The host API's return values (docs/HOST_API.md, step 3b): what a host used to reach through Links(), WithLiveLink,
 // FindLink, Mux() and GetEndpoint(), asked of AmpRuntime alone. Every test here uses AmpRuntime and nothing below it.
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
+using pp::amp::ChannelRoe;
 using pp::amp::ChannelState;
 using pp::amp::ControlJsonChannelPolicy;
 using pp::amp::LinkHandle;
-using pp::amp::PeerLinkManager;
+using pp::amp::LinkRoe;
 
 constexpr const char* kProtocol = "/test/host-api/1.0.0";
 
@@ -49,7 +50,7 @@ DialResult Dial(AmpMeshHarness& h, const int64_t budget_ms = 9000) {
     return out;
   }
   auto answered = std::make_shared<std::optional<bool>>();
-  h.runtime_a->EnsureAssociation("b", [answered](PeerLinkManager::LinkRoe r) { *answered = static_cast<bool>(r); });
+  h.runtime_a->EnsureAssociation("b", [answered](LinkRoe r) { *answered = static_cast<bool>(r); });
   while (out.took_ms < budget_ms && !answered->has_value()) {
     h.runtime_a->Drive();
     h.runtime_b->Drive();
@@ -105,7 +106,7 @@ TEST(HostApiTest, AChannelBoundOnItsLinkCarriesDataAndReportsItsState) {
   ASSERT_EQ(Dial(*h).ok, std::optional<bool>(true));
 
   std::optional<uint32_t> channel;
-  h->runtime_a->OpenChannel("b", kProtocol, ControlJsonChannelPolicy(), [&](PeerLinkManager::ChannelRoe r) {
+  h->runtime_a->OpenChannel("b", kProtocol, ControlJsonChannelPolicy(), [&](ChannelRoe r) {
     ASSERT_TRUE(r.isOk()) << r.error().message;
     channel = r.value();
   });
@@ -121,7 +122,7 @@ TEST(HostApiTest, AChannelBoundOnItsLinkCarriesDataAndReportsItsState) {
                                         [](pp::Roe<std::vector<uint8_t>>) { return true; });
   ASSERT_NE(ours, nullptr);
   const std::vector<uint8_t> hello = {'h', 'i'};
-  ASSERT_TRUE(ours->EnqueueOutbound(hello));
+  ASSERT_TRUE(ours->Send(hello).isOk());
   h->PumpUntil([&] { return received == hello; });
   EXPECT_EQ(received, hello);
 
@@ -201,4 +202,4 @@ TEST(HostApiTest, DatagramStatsAreTheSocketsOwnCounters) {
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test

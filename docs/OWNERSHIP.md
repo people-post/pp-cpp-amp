@@ -1,7 +1,7 @@
 # Amp ownership boundary
 
 **Role:** Amp is the shared **transport stack** (L1 ADP, L2 MSH, L3 channel mux, link).  
-It is the only mesh transport shared by pp-browser and pp-ledger. It is **not** a shared application or sync library.
+It is the only mesh transport shared by pp-dude and pp-ledger. It is **not** a shared application or sync library.
 
 ## Owns (stay here)
 
@@ -22,7 +22,7 @@ protocols any PP app speaks: chat, calls, broadcast). No id names an app. Tests 
 
 ## Link composition vocabulary
 
-Same rule as pp-browser composition vocabulary (lower peers must not embed higher concepts):
+Same rule as pp-dude composition vocabulary (lower peers must not embed higher concepts):
 
 - **`PeerLink` (lower)** speaks its own language and defines `PeerLinkHostPorts` (clock, derive PeerId, on_established, schedule_drop).
 - **`PeerLinkManager` (higher)** installs those ports via `MakeHostPorts()` — no `PeerLink` → `PeerLinkManager` include, no mutual `friend`.
@@ -32,13 +32,13 @@ Same rule as pp-browser composition vocabulary (lower peers must not embed highe
 
 | Concern | Home |
 |---------|------|
-| Chat envelopes, history pull, payment promises | pp-browser **rpc** |
-| Content-addressed blob fetch/push, DEK, CDN ladder | pp-browser **blob** |
-| Piece / bitfield / have-want / multi-peer swarm | pp-browser (future **blob** ops) — not Amp |
-| Call-media / media-relay session machines | pp-browser **realtime** |
-| Punch / circuit tunnel product coordinators | pp-browser |
+| Chat envelopes, history pull, payment promises | pp-dude **rpc** |
+| Content-addressed blob fetch/push, DEK, CDN ladder | pp-dude **blob** |
+| Piece / bitfield / have-want / multi-peer swarm | pp-dude (future **blob** ops) — not Amp |
+| Call-media / media-relay session machines | pp-dude **realtime** |
+| Punch / circuit tunnel product coordinators | pp-dude |
 | `/pp-ledger/rpc/1.0.0` request types, tip/range sync, checkpoints | **pp-ledger** |
-| `ledger_gateway` hop policy / MeshHost advertise | pp-browser / pp-node |
+| `ledger_gateway` hop policy / MeshHost advertise | pp-dude / pp-node |
 
 ## Anti-duplication rules
 
@@ -50,6 +50,6 @@ Same rule as pp-browser composition vocabulary (lower peers must not embed highe
 ## Related
 
 - This repo: [contracts/AMP-CHANNEL.md](contracts/AMP-CHANNEL.md) (L3)
-- pp-browser: `docs/contracts/L4_PROTOCOL_KINDS.md`, `docs/contracts/AMP-CHANNEL.md` (the protocols on channels)
+- pp-dude: `docs/contracts/L4_PROTOCOL_KINDS.md`, `docs/contracts/AMP-CHANNEL.md` (the protocols on channels)
 - pp-ledger: `docs/contracts/AMP_TRANSPORT.md`, `docs/architecture/PLATFORM_INTEGRATION.md`
 - Link plane: [ADR_LINK_PLANE.md](ADR_LINK_PLANE.md)

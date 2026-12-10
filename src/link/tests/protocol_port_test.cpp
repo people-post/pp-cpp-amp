@@ -4,6 +4,7 @@
 #include "amp/link/AmpAdpCarrier.h"
 #include "amp/link/AmpRuntime.h"
 #include "amp/link/ProtocolPort.h"
+#include "amp/L3/ChannelSessionAccess.h"
 #include "support/mesh_test_harness.h"
 
 #include <gtest/gtest.h>
@@ -18,12 +19,13 @@
 // Amp's port (docs/HOST_API.md § Step 3e): a protocol on a link — serve it, open it, warm a peer — from AmpRuntime
 // alone. The mesh's port is the same shape for a protocol to a peer.
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 using namespace std::chrono_literals;
 using pp::amp::ControlJsonChannelPolicy;
 using pp::amp::LinkErr;
+using pp::amp::LinkHandle;
 using pp::amp::PortChannel;
 using pp::amp::PortOpenErr;
 using pp::amp::PortOpenRoe;
@@ -217,9 +219,9 @@ TEST(ProtocolPortTest, TheHolderHearsTheEndOfAnOpenedChannel) {
   ASSERT_TRUE(h->runtime_a->RegisterEndpoint("b", h->ma_b));
   auto port = h->runtime_a->Port(kEcho, ControlJsonChannelPolicy());
   auto ended = std::make_shared<bool>(false);
-  const auto opened =
-      Open(*h, *port, "b", 10s,
-           {[](pp::Roe<std::vector<uint8_t>>) { return true; }, [ended](const char*) { *ended = true; }});
+  const auto opened = Open(
+      *h, *port, "b", 10s,
+      {[](pp::Roe<std::vector<uint8_t>>) { return true; }, [ended](const pp::amp::ChannelEnd&) { *ended = true; }});
   ASSERT_TRUE(opened.has_value() && opened->isOk());
   ASSERT_EQ(held->size(), 1u);
   (*held)[0]->Close();
@@ -229,9 +231,9 @@ TEST(ProtocolPortTest, TheHolderHearsTheEndOfAnOpenedChannel) {
   auto never = std::make_shared<bool>(false);
   h->runtime_b->SetRefuseUnhandledOpens(true);
   auto unserved = h->runtime_a->Port("/test/port/unserved/1", ControlJsonChannelPolicy());
-  const auto refused =
-      Open(*h, *unserved, "b", 10s,
-           {[](pp::Roe<std::vector<uint8_t>>) { return true; }, [never](const char*) { *never = true; }});
+  const auto refused = Open(
+      *h, *unserved, "b", 10s,
+      {[](pp::Roe<std::vector<uint8_t>>) { return true; }, [never](const pp::amp::ChannelEnd&) { *never = true; }});
   ASSERT_TRUE(refused.has_value() && !refused->isOk());
   RunUntil(*h, [] { return false; }, 200);
   EXPECT_FALSE(*never);
@@ -251,20 +253,23 @@ TEST(ProtocolPortTest, OpenChannelsAreCountedByProtocol) {
   EXPECT_EQ(counts.at(kEcho), 2u);
 }
 
-// Relayed first, then direct (pp-cpp-mesh's lab, L4): with a nested (carrier) link to the peer under the key and a
-// direct link to the same peer up beside it, a port's open by that key takes the direct link.
-TEST(ProtocolPortTest, AnOpenByAKeyWhoseLinkIsRelayedTakesADirectLinkToTheSamePeer) {
-  auto h = Harness();
-  auto held = std::make_shared<std::vector<std::shared_ptr<pp::amp::ChannelSession>>>();
-  auto served = ServeEcho(*h, held);
+// A direct link to "b" and, over a carrier channel on it, a nested (relayed) link to the same peer under its own key
+// "nested:b". Returns the direct link and the relayed one.
+std::optional<std::pair<LinkHandle, LinkHandle>> DirectAndRelayed(AmpMeshHarness& harness) {
+  AmpMeshHarness* h = &harness;
   h->runtime_b->EnableNestedCarrierAccept(true);
-  ASSERT_TRUE(h->runtime_a->RegisterEndpoint("b", h->ma_b));
+  if (!h->runtime_a->RegisterEndpoint("b", h->ma_b)) {
+    ADD_FAILURE() << "RegisterEndpoint";
+    return std::nullopt;
+  }
   auto direct_up = std::make_shared<std::optional<bool>>();
   h->runtime_a->EnsureAssociation("b", [direct_up](pp::amp::LinkRoe r) { *direct_up = r.isOk(); });
   RunUntil(*h, [&] { return direct_up->has_value(); });
-  ASSERT_EQ(*direct_up, std::optional<bool>(true));
+  EXPECT_EQ(*direct_up, std::optional<bool>(true));
   const auto direct = h->runtime_a->ConnectedLinkFor("b");
-  ASSERT_TRUE(direct.has_value());
+  if (!direct) {
+    return std::nullopt;
+  }
 
   // A carrier channel on the direct link, and a nested link over it under its own key: the "relayed" link.
   auto carrier_id = std::make_shared<std::optional<uint32_t>>();
@@ -278,24 +283,90 @@ TEST(ProtocolPortTest, AnOpenByAKeyWhoseLinkIsRelayedTakesADirectLinkToTheSamePe
     return carrier_id->has_value() &&
            h->runtime_a->GetChannelState(*direct, **carrier_id) == std::optional(pp::amp::ChannelState::Open);
   });
-  ASSERT_TRUE(carrier_id->has_value());
+  if (!carrier_id->has_value()) {
+    return std::nullopt;
+  }
   auto carrier = h->runtime_a->BindChannel(*direct, **carrier_id, pp::amp::CircuitCarrierChannelPolicy(),
                                            [](pp::Roe<std::vector<uint8_t>>) { return true; });
-  ASSERT_NE(carrier, nullptr);
+  if (!carrier) {
+    return std::nullopt;
+  }
   auto nested_up = std::make_shared<std::optional<bool>>();
   h->runtime_a->EstablishNestedOverCarrier("nested:b", carrier, true,
                                            [nested_up](pp::amp::LinkRoe r) { *nested_up = r.isOk(); });
   carrier.reset();
   RunUntil(*h, [&] { return nested_up->has_value(); });
-  ASSERT_EQ(*nested_up, std::optional<bool>(true));
-  const auto relayed = h->runtime_a->ConnectedLinkFor("nested:b");
-  ASSERT_TRUE(relayed.has_value());
-  ASSERT_NE(*relayed, *direct) << "the key's own link is the nested one (OpenChannel's rule)";
+  EXPECT_EQ(*nested_up, std::optional<bool>(true));
+  const auto relayed = h->runtime_a->SnapshotByDialKey("nested:b");
+  if (relayed.transport != pp::amp::TransportClass::Carrier || relayed.handle == *direct) {
+    ADD_FAILURE() << "the key's own link is the nested one";
+    return std::nullopt;
+  }
+  return std::make_pair(*direct, relayed.handle);
+}
+
+// Relayed first, then direct (pp-cpp-mesh's lab, L4): with a nested (carrier) link to the peer under the key and a
+// direct link to the same peer up beside it, a port's open by that key takes the direct link.
+TEST(ProtocolPortTest, AnOpenByAKeyWhoseLinkIsRelayedTakesADirectLinkToTheSamePeer) {
+  auto h = Harness();
+  auto held = std::make_shared<std::vector<std::shared_ptr<pp::amp::ChannelSession>>>();
+  auto served = ServeEcho(*h, held);
+  const auto links = DirectAndRelayed(*h);
+  ASSERT_TRUE(links.has_value());
+  const auto [direct, relayed] = *links;
+  EXPECT_EQ(h->runtime_a->ConnectedLinkFor("nested:b"), std::optional(direct)) << "Amp's one rule for a key (v8)";
 
   auto port = h->runtime_a->Port(kEcho, ControlJsonChannelPolicy());
   const auto opened = Open(*h, *port, "nested:b", 10s);
   ASSERT_TRUE(opened.has_value() && opened->isOk()) << (opened ? opened->error().message : "no answer");
-  EXPECT_EQ(opened->value().link, *direct) << "a new channel goes direct";
+  EXPECT_EQ(opened->value().link, direct) << "a new channel goes direct";
+}
+
+// v8: OpenChannel by key takes the port's rule — #235's key-own-link-first goes. Opened, bound and awaited by the key,
+// the channel is on the direct link; the relayed link stays (a channel on it stays where it is).
+TEST(ProtocolPortTest, OpenChannelByAKeyWhoseLinkIsRelayedTakesTheDirectLinkToo) {
+  auto h = Harness();
+  auto held = std::make_shared<std::vector<std::shared_ptr<pp::amp::ChannelSession>>>();
+  auto served = ServeEcho(*h, held);
+  const auto links = DirectAndRelayed(*h);
+  ASSERT_TRUE(links.has_value());
+  const auto [direct, relayed] = *links;
+
+  // A channel opened on the relayed link itself stays there.
+  auto on_relayed = std::make_shared<std::optional<uint32_t>>();
+  h->runtime_a->OpenChannel(relayed, kEcho, ControlJsonChannelPolicy(), [on_relayed](pp::amp::ChannelRoe r) {
+    if (r) {
+      *on_relayed = r.value();
+    }
+  });
+  RunUntil(*h, [&] {
+    return on_relayed->has_value() &&
+           h->runtime_a->GetChannelState(relayed, **on_relayed) == std::optional(pp::amp::ChannelState::Open);
+  });
+  ASSERT_TRUE(on_relayed->has_value());
+
+  auto channel = std::make_shared<std::optional<uint32_t>>();
+  h->runtime_a->OpenChannel("nested:b", kEcho, ControlJsonChannelPolicy(), [channel](pp::amp::ChannelRoe r) {
+    if (r) {
+      *channel = r.value();
+    }
+  });
+  RunUntil(*h, [&] { return channel->has_value(); });
+  ASSERT_TRUE(channel->has_value());
+  auto awaited = std::make_shared<std::optional<pp::amp::ChannelOpenRoe>>();
+  h->runtime_a->AwaitChannelOpen("nested:b", **channel, 10s,
+                                 [awaited](pp::amp::ChannelOpenRoe r) { *awaited = std::move(r); });
+  RunUntil(*h, [&] { return awaited->has_value(); });
+  ASSERT_TRUE(awaited->has_value() && (*awaited)->isOk());
+  EXPECT_EQ(h->runtime_a->GetChannelState(direct, **channel), std::optional(pp::amp::ChannelState::Open))
+      << "opened on the direct link";
+  auto bound = h->runtime_a->BindChannel("nested:b", **channel, ControlJsonChannelPolicy(),
+                                         [](pp::Roe<std::vector<uint8_t>>) { return true; });
+  ASSERT_NE(bound, nullptr);
+  EXPECT_TRUE(bound->Send(std::vector<uint8_t>{'h', 'i'}).isOk()) << "bound where it was opened";
+  EXPECT_EQ(h->runtime_a->GetChannelState(relayed, **on_relayed), std::optional(pp::amp::ChannelState::Open))
+      << "the relayed link's channel stays";
+  EXPECT_EQ(h->runtime_a->LinksOfPeer(h->peer_id_b).size(), 2u) << "both links stay up";
 }
 
 TEST(ProtocolPortTest, EveryDialReasonHasAPortCode) {
@@ -326,9 +397,9 @@ TEST(ProtocolPortTest, EveryDialReasonHasAPortCode) {
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 // A port with a policy per class (v7.7; pp-dude CR031 step 8): a call's control and media on one protocol id. B binds
@@ -363,8 +434,8 @@ TEST(ProtocolPortTest, APortWithAPolicyPerClassBindsEachChannelWithItsOwn) {
 
   ASSERT_EQ(got->size(), 2u);
   for (const PortChannel& ch : *got) {
-    ASSERT_NE(ch.session->Mux(), nullptr);
-    EXPECT_EQ(ch.session->Mux()->Class(ch.session->ChannelId()), ch.cls)
+    ASSERT_NE(pp::amp::ChannelSessionAccess::Mux(*ch.session), nullptr);
+    EXPECT_EQ(pp::amp::ChannelSessionAccess::Mux(*ch.session)->Class(ch.session->ChannelId()), ch.cls)
         << "B bound the channel with its own class's policy";
   }
   EXPECT_EQ((*got)[0].cls, pp::amp::ChannelClass::Control);
@@ -413,4 +484,4 @@ TEST(ProtocolPortTest, APortNamesEachClassOnce) {
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test

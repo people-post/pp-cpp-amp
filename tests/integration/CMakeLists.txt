@@ -9,6 +9,7 @@ add_executable(pp_amp_integration_test
 
 target_include_directories(pp_amp_integration_test PRIVATE
   ${PP_AMP_SOURCE_ROOT}/include
+  ${PP_AMP_INTERNAL_INCLUDE_DIR}
   ${PP_AMP_SOURCE_ROOT}/tests)
 
 target_link_libraries(pp_amp_integration_test PRIVATE

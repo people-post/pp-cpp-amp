@@ -5,19 +5,18 @@ plane, wire v2 ([A029](DECISIONS.md#a029--a-smaller-packet-one-sealed-header-der
 Session over a carrier ([A024](DECISIONS.md#a024--amp-call-media-over-circuit--nested-session)), and the test matrices
 under [testing/](testing/TEST_MATRIX.md) except the rows below.
 
-> Collected from pp-browser `projects/adp/CURRENT_STATE.md` (§ Next) and `PHASES.md` at
+> Collected from pp-dude `projects/adp/CURRENT_STATE.md` (§ Next) and `PHASES.md` at
 > [3e407e3](https://github.com/people-post/pp-dude/tree/3e407e342320719794edd3025c0c7a632bb5f13a/projects/adp), the
 > deferred rows of the test matrices, and what [A029](DECISIONS.md#a029--a-smaller-packet-one-sealed-header-derived-nonces-no-second-tag)
-> left open (pp-browser [CR025](https://github.com/people-post/pp-dude/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)).
-> Only the library's own work is here; the app's adoption phases stay in pp-browser's
+> left open (pp-dude [CR025](https://github.com/people-post/pp-dude/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)).
+> Only the library's own work is here; the app's adoption phases stay in pp-dude's
 > [projects/adp](https://github.com/people-post/pp-dude/tree/main/projects/adp/).
 
 ## Open
 
 | Item | What | From |
 |------|------|------|
-| **A-INT-10** (stretch) | An integration test of the handshake under loss: an MSH chunk lost and resent by ADP's reliable delivery. The fault matrix still starts its faults after the handshake ([FAULT_CASES](FAULT_CASES.md)) | [TEST_MATRIX](testing/TEST_MATRIX.md#failure-propagation-matrix); pp-browser CURRENT_STATE § Next 4 |
-| **Budgets on by default** (v8) | A-ADV-01/05/07 are built ([HOST_API](HOST_API.md) 3d) but off in v7.x; pp-cpp-mesh's role presets turn them on first (CR031 step 4), then v8 makes them the default | [HOST_API](HOST_API.md); pp-dude CR031 |
+| **A-INT-10** (stretch) | An integration test of the handshake under loss: an MSH chunk lost and resent by ADP's reliable delivery. The fault matrix still starts its faults after the handshake ([FAULT_CASES](FAULT_CASES.md)) | [TEST_MATRIX](testing/TEST_MATRIX.md#failure-propagation-matrix); pp-dude CURRENT_STATE § Next 4 |
 
 ## Left open by a decision (not planned)
 
@@ -29,8 +28,8 @@ under [testing/](testing/TEST_MATRIX.md) except the rows below.
 
 ## Not this library's
 
-Open items in pp-browser's `projects/adp` that are the app's or pp-cpp-mesh's, listed so they are not looked for here:
+Open items in pp-dude's `projects/adp` that are the app's or pp-cpp-mesh's, listed so they are not looked for here:
 listen policy and mDNS-only edge cases (D8 follow-on; LAN discovery is pp-cpp-mesh's), the org seed's UDP port, and
 moving L4 teardown out of frame callbacks into the parent ([A027](DECISIONS.md#a027--parent-only-destroy-l3l4-ownership-hierarchy)
-follow-on: call media, media relay and circuit are the app's and pp-cpp-mesh's code). See pp-browser
+follow-on: call media, media relay and circuit are the app's and pp-cpp-mesh's code). See pp-dude
 [CURRENT_STATE](https://github.com/people-post/pp-dude/blob/main/projects/adp/CURRENT_STATE.md).

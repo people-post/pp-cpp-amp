@@ -1,5 +1,6 @@
 #include "amp/L3/ChannelMux.h"
 #include "amp/L3/ChannelPolicy.h"
+#include "amp/L3/ChannelSessionAccess.h"
 #include "support/mesh_test_harness.h"
 
 #include <gtest/gtest.h>
@@ -14,14 +15,15 @@
 // (v7.7.1): a session bound to a channel still opening (the peer has not acked it) and one bound to a channel not
 // opened yet (bound before the peer's OPEN). ASan finds a session that calls into the mux after the link went.
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 using pp::amp::ChannelMux;
+using pp::amp::ChannelRoe;
 using pp::amp::ChannelSession;
 using pp::amp::ChannelState;
 using pp::amp::ControlJsonChannelPolicy;
-using pp::amp::PeerLinkManager;
+using pp::amp::LinkRoe;
 
 std::unique_ptr<AmpMeshHarness> Harness() {
   EXPECT_GE(sodium_init(), 0);
@@ -33,7 +35,7 @@ std::unique_ptr<AmpMeshHarness> Harness() {
 bool Associate(AmpMeshHarness& h) {
   bool done = false;
   bool ok = false;
-  h.runtime_a->EnsureAssociation("b", [&](PeerLinkManager::LinkRoe r) {
+  h.runtime_a->EnsureAssociation("b", [&](LinkRoe r) {
     done = true;
     ok = static_cast<bool>(r);
   });
@@ -54,7 +56,7 @@ TEST(PendingChannelDropTest, ALinkDropEndsSessionsOnOpeningAndNotYetOpenedChanne
 
   // Opened, and bound before the peer acks: B does not run until the link is gone.
   std::optional<uint32_t> opening;
-  rt.OpenChannel("b", "/test/pending/1", ControlJsonChannelPolicy(), [&](PeerLinkManager::ChannelRoe r) {
+  rt.OpenChannel("b", "/test/pending/1", ControlJsonChannelPolicy(), [&](ChannelRoe r) {
     if (r.isOk()) {
       opening = r.value();
     }
@@ -64,7 +66,7 @@ TEST(PendingChannelDropTest, ALinkDropEndsSessionsOnOpeningAndNotYetOpenedChanne
   std::vector<std::string> opening_ends;
   auto on_opening = rt.BindChannel(
       "b", *opening, ControlJsonChannelPolicy(), [](pp::Roe<std::vector<uint8_t>>) { return true; },
-      [&](const char* reason) { opening_ends.emplace_back(reason ? reason : ""); });
+      [&](const pp::amp::ChannelEnd& end) { opening_ends.emplace_back(end.text); });
   ASSERT_NE(on_opening, nullptr);
 
   // Bound to the channel B opens next (A dialed: B's are even), before B opens it.
@@ -73,7 +75,7 @@ TEST(PendingChannelDropTest, ALinkDropEndsSessionsOnOpeningAndNotYetOpenedChanne
   std::vector<std::string> unopened_ends;
   auto unopened = rt.BindChannel(
       *link, kNotOpenedYet, ControlJsonChannelPolicy(), [](pp::Roe<std::vector<uint8_t>>) { return true; },
-      [&](const char* reason) { unopened_ends.emplace_back(reason ? reason : ""); });
+      [&](const pp::amp::ChannelEnd& end) { unopened_ends.emplace_back(end.text); });
   ASSERT_NE(unopened, nullptr);
 
   ASSERT_EQ(rt.RequestDropLink("b"), 1u);
@@ -88,7 +90,7 @@ TEST(PendingChannelDropTest, ALinkDropEndsSessionsOnOpeningAndNotYetOpenedChanne
       << "a session bound before its channel's OPEN hears the link drop";
   for (const auto& session : {on_opening, unopened}) {
     EXPECT_TRUE(session->IsClosed());
-    EXPECT_EQ(session->Mux(), nullptr) << "it forgot the freed mux";
+    EXPECT_EQ(pp::amp::ChannelSessionAccess::Mux(*session), nullptr) << "it forgot the freed mux";
     EXPECT_FALSE(session->Send(std::vector<uint8_t>{'x'})) << "a write reaches no freed mux";
   }
   for (int i = 0; i < 10; ++i) {
@@ -102,4 +104,4 @@ TEST(PendingChannelDropTest, ALinkDropEndsSessionsOnOpeningAndNotYetOpenedChanne
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test

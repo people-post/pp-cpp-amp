@@ -50,7 +50,7 @@ constexpr size_t kMaxInternedResetReasons = 64;
 } // namespace
 
 const char* ChannelMux::PeerResetReason(const uint32_t code) {
-  if (code == kResetCodeDefault) {
+  if (code == kChannelResetCodeDefault) {
     return kPeerResetReason;
   }
   if (code == kResetCodeUnknownFrameType) {
@@ -75,6 +75,7 @@ ChannelEnd DescribeChannelEnd(const char* reason) {
   if (!reason) {
     return end;
   }
+  end.text = reason;
   const std::string_view text(reason);
   if (const auto code = ChannelMux::PeerResetCode(reason)) {
     end.reason = ChannelEndReason::PeerReset;
@@ -116,7 +117,7 @@ std::optional<uint32_t> ChannelMux::PeerResetCode(const char* reason) {
   }
   const std::string_view text(reason);
   if (text == kPeerResetReason) {
-    return kResetCodeDefault;
+    return kChannelResetCodeDefault;
   }
   if (text == kPeerResetUnknownFrameType) {
     return kResetCodeUnknownFrameType;

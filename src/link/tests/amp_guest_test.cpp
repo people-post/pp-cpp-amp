@@ -15,7 +15,7 @@
 // The guest view (docs/HOST_API.md § The guest view, v7.6): what a library hosted on another's Amp node uses — ports,
 // the lane, the clock, dial registration, counts — and none of the host's controls.
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 using namespace std::chrono_literals;
@@ -138,4 +138,4 @@ TEST(AmpGuestTest, AGuestPostsAndTimesOnTheHostsLane) {
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test

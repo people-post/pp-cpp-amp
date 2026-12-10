@@ -16,7 +16,7 @@
 // The link plane's state as the lane publishes it (AmpRuntime::PublishLinkState): read on any thread with no io lock
 // (pp-browser #816), the same answers a direct read gives, and a listener told only when something changed.
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 using pp::amp::AmpRuntime;
@@ -53,7 +53,7 @@ bool Associate(AmpMeshHarness& h) {
   }
   bool done = false;
   bool ok = false;
-  h.runtime_a->EnsureAssociation("b", [&](pp::amp::PeerLinkManager::LinkRoe r) {
+  h.runtime_a->EnsureAssociation("b", [&](pp::amp::LinkRoe r) {
     done = true;
     ok = static_cast<bool>(r);
   });
@@ -92,7 +92,7 @@ void ExpectSameAnswers(const AmpRuntime& rt, const LinkStateView& view, const st
               carrier.transport == pp::amp::TransportClass::Carrier && carrier.base.phase == PeerLinkPhase::Connected)
         << peer;
   }
-  EXPECT_EQ(view.link_count, rt.Links().CountLinks());
+  EXPECT_EQ(view.link_count, rt.CountLinks());
 }
 
 TEST(LinkStateViewTest, NothingIsPublishedUntilAHostAsks) {
@@ -254,4 +254,4 @@ TEST(LinkStateViewTest, TheEndpointChecksRefuseWhatRegistrationRefuses) {
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test

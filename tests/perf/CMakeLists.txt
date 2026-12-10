@@ -11,6 +11,7 @@ add_executable(pp_amp_perf
 
 target_include_directories(pp_amp_perf PRIVATE
   ${PP_AMP_SOURCE_ROOT}/include
+  ${PP_AMP_INTERNAL_INCLUDE_DIR}
   ${PP_AMP_SOURCE_ROOT}/tests
   ${PP_AMP_SOURCE_ROOT}/tests/perf
   ${PP_AMP_SOURCE_ROOT}/src)

@@ -1,6 +1,6 @@
 # ADP — design (L1 wire)
 
-> Moved from pp-browser `projects/adp/DESIGN.md` at [3e407e3](https://github.com/people-post/pp-dude/blob/3e407e342320719794edd3025c0c7a632bb5f13a/projects/adp/DESIGN.md) (pp-browser [CR025](https://github.com/people-post/pp-dude/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)). Links back into pp-browser point at its `main`.
+> Moved from pp-dude `projects/adp/DESIGN.md` at [3e407e3](https://github.com/people-post/pp-dude/blob/3e407e342320719794edd3025c0c7a632bb5f13a/projects/adp/DESIGN.md) (pp-dude [CR025](https://github.com/people-post/pp-dude/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)). Links back into pp-dude point at its `main`.
 
 **Scope:** L1 only. Full stack: [STACK.md](STACK.md). L2/L3 contracts: [AMP-SESSION.md](contracts/AMP-SESSION.md), [AMP-CHANNEL.md](contracts/AMP-CHANNEL.md).
 

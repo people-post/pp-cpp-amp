@@ -1,6 +1,5 @@
 #include "amp/L3/ChannelPolicy.h"
 #include "amp/link/AmpRuntime.h"
-#include "amp/link/MeshRuntime.h"
 #include "amp/link/Types.h"
 #include "support/mesh_test_harness.h"
 
@@ -11,19 +10,17 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <type_traits>
 #include <vector>
 
 // Step 3e's verbs (docs/HOST_API.md): what pp-cpp-mesh reached past the surface for — a mux, a PeerLink, the
 // Endpoint — asked of AmpRuntime and ChannelSession alone.
 
-// What a host wrote on v7.2 (pp-cpp-mesh's MeshPorts.h) still compiles on v7.3: the class keeps the old name until
-// v8, and AmpRuntime is the name to write (an alias cannot be forward-declared).
+// v8: the class itself is AmpRuntime, so a host may forward-declare it (pp-cpp-mesh's MeshPorts.h does).
 namespace pp::amp {
-class MeshRuntime;
+class AmpRuntime;
 } // namespace pp::amp
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 using namespace std::chrono_literals;
@@ -34,15 +31,6 @@ using pp::amp::ChannelState;
 using pp::amp::ControlJsonChannelPolicy;
 using pp::amp::LinkErr;
 using pp::amp::LinkHandle;
-using pp::amp::PeerLinkManager;
-
-// One error enum: the manager's names are aliases of the supported ones (they leave at v8).
-static_assert(std::is_same_v<PeerLinkManager::Err, LinkErr>);
-// The runtime's old name is the same class until v8 (a host's MeshRuntime code builds on v7.3).
-static_assert(std::is_same_v<pp::amp::MeshRuntime, pp::amp::AmpRuntime>);
-static_assert(std::is_same_v<PeerLinkManager::LinkRoe, pp::amp::LinkRoe>);
-static_assert(std::is_same_v<PeerLinkManager::ChannelRoe, ChannelRoe>);
-static_assert(std::is_same_v<PeerLinkManager::Failure, pp::amp::LinkFailure>);
 
 constexpr const char* kServed = "/test/host-verbs/served/1";
 
@@ -138,20 +126,6 @@ TEST(HostApiVerbsTest, AnOpenThatTimesOutIsReset) {
   ASSERT_FALSE((*result)->isOk());
   EXPECT_EQ((*result)->error().GetCode(), ChannelOpenErr::Timeout);
   EXPECT_NE(h->runtime_a->GetChannelState(link, channel), std::optional(ChannelState::Opening)) << "reset";
-}
-
-// The bool form (it leaves at v8) keeps its behaviour: a timed-out open stays as it was.
-TEST(HostApiVerbsTest, TheBoolFormLeavesATimedOutOpenAsItWas) {
-  auto h = Harness();
-  const LinkHandle link = Connect(*h);
-  const auto opened = OpenOn(*h, link, kServed);
-  ASSERT_TRUE(opened.has_value() && opened->isOk());
-  const uint32_t channel = opened->value();
-  auto ok = std::make_shared<std::optional<bool>>();
-  h->runtime_a->WhenChannelOpenIn("b", channel, 300ms, [ok](bool r) { *ok = r; });
-  RunUntil(*h, [&] { return ok->has_value(); }, 2000, /*b_silent=*/true);
-  EXPECT_EQ(*ok, std::optional<bool>(false));
-  EXPECT_EQ(h->runtime_a->GetChannelState(link, channel), std::optional(ChannelState::Opening));
 }
 
 TEST(HostApiVerbsTest, APeersConnectedLinksAreListed) {
@@ -283,4 +257,4 @@ TEST(HostApiVerbsTest, ABoundChannelsPolicyChanges) {
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test

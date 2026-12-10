@@ -1,6 +1,7 @@
 #pragma once
 
-#include "amp/L1/Connection.h"
+// Supported, and stands alone (v7.8): it includes no internal header (L1/Connection.h until then).
+#include "amp/L1/Types.h"
 #include "amp/link/LinkIdentity.h"
 
 #include <cstdint>
@@ -20,8 +21,10 @@ namespace pp::amp {
 struct LinkStatsView {
   struct Link {
     LinkHandle handle;
-    /** PeerLinkManager::LinkConnectionStats: the link's own connection, or for a nested link the one carrying it. */
+    /** The link's own connection's stats, or for a nested link the one carrying it. */
     std::optional<adp::ConnectionStats> stats;
+    /** The link's snapshot (AmpRuntime::SnapshotOf, v7.8). */
+    LinkSnapshotEx snapshot;
   };
 
   /** Rises by one with each publish. 0: nothing published yet. */
@@ -54,6 +57,14 @@ struct LinkStatsView {
     }
     return it->second.stats;
   }
+  /** AmpRuntime::SnapshotOf(handle) as published: nullopt when that link (that generation of it) is not in the table. */
+  std::optional<LinkSnapshotEx> SnapshotOf(LinkHandle handle) const {
+    const auto it = links.find(handle.id.value);
+    if (it == links.end() || it->second.handle != handle) {
+      return std::nullopt;
+    }
+    return it->second.snapshot;
+  }
   /** GetSnapshotByDialKey(key) as published: Unavailable for a key it holds nothing for. */
   LinkSnapshotEx SnapshotByDialKey(const DialKey& key) const {
     if (const auto it = snapshots.find(key); it != snapshots.end()) {
@@ -79,7 +90,7 @@ struct LinkStatsView {
     }
     return {};
   }
-  /** The link bound to `key`, as WithLiveLinkByDialKey finds it. */
+  /** The link bound to `key` (its own dial key, an alias, or the peer's PeerId). */
   std::optional<LinkHandle> LinkByDialKey(const DialKey& key) const {
     const auto it = by_dial_key.find(key);
     if (it == by_dial_key.end()) {

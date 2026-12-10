@@ -12,6 +12,7 @@
 #include "amp/link/Types.h"
 #include "crypto/MlDsa.h"
 #include "perf_report.h"
+#include "perf_stack.h"
 #include "support/amp_integration_harness.h"
 #include "support/mesh_harness_support.h"
 
@@ -27,7 +28,7 @@
 namespace pp::amp::perf {
 namespace {
 
-using HarnessSide = pbr::test::HarnessSide;
+using HarnessSide = amp_test::HarnessSide;
 
 pp::adp::PeerKey L1Key(const uint8_t fill = 0x55) {
   pp::adp::PeerKey k;
@@ -291,7 +292,7 @@ bool RunE1(const int warmup, const int iters) {
   samples.reserve(static_cast<size_t>(case_iters));
 
   for (int i = 0; i < case_warmup + case_iters; ++i) {
-    auto created = pbr::test::MakeAmpIntegrationHarness();
+    auto created = amp_test::MakeAmpIntegrationHarness();
     if (!created || !(*created)->Associate()) {
       std::fprintf(stderr, "E1 Associate failed\n");
       return false;
@@ -368,7 +369,7 @@ bool RunE2(const int warmup, const int iters) {
   samples.reserve(static_cast<size_t>(case_iters));
 
   for (int i = 0; i < case_warmup + case_iters; ++i) {
-    auto created = pbr::test::MakeAmpIntegrationHarness();
+    auto created = amp_test::MakeAmpIntegrationHarness();
     if (!created || !(*created)->Associate()) {
       std::fprintf(stderr, "E2 Associate failed\n");
       return false;
@@ -445,7 +446,7 @@ bool RunE3(const int warmup, const int iters) {
   samples.reserve(static_cast<size_t>(case_iters));
 
   for (int i = 0; i < case_warmup + case_iters; ++i) {
-    auto created = pbr::test::MakeAmpIntegrationHarness();
+    auto created = amp_test::MakeAmpIntegrationHarness();
     if (!created || !(*created)->Associate()) {
       std::fprintf(stderr, "E3 Associate failed\n");
       return false;
@@ -536,8 +537,6 @@ bool RunD1Multi(const int warmup, const int drive_iters) {
     auto hub = pp::adp::MemoryDatagramIo::MakeHub();
     const auto hub_addr = pp::adp::IpEndpoint::V4(10, 9, 0, 1, 9000);
     auto hub_io = std::make_shared<pp::adp::MemoryDatagramIo>(hub, hub_addr);
-    auto hub_ep = std::make_unique<pp::adp::Endpoint>(hub_io, clock);
-    hub_ep->SetAcceptEnabled(true);
 
     auto hub_keys = crypto::MlDsa::GenerateKeyPair();
     if (!hub_keys) {
@@ -546,13 +545,18 @@ bool RunD1Multi(const int warmup, const int drive_iters) {
     pp::amp::MshIdentity hub_id;
     hub_id.ml_dsa_secret_key = std::move(hub_keys->secret_key);
     hub_id.ml_dsa_public_key = std::move(hub_keys->public_key);
-    auto hub_peer = pbr::test::DeriveTestPeerId(hub_id.ml_dsa_public_key);
+    auto hub_peer = amp_test::DeriveTestPeerId(hub_id.ml_dsa_public_key);
     if (!hub_peer) {
       return false;
     }
-    auto cfg = pbr::test::AmpMeshTestLinkConfig();
+    auto cfg = amp_test::AmpMeshTestLinkConfig();
     cfg.max_links = 48;
-    auto hub_rt = std::make_unique<pp::amp::AmpRuntime>(*hub_ep, hub_id, *hub_peer, cfg);
+    auto hub_stack = pp::amp::perf::MakePerfStack(hub_io, clock, hub_id, *hub_peer, cfg);
+    if (!hub_stack) {
+      return false;
+    }
+    pp::amp::AmpRuntime* hub_rt = &hub_stack->Runtime();
+    hub_rt->SetAcceptInbound(true);
     hub_rt->Start();
     auto hub_ma = pp::amp::FormatAdpMultiaddr(hub_addr, *hub_peer);
     if (!hub_ma) {
@@ -561,8 +565,8 @@ bool RunD1Multi(const int warmup, const int drive_iters) {
 
     struct Client {
       std::shared_ptr<pp::adp::MemoryDatagramIo> io;
-      std::unique_ptr<pp::adp::Endpoint> ep;
-      std::unique_ptr<pp::amp::AmpRuntime> rt;
+      std::unique_ptr<pp::amp::AmpStack> stack;
+      pp::amp::AmpRuntime* rt = nullptr;
       std::string alias;
     };
     std::vector<Client> clients;
@@ -573,7 +577,6 @@ bool RunD1Multi(const int warmup, const int drive_iters) {
       const auto addr = pp::adp::IpEndpoint::V4(10, 9, static_cast<uint8_t>(1 + i / 200),
                                                 static_cast<uint8_t>(1 + (i % 200)), static_cast<uint16_t>(10000 + i));
       c.io = std::make_shared<pp::adp::MemoryDatagramIo>(hub, addr);
-      c.ep = std::make_unique<pp::adp::Endpoint>(c.io, clock);
       auto keys = crypto::MlDsa::GenerateKeyPair();
       if (!keys) {
         return false;
@@ -581,35 +584,40 @@ bool RunD1Multi(const int warmup, const int drive_iters) {
       pp::amp::MshIdentity id;
       id.ml_dsa_secret_key = std::move(keys->secret_key);
       id.ml_dsa_public_key = std::move(keys->public_key);
-      auto peer = pbr::test::DeriveTestPeerId(id.ml_dsa_public_key);
+      auto peer = amp_test::DeriveTestPeerId(id.ml_dsa_public_key);
       if (!peer) {
         return false;
       }
-      c.rt = std::make_unique<pp::amp::AmpRuntime>(*c.ep, id, *peer, cfg);
+      c.stack = pp::amp::perf::MakePerfStack(c.io, clock, id, *peer, cfg);
+      if (!c.stack) {
+        return false;
+      }
+      c.rt = &c.stack->Runtime();
       c.rt->Start();
       c.alias = "hub";
-      if (!static_cast<bool>(c.rt->Links().RegisterEndpoint(c.alias, *hub_ma))) {
+      if (!static_cast<bool>(pp::amp::RuntimeAccess::Links(*c.rt).RegisterEndpoint(c.alias, *hub_ma))) {
         std::fprintf(stderr, "D1Multi RegisterEndpoint failed\n");
         return false;
       }
       bool done = false;
       bool ok = false;
-      c.rt->Links().EnsureAssociation(c.alias, [&](pp::amp::PeerLinkManager::LinkRoe result) {
+      pp::amp::RuntimeAccess::Links(*c.rt).EnsureAssociation(c.alias, [&](pp::amp::LinkRoe result) {
         ok = result.isOk();
         done = true;
       });
-      for (size_t round = 0; round < 2000 && !(done && c.rt->Links().IsConnected(c.alias)); ++round) {
+      for (size_t round = 0; round < 2000 && !(done && pp::amp::RuntimeAccess::Links(*c.rt).IsConnected(c.alias));
+           ++round) {
         hub_rt->Drive();
         c.rt->Drive();
         for (auto& other : clients) {
           other.rt->Drive();
         }
       }
-      if (!ok || !c.rt->Links().IsConnected(c.alias)) {
+      if (!ok || !pp::amp::RuntimeAccess::Links(*c.rt).IsConnected(c.alias)) {
         std::fprintf(stderr, "D1Multi Associate failed for client %d\n", i);
         return false;
       }
-      c.rt->Links().MarkHot(c.alias);
+      pp::amp::RuntimeAccess::Links(*c.rt).MarkHot(c.alias);
       clients.push_back(std::move(c));
     }
 
@@ -619,12 +627,13 @@ bool RunD1Multi(const int warmup, const int drive_iters) {
       for (auto& c : clients) {
         c.rt->Drive();
       }
-      if (hub_rt->Links().CountLinks() >= static_cast<size_t>(n_links)) {
+      if (pp::amp::RuntimeAccess::Links(*hub_rt).CountLinks() >= static_cast<size_t>(n_links)) {
         break;
       }
     }
-    if (hub_rt->Links().CountLinks() < static_cast<size_t>(n_links)) {
-      std::fprintf(stderr, "D1Multi hub links=%zu want=%d\n", hub_rt->Links().CountLinks(), n_links);
+    if (pp::amp::RuntimeAccess::Links(*hub_rt).CountLinks() < static_cast<size_t>(n_links)) {
+      std::fprintf(stderr, "D1Multi hub links=%zu want=%d\n", pp::amp::RuntimeAccess::Links(*hub_rt).CountLinks(),
+                   n_links);
       return false;
     }
 
@@ -815,8 +824,6 @@ bool RunD2(const int warmup, const int iters) {
     auto hub = pp::adp::MemoryDatagramIo::MakeHub();
     const auto hub_addr = pp::adp::IpEndpoint::V4(10, 8, 0, 1, 8000);
     auto hub_io = std::make_shared<pp::adp::MemoryDatagramIo>(hub, hub_addr);
-    auto hub_ep = std::make_unique<pp::adp::Endpoint>(hub_io, clock);
-    hub_ep->SetAcceptEnabled(true);
 
     auto hub_keys = crypto::MlDsa::GenerateKeyPair();
     if (!hub_keys) {
@@ -825,13 +832,18 @@ bool RunD2(const int warmup, const int iters) {
     pp::amp::MshIdentity hub_id;
     hub_id.ml_dsa_secret_key = std::move(hub_keys->secret_key);
     hub_id.ml_dsa_public_key = std::move(hub_keys->public_key);
-    auto hub_peer = pbr::test::DeriveTestPeerId(hub_id.ml_dsa_public_key);
+    auto hub_peer = amp_test::DeriveTestPeerId(hub_id.ml_dsa_public_key);
     if (!hub_peer) {
       return false;
     }
-    auto cfg = pbr::test::AmpMeshTestLinkConfig();
+    auto cfg = amp_test::AmpMeshTestLinkConfig();
     cfg.max_links = 48;
-    auto hub_rt = std::make_unique<pp::amp::AmpRuntime>(*hub_ep, hub_id, *hub_peer, cfg);
+    auto hub_stack = pp::amp::perf::MakePerfStack(hub_io, clock, hub_id, *hub_peer, cfg);
+    if (!hub_stack) {
+      return false;
+    }
+    pp::amp::AmpRuntime* hub_rt = &hub_stack->Runtime();
+    hub_rt->SetAcceptInbound(true);
     hub_rt->Start();
     auto hub_ma = pp::amp::FormatAdpMultiaddr(hub_addr, *hub_peer);
     if (!hub_ma) {
@@ -839,9 +851,9 @@ bool RunD2(const int warmup, const int iters) {
     }
 
     size_t received = 0;
-    hub_rt->Links().SetProtocolHandler(
+    pp::amp::RuntimeAccess::Links(*hub_rt).SetProtocolHandler(
         "/pp-perf/fanin/1.0.0", [&](pp::amp::LinkHandle handle, const std::string&, uint32_t channel_id) {
-          hub_rt->Links().WithLiveLink(handle, [&](pp::amp::PeerLink& link) {
+          pp::amp::RuntimeAccess::Links(*hub_rt).WithLiveLink(handle, [&](pp::amp::PeerLink& link) {
             if (!link.Mux()) {
               return;
             }
@@ -851,16 +863,15 @@ bool RunD2(const int warmup, const int iters) {
         });
 
     struct Client {
-      std::unique_ptr<pp::adp::Endpoint> ep;
+      std::unique_ptr<pp::amp::AmpStack> stack;
       std::shared_ptr<pp::adp::MemoryDatagramIo> io;
-      std::unique_ptr<pp::amp::AmpRuntime> rt;
+      pp::amp::AmpRuntime* rt = nullptr;
     };
     std::vector<Client> clients;
     for (int i = 0; i < kClients; ++i) {
       Client c;
       const auto addr = pp::adp::IpEndpoint::V4(10, 8, 1, static_cast<uint8_t>(i + 1), static_cast<uint16_t>(8100 + i));
       c.io = std::make_shared<pp::adp::MemoryDatagramIo>(hub, addr);
-      c.ep = std::make_unique<pp::adp::Endpoint>(c.io, clock);
       auto keys = crypto::MlDsa::GenerateKeyPair();
       if (!keys) {
         return false;
@@ -868,29 +879,34 @@ bool RunD2(const int warmup, const int iters) {
       pp::amp::MshIdentity id;
       id.ml_dsa_secret_key = std::move(keys->secret_key);
       id.ml_dsa_public_key = std::move(keys->public_key);
-      auto peer = pbr::test::DeriveTestPeerId(id.ml_dsa_public_key);
+      auto peer = amp_test::DeriveTestPeerId(id.ml_dsa_public_key);
       if (!peer) {
         return false;
       }
-      c.rt = std::make_unique<pp::amp::AmpRuntime>(*c.ep, id, *peer, cfg);
+      c.stack = pp::amp::perf::MakePerfStack(c.io, clock, id, *peer, cfg);
+      if (!c.stack) {
+        return false;
+      }
+      c.rt = &c.stack->Runtime();
       c.rt->Start();
-      if (!static_cast<bool>(c.rt->Links().RegisterEndpoint("hub", *hub_ma))) {
+      if (!static_cast<bool>(pp::amp::RuntimeAccess::Links(*c.rt).RegisterEndpoint("hub", *hub_ma))) {
         return false;
       }
       bool done = false;
       bool ok = false;
-      c.rt->Links().EnsureAssociation("hub", [&](pp::amp::PeerLinkManager::LinkRoe result) {
+      pp::amp::RuntimeAccess::Links(*c.rt).EnsureAssociation("hub", [&](pp::amp::LinkRoe result) {
         ok = result.isOk();
         done = true;
       });
-      for (size_t round = 0; round < 2000 && !(done && c.rt->Links().IsConnected("hub")); ++round) {
+      for (size_t round = 0; round < 2000 && !(done && pp::amp::RuntimeAccess::Links(*c.rt).IsConnected("hub"));
+           ++round) {
         hub_rt->Drive();
         c.rt->Drive();
         for (auto& other : clients) {
           other.rt->Drive();
         }
       }
-      if (!ok || !c.rt->Links().IsConnected("hub")) {
+      if (!ok || !pp::amp::RuntimeAccess::Links(*c.rt).IsConnected("hub")) {
         std::fprintf(stderr, "D2 Associate failed client %d\n", i);
         return false;
       }
@@ -902,13 +918,13 @@ bool RunD2(const int warmup, const int iters) {
     for (auto& c : clients) {
       bool done = false;
       std::optional<uint32_t> ch;
-      c.rt->Links().OpenChannel("hub", "/pp-perf/fanin/1.0.0", pp::amp::BulkChannelPolicy(),
-                                [&](pp::amp::PeerLinkManager::ChannelRoe result) {
-                                  if (result.isOk()) {
-                                    ch = result.value();
-                                  }
-                                  done = true;
-                                });
+      pp::amp::RuntimeAccess::Links(*c.rt).OpenChannel("hub", "/pp-perf/fanin/1.0.0", pp::amp::BulkChannelPolicy(),
+                                                       [&](pp::amp::ChannelRoe result) {
+                                                         if (result.isOk()) {
+                                                           ch = result.value();
+                                                         }
+                                                         done = true;
+                                                       });
       for (size_t round = 0; round < 500 && !done; ++round) {
         hub_rt->Drive();
         for (auto& x : clients) {
@@ -929,7 +945,7 @@ bool RunD2(const int warmup, const int iters) {
       while (sent < kBytesPerClient) {
         const size_t n = std::min(kChunk, kBytesPerClient - sent);
         std::vector<uint8_t> chunk(n, static_cast<uint8_t>(ci));
-        auto* link = clients[ci].rt->Links().FindLink("hub");
+        auto* link = pp::amp::RuntimeAccess::Links(*clients[ci].rt).FindLink("hub");
         if (!link || !link->Mux()) {
           return false;
         }
@@ -982,21 +998,21 @@ bool RunF(const int warmup, const int iters) {
   std::vector<double> samples;
 
   for (int i = 0; i < case_warmup + case_iters; ++i) {
-    auto created = pbr::test::MakeAmpIntegrationHarness();
+    auto created = amp_test::MakeAmpIntegrationHarness();
     if (!created || !(*created)->Associate()) {
       std::fprintf(stderr, "F Associate failed\n");
       return false;
     }
     auto& h = **created;
     const auto ch =
-        h.OpenChannel(pbr::test::HarnessSide::A, "b", "/test/chat/1.0.0", pp::amp::ControlJsonChannelPolicy());
+        h.OpenChannel(amp_test::HarnessSide::A, "b", "/test/chat/1.0.0", pp::amp::ControlJsonChannelPolicy());
     if (!ch) {
       return false;
     }
     const auto t0 = std::chrono::steady_clock::now();
     size_t injected = 0;
     for (uint32_t n = 0; n < kFlood; ++n) {
-      if (h.InjectSealedGarbage(pbr::test::HarnessSide::A, "b", *ch, n + 1000)) {
+      if (h.InjectSealedGarbage(amp_test::HarnessSide::A, "b", *ch, n + 1000)) {
         ++injected;
       }
       // Reliable window is 16 — pump so ACKs drain outstanding garbage frames.

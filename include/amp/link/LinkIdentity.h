@@ -1,5 +1,6 @@
 #pragma once
 
+#include "amp/L3/ChannelPolicy.h"
 #include "amp/link/Types.h"
 
 #include <cstdint>
@@ -61,6 +62,11 @@ struct LinkSnapshotEx {
   std::optional<adp::IpEndpoint> remote;
   /** Milliseconds since the last authenticated RX on the association; -1 when unknown. */
   int64_t last_rx_age_ms = -1;
+  /**
+   * The keepalive tier the link keeps now (v7.8): the highest of the host's mark (MarkWarm / MarkHot), its open
+   * channels' ChannelPolicy::keepalive and, for a link carrying nested ones, theirs. None with no link.
+   */
+  KeepaliveTier keepalive_tier = KeepaliveTier::None;
 };
 
 } // namespace pp::amp

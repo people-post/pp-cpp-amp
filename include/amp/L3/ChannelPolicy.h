@@ -11,7 +11,7 @@ namespace pp::amp {
 
 /**
  * Scheduled keepalive tier on a connected link (see docs/KEEPALIVE.md). A link keeps the highest tier
- * that its product mark (PeerLinkManager::MarkWarm / MarkHot) or any channel open on it (ChannelPolicy::keepalive)
+ * that its product mark (AmpRuntime::MarkWarm / MarkHot) or any channel open on it (ChannelPolicy::keepalive)
  * asks for.
  */
 enum class KeepaliveTier {

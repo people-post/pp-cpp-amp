@@ -19,7 +19,7 @@
 #include <string>
 #include <vector>
 
-namespace pbr::test {
+namespace amp_test {
 
 enum class HarnessSide { A, B };
 
@@ -43,7 +43,7 @@ struct AmpIntegrationHarness : AmpMeshHarness {
     }
     bool done = false;
     bool ok = false;
-    mgr_a().EnsureAssociation(alias_a, [&](pp::amp::PeerLinkManager::LinkRoe result) {
+    mgr_a().EnsureAssociation(alias_a, [&](pp::amp::LinkRoe result) {
       ok = result.isOk();
       done = true;
     });
@@ -74,11 +74,11 @@ struct AmpIntegrationHarness : AmpMeshHarness {
     bool done_b = false;
     bool ok_a = false;
     bool ok_b = false;
-    mgr_a().EnsureAssociation(alias_a, [&](pp::amp::PeerLinkManager::LinkRoe result) {
+    mgr_a().EnsureAssociation(alias_a, [&](pp::amp::LinkRoe result) {
       ok_a = result.isOk();
       done_a = true;
     });
-    mgr_b().EnsureAssociation(alias_b, [&](pp::amp::PeerLinkManager::LinkRoe result) {
+    mgr_b().EnsureAssociation(alias_b, [&](pp::amp::LinkRoe result) {
       ok_b = result.isOk();
       done_b = true;
     });
@@ -93,7 +93,7 @@ struct AmpIntegrationHarness : AmpMeshHarness {
                                       pp::amp::ChannelPolicy policy) {
     bool done = false;
     std::optional<uint32_t> channel_id;
-    Mgr(side).OpenChannel(alias, protocol_id, policy, [&](pp::amp::PeerLinkManager::ChannelRoe ch) {
+    Mgr(side).OpenChannel(alias, protocol_id, policy, [&](pp::amp::ChannelRoe ch) {
       if (ch.isOk()) {
         channel_id = ch.value();
       }
@@ -288,4 +288,4 @@ struct AmpIntegrationHarness : AmpMeshHarness {
 pp::Roe<std::unique_ptr<AmpIntegrationHarness>> MakeAmpIntegrationHarness(
     std::optional<pp::amp::PeerLinkConfig> link_config = std::nullopt);
 
-} // namespace pbr::test
+} // namespace amp_test

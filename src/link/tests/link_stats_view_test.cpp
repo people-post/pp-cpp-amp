@@ -1,4 +1,5 @@
 #include "amp/link/LinkStatsView.h"
+#include "amp/link/RuntimeAccess.h"
 #include "support/mesh_test_harness.h"
 
 #include <gtest/gtest.h>
@@ -12,7 +13,7 @@
 // Each link's connection stats as the lane publishes them (pp-browser #816, step 5b): a call's counters and hop health
 // are read after every task of its owner, with no io lock.
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 using pp::amp::kDefaultHousekeepingInterval;
@@ -44,7 +45,7 @@ bool Associate(AmpMeshHarness& h) {
   }
   bool done = false;
   bool ok = false;
-  h.runtime_a->EnsureAssociation("b", [&](pp::amp::PeerLinkManager::LinkRoe r) {
+  h.runtime_a->EnsureAssociation("b", [&](pp::amp::LinkRoe r) {
     done = true;
     ok = static_cast<bool>(r);
   });
@@ -64,13 +65,13 @@ TEST(LinkStatsViewTest, ThePublishedStatsAndLinksAreTheLiveOnes) {
   const auto view = rt.LinkStats();
   ASSERT_GT(view->generation, 0u);
   std::optional<LinkHandle> live;
-  rt.Links().WithLiveLinkByDialKey("b", [&](pp::amp::PeerLink& link) { live = link.Handle(); });
+  pp::amp::RuntimeAccess::Links(rt).WithLiveLinkByDialKey("b", [&](pp::amp::PeerLink& link) { live = link.Handle(); });
   ASSERT_TRUE(live.has_value());
   EXPECT_EQ(view->LinkByDialKey("b"), live);
   EXPECT_EQ(view->LinkByDialKey(h->peer_id_b), live) << "by the peer's id too, as WithLiveLinkByDialKey";
   EXPECT_FALSE(view->LinkByDialKey("nobody").has_value());
   const auto published = view->StatsOf(*live);
-  const auto direct = rt.Links().LinkConnectionStats(*live);
+  const auto direct = pp::amp::RuntimeAccess::Links(rt).LinkConnectionStats(*live);
   ASSERT_TRUE(published.has_value());
   ASSERT_TRUE(direct.has_value());
   EXPECT_EQ(published->reliable_sent, direct->reliable_sent);
@@ -126,4 +127,4 @@ TEST(LinkStatsViewTest, ReadingNeverWaitsForTheLaneAndFallsBackWhileNothingIsPub
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test

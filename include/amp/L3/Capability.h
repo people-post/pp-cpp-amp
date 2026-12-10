@@ -1,7 +1,10 @@
 #pragma once
 
-#include "amp/L3/ChannelWire.h"
+// Supported, and stands alone (v7.8): it includes no internal header (L3/ChannelWire.h until then).
+#include "common/Error.h"
 
+#include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 

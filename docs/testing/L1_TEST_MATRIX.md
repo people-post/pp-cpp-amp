@@ -1,10 +1,10 @@
 # ADP L1 functional test matrix
 
-> Moved from pp-browser `projects/adp/L1_TEST_MATRIX.md` at [3e407e3](https://github.com/people-post/pp-dude/blob/3e407e342320719794edd3025c0c7a632bb5f13a/projects/adp/L1_TEST_MATRIX.md) (pp-browser [CR025](https://github.com/people-post/pp-dude/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)). Links back into pp-browser point at its `main`.
+> Moved from pp-dude `projects/adp/L1_TEST_MATRIX.md` at [3e407e3](https://github.com/people-post/pp-dude/blob/3e407e342320719794edd3025c0c7a632bb5f13a/projects/adp/L1_TEST_MATRIX.md) (pp-dude [CR025](https://github.com/people-post/pp-dude/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)). Links back into pp-dude point at its `main`.
 
 **Tier:** A (pure L1 on `MemoryDatagramIo` + `VirtualClock`; OsUdp smoke in harden suite)  
 **Contract:** [docs/contracts/ADP.md](../contracts/ADP.md) · **Design:** [DESIGN.md](../DESIGN.md)  
-**Suite:** `pp_amp_l1_test` (`src/L1/tests/`; in pp-browser, before the extraction, `pp_browser_adp_test`)
+**Suite:** `pp_amp_l1_test` (`src/L1/tests/`; in pp-dude, before the extraction, `pp_browser_adp_test`)
 
 Cross-layer L1 checks live in [TEST_MATRIX.md](TEST_MATRIX.md) (`A-INT-02`, `A-INT-05`, `A-INT-06`; `A-INT-10` deferred).
 

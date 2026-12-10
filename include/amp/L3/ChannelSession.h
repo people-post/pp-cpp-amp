@@ -1,38 +1,45 @@
 #pragma once
 
 #include "common/CodedFailure.h"
+#include "common/Error.h"
 
-#include "amp/L3/ChannelMux.h"
 #include "amp/L3/ChannelPolicy.h"
+#include "amp/L3/Types.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace pp::amp {
 
+class ChannelMux;
+struct ChannelSessionAccess;
+
 /**
  * Single-channel L3 pipe (io-thread affine) — AMP counterpart to DuplexFrameSession.
  *
+ * A host gets one bound: from AmpRuntime::BindChannel, or from a port (ProtocolPort's Serve and Open). Binding it to a
+ * mux is Amp's own plumbing (v8: private).
+ *
  * Ownership (repo OWNERSHIP.md; mesh A027): durable owner is the L4 parent slot;
- * prefer `std::shared_ptr` so Bind can pin across mux dispatch. Callbacks request
+ * prefer `std::shared_ptr` so a bound session is pinned across mux dispatch. Callbacks request
  * close; parent destroys / unbinds.
  */
 class ChannelSession : public std::enable_shared_from_this<ChannelSession> {
 public:
   using FrameHandler = std::function<bool(Roe<std::vector<uint8_t>> body)>;
-  using ClosedCallback = std::function<void(const char* reason)>;
+  /** Told how the channel ended (v8: a ChannelEnd; its `text` is the log name the `const char*` was). */
+  using ClosedCallback = std::function<void(const ChannelEnd& end)>;
 
   ChannelSession() = default;
   ~ChannelSession();
 
   ChannelSession(const ChannelSession&) = delete;
   ChannelSession& operator=(const ChannelSession&) = delete;
-
-  void Bind(ChannelMux& mux, uint32_t channel_id, ChannelPolicy policy, FrameHandler on_frame,
-            ClosedCallback on_closed = {});
 
   /** Replace the DATA handler after Bind (e.g. circuit tunnel: JSON handshake → forward). */
   void SetFrameHandler(FrameHandler on_frame);
@@ -47,50 +54,49 @@ public:
   /**
    * Send an L4 payload: to the mux at once, which sends a best-effort frame to the link and holds a reliable one for
    * window space. Nothing waits here, but a payload sent from inside a write (its call chain), which goes right after
-   * it. False once the session is closed; a write that fails closes it.
-   */
-  bool EnqueueOutbound(std::vector<uint8_t> body);
-  /**
-   * EnqueueOutbound with a coded result (ChannelSendErr): Closed when the session was closed already; TooLarge or Failed
-   * when the write failed, which closes the session as EnqueueOutbound does. EnqueueOutbound's bool form leaves at v8.
+   * it. Closed when the session was closed already; TooLarge or Failed when the write failed, which closes the session.
    */
   pp::CodedRoe<void, ChannelSendErr> Send(std::vector<uint8_t> body);
+  /**
+   * Send from the caller's bytes, encoded straight from them (a relay's fan-out: one frame to many channels, no copy per
+   * channel); copied only when sent from inside a write. As Send(vector) otherwise.
+   */
+  pp::CodedRoe<void, ChannelSendErr> Send(std::span<const uint8_t> body);
 
   /**
    * Once a session is closed — Close, CloseQuiet, Reset, the peer's CLOSE / RESET, a read
    * timeout, the link dropping, a failed write — it drops its frame handler and closed callback
-   * (after delivering the closed notice) and forgets its mux (`Mux()` is null). Handlers commonly
+   * (after delivering the closed notice) and forgets its mux. Handlers commonly
    * capture the session itself; held past close, every such session stayed alive for the
    * process's lifetime. The mux may be gone by the time the session is destroyed.
    */
   void Close();
   /** Close the mux channel without invoking `on_closed` (provisional / abandoned roles). */
   void CloseQuiet();
-  void Reset(uint32_t code = ChannelMux::kResetCodeDefault);
+  void Reset(uint32_t code = kChannelResetCodeDefault);
 
   /**
-   * Drop Bind callbacks + mux handlers (parent unbind — [A027]).
+   * Drop the bound callbacks + mux handlers (parent unbind — [A027]).
    * Safe during an on_frame_ callback when Bind holds a dispatch pin.
    * Prefer after CloseQuiet from the owning L4 slot helper.
    */
   void ReleaseHandlers();
 
+  uint32_t ChannelId() const { return channel_id_; }
+  bool IsClosed() const { return closed_; }
+
+private:
+  friend struct ChannelSessionAccess;
+
+  void Bind(ChannelMux& mux, uint32_t channel_id, ChannelPolicy policy, FrameHandler on_frame,
+            ClosedCallback on_closed = {});
   /**
    * Detach from a mux that is already gone or about to be destroyed (PeerLink drop).
    * Does not call into mux_ — only clears local state ([A027] / dangling mux safety).
    */
   void OrphanFromMux();
-
-  uint32_t ChannelId() const { return channel_id_; }
   ChannelMux* Mux() { return mux_; }
-  /**
-   * EnqueueOutbound from the caller's bytes, encoded straight from them (a relay's fan-out: one frame to many
-   * channels, no copy per channel); copied only when sent from inside a write.
-   */
-  bool EnqueueOutbound(std::span<const uint8_t> body);
-  bool IsClosed() const { return closed_; }
 
-private:
   /** The payloads sent from inside a write, after it. */
   void SendReentrant();
   void FailOutbound(const Error& error);

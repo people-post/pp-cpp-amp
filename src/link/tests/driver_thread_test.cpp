@@ -15,7 +15,7 @@ namespace pp::amp {
 namespace {
 
 // A tick that says more is waiting is followed by the next at once, not after the interval: a fixed nap after every
-// tick capped what a node could take in, and the kernel dropped the rest (pp-browser stress lab, 2026-11-06).
+// tick capped what a node could take in, and the kernel dropped the rest (pp-dude stress lab, 2026-11-06).
 TEST(DriverThreadTest, AFullDrainIsFollowedAtOnce) {
   std::atomic<int> ticks{0};
   DriverThread pump;

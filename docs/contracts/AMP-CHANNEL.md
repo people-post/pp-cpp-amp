@@ -1,8 +1,8 @@
 # AMP Channel — L3 normative contract
 
-> Moved from pp-browser `docs/contracts/AMP-CHANNEL.md` at [3e407e3](https://github.com/people-post/pp-dude/blob/3e407e342320719794edd3025c0c7a632bb5f13a/docs/contracts/AMP-CHANNEL.md) (pp-browser [CR025](https://github.com/people-post/pp-dude/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)). The protocols that run on channels (the protocol-id map, the call-media bundle, the circuit tunnel's requests) are pp-browser's and pp-cpp-mesh's and stayed in pp-browser (§ Protocols on channels). Links back into pp-browser point at its `main`.
+> Moved from pp-dude `docs/contracts/AMP-CHANNEL.md` at [3e407e3](https://github.com/people-post/pp-dude/blob/3e407e342320719794edd3025c0c7a632bb5f13a/docs/contracts/AMP-CHANNEL.md) (pp-dude [CR025](https://github.com/people-post/pp-dude/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)). The protocols that run on channels (the protocol-id map, the call-media bundle, the circuit tunnel's requests) are pp-dude's and pp-cpp-mesh's and stayed in pp-dude (§ Protocols on channels). Links back into pp-dude point at its `main`.
 
-**Status:** Foundation spec (2026-08-30). Normative for amp L3 (`include/amp/L3/`, `src/L3/`; `lib/amp/L3/` in pp-browser before the extraction).
+**Status:** Foundation spec (2026-08-30). Normative for amp L3 (`include/amp/L3/`, `src/L3/`; `lib/amp/L3/` in pp-dude before the extraction).
 **Stack:** [STACK.md](../STACK.md) · L2 [AMP-SESSION.md](AMP-SESSION.md) · L1 [ADP.md](ADP.md)  
 **Version axes:** the ADP wire version (a packet's first byte), per-channel `protocol_id`
 
@@ -180,11 +180,11 @@ since v2.16.1 it forgets its mux, so it may outlive its link); and dial
 keys registered for one job are dropped with `UnregisterEndpoint` when it ends
 ([pp-cpp-amp STACK § Lifetimes](../STACK.md)).
 The closed callback can run while the component's own lock is held (a write that fails inside
-`EnqueueOutbound`): post the release to the io strand rather than locking inline.
+`Send`): post the release to the io strand rather than locking inline.
 
 ## Protocols on channels
 
-What runs on a channel is the embedder's, not this library's ([OWNERSHIP](../OWNERSHIP.md)). pp-browser's [AMP-CHANNEL](https://github.com/people-post/pp-dude/blob/main/docs/contracts/AMP-CHANNEL.md) keeps them: the map of `protocol_id`s to their L4 shapes ([§ L4 mapping](https://github.com/people-post/pp-dude/blob/main/docs/contracts/AMP-CHANNEL.md#l4-mapping-unchanged-payloads)), the app's call-media bundle with its path migration, failover and end of a call ([§ Call-media bundle](https://github.com/people-post/pp-dude/blob/main/docs/contracts/AMP-CHANNEL.md#call-media-bundle)), and pp-cpp-mesh's circuit tunnel requests ([§ Circuit tunnel (v1)](https://github.com/people-post/pp-dude/blob/main/docs/contracts/AMP-CHANNEL.md#circuit-tunnel-v1)). The kinds of conversation and the gate for a new `protocol_id`: pp-browser [L4_PROTOCOL_KINDS](https://github.com/people-post/pp-dude/blob/main/docs/contracts/L4_PROTOCOL_KINDS.md).
+What runs on a channel is the embedder's, not this library's ([OWNERSHIP](../OWNERSHIP.md)). pp-dude's [AMP-CHANNEL](https://github.com/people-post/pp-dude/blob/main/docs/contracts/AMP-CHANNEL.md) keeps them: the map of `protocol_id`s to their L4 shapes ([§ L4 mapping](https://github.com/people-post/pp-dude/blob/main/docs/contracts/AMP-CHANNEL.md#l4-mapping-unchanged-payloads)), the app's call-media bundle with its path migration, failover and end of a call ([§ Call-media bundle](https://github.com/people-post/pp-dude/blob/main/docs/contracts/AMP-CHANNEL.md#call-media-bundle)), and pp-cpp-mesh's circuit tunnel requests ([§ Circuit tunnel (v1)](https://github.com/people-post/pp-dude/blob/main/docs/contracts/AMP-CHANNEL.md#circuit-tunnel-v1)). The kinds of conversation and the gate for a new `protocol_id`: pp-dude [L4_PROTOCOL_KINDS](https://github.com/people-post/pp-dude/blob/main/docs/contracts/L4_PROTOCOL_KINDS.md).
 
 ## Nested Session carrier ([A024](../DECISIONS.md#a024--amp-call-media-over-circuit--nested-session))
 

@@ -23,6 +23,8 @@ using pp::Roe;
  * and an HMAC ends them.
  */
 inline constexpr uint8_t kWireVersion = 2;
+/** The MSH handshake's version this build speaks (the session layer above ADP; a host reports it beside kWireVersion). */
+inline constexpr uint8_t kMshWireVersion = 1;
 /**
  * Version negotiation (N032): the first-byte high nibble reserved for it in every wire version, never a wire version.
  * A node that receives a datagram of a version it does not speak answers with
@@ -118,7 +120,7 @@ struct AdpTuning {
 /**
  * Pre-session budget (A-ADV-01, docs/HOST_API.md "Budgets"): what an Endpoint takes from senders it has no keys for,
  * before the handshake's ML-KEM work. Anyone can make a pre-session packet (its HMAC key is public), so these are the
- * limits on strangers. Zero is no limit: off unless a host sets one (pp-cpp-mesh's role presets do; on at v8).
+ * limits on strangers. Zero is no limit: a bare one is off; a node's (PeerLinkConfig::budgets) is on by default (v8).
  */
 struct PreSessionBudget {
   /**
@@ -331,6 +333,23 @@ struct EndpointStats {
   /** Datagrams dropped by the pre-session budget (PreSessionBudget): over a source's, or over an association's. */
   uint64_t rx_over_source_budget = 0;
   uint64_t rx_over_association_budget = 0;
+};
+
+/**
+ * One association's Reliable traffic figures (the per-link slice of `EndpointStats`):
+ * AmpRuntime::PublishedConnectionStats, LinkStatsView. In L1/Connection.h until v7.8.
+ */
+struct ConnectionStats {
+  uint64_t reliable_sent = 0;
+  uint64_t retransmits = 0;
+  uint64_t reliable_lost = 0;
+  /** Round trips measured (Karn: acks of never-retransmitted packets) and their sum. */
+  uint64_t rtt_samples = 0;
+  uint64_t rtt_sum_ms = 0;
+  /** Smoothed round trip (RFC 6298 SRTT, α = 1/8); -1 before the first sample. */
+  int64_t srtt_ms = -1;
+  /** Round-trip variation (RFC 6298 RTTVAR, β = 1/4); -1 before the first sample. */
+  int64_t rttvar_ms = -1;
 };
 
 } // namespace pp::adp

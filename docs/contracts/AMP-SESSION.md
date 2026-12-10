@@ -1,8 +1,8 @@
 # AMP Session — L2 normative contract
 
-> Moved from pp-browser `docs/contracts/AMP-SESSION.md` at [3e407e3](https://github.com/people-post/pp-dude/blob/3e407e342320719794edd3025c0c7a632bb5f13a/docs/contracts/AMP-SESSION.md) (pp-browser [CR025](https://github.com/people-post/pp-dude/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)). Links back into pp-browser point at its `main`.
+> Moved from pp-dude `docs/contracts/AMP-SESSION.md` at [3e407e3](https://github.com/people-post/pp-dude/blob/3e407e342320719794edd3025c0c7a632bb5f13a/docs/contracts/AMP-SESSION.md) (pp-dude [CR025](https://github.com/people-post/pp-dude/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)). Links back into pp-dude point at its `main`.
 
-**Status:** Foundation spec (2026-08-30). Normative for amp L2 (`include/amp/L2/`, `src/L2/`; `lib/amp/L2/` in pp-browser before the extraction).
+**Status:** Foundation spec (2026-08-30). Normative for amp L2 (`include/amp/L2/`, `src/L2/`; `lib/amp/L2/` in pp-dude before the extraction).
 **Stack:** [STACK.md](../STACK.md) · L1 [ADP.md](ADP.md) · L3 [AMP-CHANNEL.md](AMP-CHANNEL.md)  
 **Version axes:** `msh_version`, `session_epoch`
 

@@ -37,8 +37,8 @@ On receipt: record the peer cadence; if echo is requested, reply at once with a 
 | Tier | API | Cadence (Amp default) | Eviction |
 |------|-----|-----------------------|----------|
 | Cold | (default) / `ClearWarm` | none | Silent > 5 s (or peer cadence window) |
-| Warm | `PeerLinkManager::MarkWarm` | `keepalive_warm_interval` (60 s) | Silent > window (dead-peer) |
-| Hot | `PeerLinkManager::MarkHot` | `keepalive_hot_interval` (20 s) | Silent > window (dead-peer) |
+| Warm | `AmpRuntime::MarkWarm` | `keepalive_warm_interval` (60 s) | Silent > window (dead-peer) |
+| Hot | `AmpRuntime::MarkHot` | `keepalive_hot_interval` (20 s) | Silent > window (dead-peer) |
 
 A link keeps the **highest** of three sources (the first two since v3.5.0):
 
@@ -56,7 +56,7 @@ A link keeps the **highest** of three sources (the first two since v3.5.0):
 - `ClearWarm` — and the last channel asking for a tier closing — sends a stop notice (cadence 0, no echo) so both ends return to the cold window, unless the other source still keeps the link up.
 - `PeerLinkManager::Tick` sends due keepalives **before** eviction, so a freshly warmed link announces its cadence before it is judged against the cold window.
 
-Configure cadences via `PeerLinkConfig::keepalive_hot_interval` / `keepalive_warm_interval`; products choose tiers (pp-browser: call-path-resilience K008).
+Configure cadences via `PeerLinkConfig::keepalive_hot_interval` / `keepalive_warm_interval`; products choose tiers (pp-dude: call-path-resilience K008).
 
 ## Network change
 
@@ -83,4 +83,4 @@ Tests: `MeshLinkTest.VerifyLinkEvictsASilentLinkAndSaysSo`, `VerifyLinkKeepsALin
 
 ## Integration
 
-Drive via `AmpRuntime::Tick()` / `EndpointPump::Tick()`; an idle driver wakes for the next keepalive or window end, which the walk reports (`PeerLinkManager::SweepDueMs`, STACK.md § When to drive). Tests: `AdpConnTest.KeepaliveAnnouncesCadenceAndEchoes`, `AmpIntegrationTest.HotDialerKeepsColdInboundAlive`, `AmpIntegrationTest.HotLinkEvictedWhenPeerGoesSilent`.
+Drive via an `AmpDriver` (or `AmpRuntime::Drive()` by hand); an idle driver wakes for the next keepalive or window end, which the walk reports (`PeerLinkManager::SweepDueMs`, STACK.md § When to drive). Tests: `AdpConnTest.KeepaliveAnnouncesCadenceAndEchoes`, `AmpIntegrationTest.HotDialerKeepsColdInboundAlive`, `AmpIntegrationTest.HotLinkEvictedWhenPeerGoesSilent`.

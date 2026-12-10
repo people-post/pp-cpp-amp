@@ -13,7 +13,7 @@
 // Arming a timer never waits for a drive turn off the lane (pp-browser #816, step 5c): it is armed by the next turn,
 // as a post is. Cancelling still takes the io lock: once CancelTimer returns, the timer never fires.
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 using pp::amp::AmpRuntime;
@@ -105,4 +105,4 @@ TEST(TimersOffLaneTest, ARuntimeThatStopsDropsATimerArmedOffTheLane) {
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test

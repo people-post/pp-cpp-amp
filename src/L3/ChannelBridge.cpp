@@ -63,14 +63,16 @@ void ChannelBridge::ArmOneWay(std::shared_ptr<ChannelSession> from, std::shared_
       return false;
     }
     const size_t bytes = body->size();
-    if (!to || to->IsClosed() || !to->EnqueueOutbound(std::move(*body))) {
+    if (!to || to->IsClosed()) {
       finish();
       return false;
     }
+    // A write that fails closes `to`, whose closed callback finishes the bridge.
+    (void)to->Send(std::move(*body));
     forwarded->fetch_add(bytes, std::memory_order_relaxed);
     return true;
   });
-  from->SetClosedCallback([finish](const char*) { finish(); });
+  from->SetClosedCallback([finish](const ChannelEnd&) { finish(); });
 }
 
 void ChannelBridge::Stop() {

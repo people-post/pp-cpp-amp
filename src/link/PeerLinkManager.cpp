@@ -1,5 +1,6 @@
 #include "amp/link/PeerLinkManager.h"
 
+#include "amp/L3/ChannelSessionAccess.h"
 #include "amp/link/CodedFailure.h"
 #include "amp/L3/ChannelPolicy.h"
 #include "amp/L3/ChannelSession.h"
@@ -15,37 +16,39 @@
 
 namespace pp::amp {
 
-PeerLinkManager::Failure PeerLinkManager::WrapPeerLinkFailure(const PeerLink::Failure& child) {
+LinkFailure PeerLinkManager::WrapPeerLinkFailure(const PeerLink::Failure& child) {
   switch (child.GetCode()) {
     case PeerLink::Err::DialTimeout:
-      return Failure::Of(Err::DialTimeout, detail::AppendFrom("amp link manager: dial timeout", "link", child.message));
+      return LinkFailure::Of(LinkErr::DialTimeout,
+                             detail::AppendFrom("amp link manager: dial timeout", "link", child.message));
     case PeerLink::Err::DualDialLost:
-      return Failure::Of(Err::DualDialLost,
-                         detail::AppendFrom("amp link manager: dual-dial lost", "link", child.message));
+      return LinkFailure::Of(LinkErr::DualDialLost,
+                             detail::AppendFrom("amp link manager: dual-dial lost", "link", child.message));
     case PeerLink::Err::VersionMismatch:
-      return Failure::Of(Err::VersionMismatch,
-                         detail::AppendFrom("amp link manager: version mismatch", "link", child.message));
+      return LinkFailure::Of(LinkErr::VersionMismatch,
+                             detail::AppendFrom("amp link manager: version mismatch", "link", child.message));
     case PeerLink::Err::HandshakeFailed:
-      return Failure::Of(Err::HandshakeFailed,
-                         detail::AppendFrom("amp link manager: handshake failed", "link", child.message));
+      return LinkFailure::Of(LinkErr::HandshakeFailed,
+                             detail::AppendFrom("amp link manager: handshake failed", "link", child.message));
     case PeerLink::Err::TransportUnavailable:
-      return Failure::Of(Err::TransportFailed,
-                         detail::AppendFrom("amp link manager: transport unavailable", "link", child.message));
+      return LinkFailure::Of(LinkErr::TransportFailed,
+                             detail::AppendFrom("amp link manager: transport unavailable", "link", child.message));
     case PeerLink::Err::TransportFailed:
     case PeerLink::Err::NoConnection:
     case PeerLink::Err::CarrierClosed:
     case PeerLink::Err::CarrierEnqueueFailed:
-      return Failure::Of(Err::TransportFailed,
-                         detail::AppendFrom("amp link manager: transport failed", "link", child.message));
+      return LinkFailure::Of(LinkErr::TransportFailed,
+                             detail::AppendFrom("amp link manager: transport failed", "link", child.message));
     case PeerLink::Err::NotConnected:
-      return Failure::Of(Err::AssociationNotReady,
-                         detail::AppendFrom("amp link manager: association not ready", "link", child.message));
+      return LinkFailure::Of(LinkErr::AssociationNotReady,
+                             detail::AppendFrom("amp link manager: association not ready", "link", child.message));
     default:
-      return Failure::Of(Err::Generic, detail::AppendFrom("amp link manager: link error", "link", child.message));
+      return LinkFailure::Of(LinkErr::Generic,
+                             detail::AppendFrom("amp link manager: link error", "link", child.message));
   }
 }
 
-PeerLinkManager::LinkRoe PeerLinkManager::WrapPeerLinkResult(const PeerLink::LinkRoe& child) {
+LinkRoe PeerLinkManager::WrapPeerLinkResult(const PeerLink::LinkRoe& child) {
   if (child.isOk()) {
     return LinkRoe();
   }
@@ -291,7 +294,19 @@ const PeerLink* PeerLinkManager::ResolveConnectedLink(const std::string& peer_ke
   }
   if (const auto* occupant = table_.FindByDialKey(peer_key);
       occupant && occupant->Phase() == PeerLinkPhase::Connected) {
-    return occupant;
+    if (!occupant->IsCarrierBacked()) {
+      return occupant;
+    }
+    // Relayed under the key: a direct link to the same peer that has since come up (a punch, a dial) takes new
+    // traffic (pp-cpp-mesh's lab, L4). One rule for every open, bind and read by key (v8; the port's since v7.5).
+    const PeerLink* direct = nullptr;
+    table_.ForEach([&](const PeerLink& link) {
+      if (!direct && link.Phase() == PeerLinkPhase::Connected && !link.IsCarrierBacked() &&
+          !occupant->RemotePeerId().empty() && link.RemotePeerId() == occupant->RemotePeerId()) {
+        direct = &link;
+      }
+    });
+    return direct ? direct : occupant;
   }
   const std::string peer_id = PeerIdForKeyLocked(peer_key);
   const PeerLink* adp = nullptr;
@@ -402,8 +417,8 @@ void PeerLinkManager::DropLinkNow(PeerLink& live, const LinkDropReason reason) {
       if (&other == link) {
         return;
       }
-      if (other.Carrier() && other.Carrier()->Mux() == dying_mux) {
-        other.Carrier()->OrphanFromMux();
+      if (other.Carrier() && ChannelSessionAccess::Mux(*other.Carrier()) == dying_mux) {
+        ChannelSessionAccess::OrphanFromMux(*other.Carrier());
       }
     });
     dying_mux->ClearProtocolHandlers();
@@ -427,7 +442,7 @@ void PeerLinkManager::DropLinkNow(PeerLink& live, const LinkDropReason reason) {
     PostCompletion([waiters = std::move(waiters)]() mutable {
       for (auto& waiter : waiters) {
         if (waiter) {
-          waiter(LinkRoe::error(Failure::Of(Err::TransportFailed, "amp link: nested link dropped")));
+          waiter(LinkRoe::error(LinkFailure::Of(LinkErr::TransportFailed, "amp link: nested link dropped")));
         }
       }
     });
@@ -593,7 +608,7 @@ bool PeerLinkManager::AdoptInboundOrDropDuplicate(PeerLink& candidate) {
     if (!candidate.IsOutbound()) {
       for (const auto& [alias, rec] : book_.Endpoints()) {
         // Skip BurstDial leftovers: an aborted punch's amp:burst:* record once named a relay
-        // carrier link (pp-browser dogfood 2026-09-24 16:17).
+        // carrier link (pp-dude dogfood 2026-09-24 16:17).
         if (rec.peer_id == remote && !IsEphemeralDialKey(alias) && !table_.ContainsDialKey(alias)) {
           BindDialAlias(candidate.Id(), alias);
           return true;
@@ -802,7 +817,8 @@ void PeerLinkManager::EnsureAssociation(const std::string& peer_key, LinkCb on_c
 
   if (ep_it == book_.Endpoints().end()) {
     if (on_complete) {
-      on_complete(LinkRoe::error(Failure::Of(Err::EndpointNotRegistered, "amp link: peer endpoint not registered")));
+      on_complete(
+          LinkRoe::error(LinkFailure::Of(LinkErr::EndpointNotRegistered, "amp link: peer endpoint not registered")));
     }
     return;
   }
@@ -810,7 +826,7 @@ void PeerLinkManager::EnsureAssociation(const std::string& peer_key, LinkCb on_c
   const auto now = std::chrono::steady_clock::now();
   if (book_.InBackoff(peer_key, now)) {
     if (on_complete) {
-      on_complete(LinkRoe::error(Failure::Of(Err::DialInBackoff, "amp link: dial in backoff")));
+      on_complete(LinkRoe::error(LinkFailure::Of(LinkErr::DialInBackoff, "amp link: dial in backoff")));
     }
     return;
   }
@@ -818,14 +834,15 @@ void PeerLinkManager::EnsureAssociation(const std::string& peer_key, LinkCb on_c
 
   if (book_.ConcurrentDials() >= book_.Config().max_concurrent_dials) {
     if (on_complete) {
-      on_complete(LinkRoe::error(Failure::Of(Err::TooManyConcurrentDials, "amp link: too many concurrent dials")));
+      on_complete(
+          LinkRoe::error(LinkFailure::Of(LinkErr::TooManyConcurrentDials, "amp link: too many concurrent dials")));
     }
     return;
   }
 
   if (AtLinkCapacityLocked()) {
     if (on_complete) {
-      on_complete(LinkRoe::error(Failure::Of(Err::MaxLinksReached, "amp link: max links reached")));
+      on_complete(LinkRoe::error(LinkFailure::Of(LinkErr::MaxLinksReached, "amp link: max links reached")));
     }
     return;
   }
@@ -861,7 +878,8 @@ void PeerLinkManager::BeginOutboundDialLocked(const std::string& peer_key) {
     PostCompletion([waiters = std::move(waiters)]() mutable {
       for (auto& waiter : waiters) {
         if (waiter) {
-          waiter(LinkRoe::error(Failure::Of(Err::EndpointNotRegistered, "amp link: peer endpoint not registered")));
+          waiter(LinkRoe::error(
+              LinkFailure::Of(LinkErr::EndpointNotRegistered, "amp link: peer endpoint not registered")));
         }
       }
     });
@@ -874,7 +892,8 @@ void PeerLinkManager::BeginOutboundDialLocked(const std::string& peer_key) {
     PostCompletion([waiters = std::move(waiters)]() mutable {
       for (auto& waiter : waiters) {
         if (waiter) {
-          waiter(LinkRoe::error(Failure::Of(Err::TooManyConcurrentDials, "amp link: too many concurrent dials")));
+          waiter(
+              LinkRoe::error(LinkFailure::Of(LinkErr::TooManyConcurrentDials, "amp link: too many concurrent dials")));
         }
       }
     });
@@ -887,7 +906,7 @@ void PeerLinkManager::BeginOutboundDialLocked(const std::string& peer_key) {
     PostCompletion([waiters = std::move(waiters)]() mutable {
       for (auto& waiter : waiters) {
         if (waiter) {
-          waiter(LinkRoe::error(Failure::Of(Err::MaxLinksReached, "amp link: max links reached")));
+          waiter(LinkRoe::error(LinkFailure::Of(LinkErr::MaxLinksReached, "amp link: max links reached")));
         }
       }
     });
@@ -919,7 +938,7 @@ void PeerLinkManager::BeginOutboundDialLocked(const std::string& peer_key) {
     PostCompletion([waiters = std::move(waiters), msg = opened.error().message]() mutable {
       for (auto& waiter : waiters) {
         if (waiter) {
-          waiter(LinkRoe::error(Failure::Of(Err::TransportFailed, msg)));
+          waiter(LinkRoe::error(LinkFailure::Of(LinkErr::TransportFailed, msg)));
         }
       }
     });
@@ -987,7 +1006,7 @@ void PeerLinkManager::OnHostResolved(const std::string& peer_key, const std::str
 }
 
 void PeerLinkManager::FailCandidateLocked(const std::string& peer_key, const std::string& message) {
-  last_error_[peer_key] = Failure::Of(Err::TransportFailed, message);
+  last_error_[peer_key] = LinkFailure::Of(LinkErr::TransportFailed, message);
   if (book_.AdvanceDialCandidate(peer_key)) {
     BeginOutboundDialLocked(peer_key);
     return;
@@ -999,7 +1018,7 @@ void PeerLinkManager::FailCandidateLocked(const std::string& peer_key, const std
   PostCompletion([waiters = std::move(waiters), message]() mutable {
     for (auto& waiter : waiters) {
       if (waiter) {
-        waiter(LinkRoe::error(Failure::Of(Err::TransportFailed, message)));
+        waiter(LinkRoe::error(LinkFailure::Of(LinkErr::TransportFailed, message)));
       }
     }
   });
@@ -1010,14 +1029,14 @@ void PeerLinkManager::OpenChannelOnLink(PeerLink& link, const std::string& proto
   std::lock_guard lock(strand_mu_);
   if (link.Phase() != PeerLinkPhase::Connected || !link.Mux()) {
     if (on_complete) {
-      on_complete(ChannelRoe::error(Failure::Of(Err::AssociationNotReady, "amp link: association not ready")));
+      on_complete(ChannelRoe::error(LinkFailure::Of(LinkErr::AssociationNotReady, "amp link: association not ready")));
     }
     return;
   }
   auto channel_id = link.Mux()->OpenOutbound(protocol_id, policy);
   if (on_complete) {
     if (!channel_id) {
-      on_complete(ChannelRoe::error(Failure::Of(Err::ChannelOpenFailed, channel_id.error().message)));
+      on_complete(ChannelRoe::error(LinkFailure::Of(LinkErr::ChannelOpenFailed, channel_id.error().message)));
     } else {
       on_complete(*channel_id);
     }
@@ -1030,7 +1049,7 @@ void PeerLinkManager::OpenChannelOnLink(const LinkHandle link, const std::string
   auto* live = table_.FindLive(link);
   if (!live) {
     if (on_complete) {
-      on_complete(ChannelRoe::error(Failure::Of(Err::LinkNotFound, "amp link: the link is gone")));
+      on_complete(ChannelRoe::error(LinkFailure::Of(LinkErr::LinkNotFound, "amp link: the link is gone")));
     }
     return;
   }
@@ -1040,7 +1059,8 @@ void PeerLinkManager::OpenChannelOnLink(const LinkHandle link, const std::string
 void PeerLinkManager::OpenChannel(const std::string& peer_key, const std::string& protocol_id, ChannelPolicy policy,
                                   ChannelCb on_complete) {
   std::lock_guard lock(strand_mu_);
-  // Any Connected link to the peer carries the channel; only with none up do we dial (#235).
+  // Any Connected link to the peer carries the channel, by Amp's one rule for a key (ResolveConnectedLink: a direct
+  // link over a relayed one); only with none up do we dial (#235).
   if (auto* live = ResolveConnectedLink(peer_key)) {
     OpenChannelOnLink(*live, protocol_id, std::move(policy), std::move(on_complete));
     return;
@@ -1056,7 +1076,8 @@ void PeerLinkManager::OpenChannel(const std::string& peer_key, const std::string
     auto* link = ResolveConnectedLink(peer_key);
     if (!link) {
       if (on_complete) {
-        on_complete(ChannelRoe::error(Failure::Of(Err::AssociationNotReady, "amp link: association not ready")));
+        on_complete(
+            ChannelRoe::error(LinkFailure::Of(LinkErr::AssociationNotReady, "amp link: association not ready")));
       }
       return;
     }
@@ -1379,7 +1400,7 @@ void PeerLinkManager::AbortInflightDial(const std::string& peer_key) {
     suppress_dial_backoff_.erase(peer_key);
   }
 
-  const auto aborted = LinkRoe::error(Failure::Of(Err::Generic, "amp link: dial aborted"));
+  const auto aborted = LinkRoe::error(LinkFailure::Of(LinkErr::Generic, "amp link: dial aborted"));
   PostCompletion([waiters = std::move(waiters), aborted]() mutable {
     for (auto& waiter : waiters) {
       if (waiter) {
@@ -1406,7 +1427,7 @@ void PeerLinkManager::OnInboundConnection(std::shared_ptr<adp::Connection> conne
   // of cheap forged-source connection attempts must not fill the whole table before any of them
   // authenticates, starving outbound dials and already-Connected links of a slot.
   // The inbound links still handshaking, from the short list of those started (a walk over every link here, per
-  // new connection, was a busy node's largest cost: pp-browser STRESS_LAB, 2026-11-07).
+  // new connection, was a busy node's largest cost: pp-dude STRESS_LAB, 2026-11-07).
   std::erase_if(pending_inbound_, [this](const LinkHandle handle) {
     const PeerLink* link = table_.FindLive(handle);
     return !link || link->Phase() != PeerLinkPhase::Handshaking;
@@ -1618,7 +1639,7 @@ void PeerLinkManager::UpdateCarriedKeepaliveTiersLocked() {
       return;
     }
     const auto tier = link.GetKeepaliveTier();
-    if (const ChannelMux* below = link.Carrier()->Mux(); below && tier != KeepaliveTier::None) {
+    if (const ChannelMux* below = ChannelSessionAccess::Mux(*link.Carrier()); below && tier != KeepaliveTier::None) {
       auto& slot = carried[below];
       slot = std::max(slot, tier);
     }
@@ -1751,7 +1772,7 @@ void PeerLinkManager::SweepLinksLocked(const int64_t now) {
   // A dialer whose handshake found no route fails now (a send queued in a corked round, Endpoint::FlushSends,
   // reports it on the connection): otherwise the walk below evicted the handshaking link without finishing its dial,
   // its slot leaked and its waiters were never told — after a few network changes every dial was "too many
-  // concurrent dials" (pp-browser app lab group_call_on_the_road, 2026-11-11). Before corking the send failed in
+  // concurrent dials" (pp-dude app lab group_call_on_the_road, 2026-11-11). Before corking the send failed in
   // the handshake's own call.
   std::vector<LinkHandle> unreachable;
   table_.ForEach([&](PeerLink& link) {
@@ -2019,7 +2040,8 @@ void PeerLinkManager::EstablishNestedOverCarrier(const std::string& peer_key, st
   std::lock_guard lock(strand_mu_);
   if (peer_key.empty() || !carrier) {
     if (on_complete) {
-      on_complete(LinkRoe::error(Failure::Of(Err::NestedCarrierIncomplete, "amp link: nested carrier incomplete")));
+      on_complete(
+          LinkRoe::error(LinkFailure::Of(LinkErr::NestedCarrierIncomplete, "amp link: nested carrier incomplete")));
     }
     return;
   }
@@ -2040,7 +2062,7 @@ void PeerLinkManager::EstablishNestedOverCarrier(const std::string& peer_key, st
 
   if (AtLinkCapacityLocked()) {
     if (on_complete) {
-      on_complete(LinkRoe::error(Failure::Of(Err::MaxLinksReached, "amp link: max links reached")));
+      on_complete(LinkRoe::error(LinkFailure::Of(LinkErr::MaxLinksReached, "amp link: max links reached")));
     }
     return;
   }
@@ -2116,8 +2138,8 @@ void PeerLinkManager::HandleInboundCarrierChannel(PeerLink& via_link, const uint
     return;
   }
   auto carrier = std::make_shared<ChannelSession>();
-  carrier->Bind(*via_link.Mux(), channel_id, CircuitCarrierChannelPolicy(),
-                [](Roe<std::vector<uint8_t>>) { return true; });
+  ChannelSessionAccess::Bind(*carrier, *via_link.Mux(), channel_id, CircuitCarrierChannelPolicy(),
+                             [](Roe<std::vector<uint8_t>>) { return true; });
 
   // Provisional key until nested MSH authenticates the far peer.
   std::string provisional = "carrier:";
@@ -2162,7 +2184,7 @@ std::optional<adp::ConnectionStats> PeerLinkManager::LinkConnectionStats(const L
       return connection->Stats();
     }
     ChannelSession* carrier = link->Carrier();
-    const ChannelMux* carrier_mux = carrier ? carrier->Mux() : nullptr;
+    const ChannelMux* carrier_mux = carrier ? ChannelSessionAccess::Mux(*carrier) : nullptr;
     PeerLink* below = nullptr;
     if (carrier_mux) {
       table_.ForEach([&](PeerLink& candidate) {
@@ -2182,7 +2204,11 @@ LinkStatsView PeerLinkManager::BuildLinkStatsView() {
   std::vector<LinkHandle> handles;
   table_.ForEach([&](PeerLink& link) { handles.push_back(link.Handle()); });
   for (const LinkHandle handle : handles) {
-    view.links.emplace(handle.id.value, LinkStatsView::Link{handle, LinkConnectionStats(handle)});
+    LinkStatsView::Link entry{handle, LinkConnectionStats(handle), {}};
+    if (auto snapshot = GetSnapshotByHandle(handle)) {
+      entry.snapshot = std::move(*snapshot);
+    }
+    view.links.emplace(handle.id.value, std::move(entry));
   }
   // WithLiveLinkByDialKey's lookup (FindLink: a dial key, else a peer id) for every key it can find a link by.
   auto add = [&](const std::string& key) {
@@ -2247,7 +2273,7 @@ void PeerLinkManager::SetCompletionPoster(CompletionPoster poster) {
   completion_poster_ = std::move(poster);
 }
 
-PeerLinkManager::PeerConnectedListenerId PeerLinkManager::AddPeerConnectedListener(PeerConnectedListener listener) {
+PeerConnectedListenerId PeerLinkManager::AddPeerConnectedListener(PeerConnectedListener listener) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   std::lock_guard lock(strand_mu_);
   const auto id = next_peer_connected_listener_id_.fetch_add(1, std::memory_order_relaxed);
@@ -2412,17 +2438,17 @@ void PeerLinkManager::CloseWithReason(adp::Connection& conn, const PeerLink& lin
   conn.Close();
 }
 
-LinkDropReason PeerLinkManager::DropReasonFor(const Failure& failure) {
+LinkDropReason PeerLinkManager::DropReasonFor(const LinkFailure& failure) {
   switch (failure.GetCode()) {
-    case Err::DialTimeout:
+    case LinkErr::DialTimeout:
       return LinkDropReason::HandshakeTimeout;
-    case Err::DualDialLost:
+    case LinkErr::DualDialLost:
       return LinkDropReason::DualDialLost;
-    case Err::HandshakeFailed:
+    case LinkErr::HandshakeFailed:
       return LinkDropReason::HandshakeFailed;
-    case Err::TransportFailed:
+    case LinkErr::TransportFailed:
       return LinkDropReason::TransportFailed;
-    case Err::VersionMismatch:
+    case LinkErr::VersionMismatch:
       return LinkDropReason::VersionMismatch;
     default:
       return LinkDropReason::Unknown;
@@ -2461,6 +2487,7 @@ LinkSnapshotEx PeerLinkManager::SnapshotOf(const PeerLink* link, const DialKey& 
   out.path_kind = PathKindOf(*link);
   out.base.phase = link->Phase();
   out.base.carrier_backed = link->IsCarrierBacked();
+  out.keepalive_tier = link->GetKeepaliveTier();
   if (const auto* conn = link->ConnectionOrNull(); conn && !link->IsCarrierBacked()) {
     out.remote = conn->PeerEndpoint();
     if (conn->LastAuthRxMs() > 0) {
@@ -2475,6 +2502,16 @@ LinkSnapshotEx PeerLinkManager::GetSnapshotByDialKey(const DialKey& key) const {
   const auto* ep = book_.Find(key);
   const auto* link = FindLink(key);
   return SnapshotOf(link, key, ep != nullptr, ep ? ep->multiaddr : std::string{});
+}
+
+std::optional<LinkSnapshotEx> PeerLinkManager::GetSnapshotByHandle(const LinkHandle handle) const {
+  std::lock_guard lock(strand_mu_);
+  const PeerLink* link = table_.FindLive(handle);
+  if (!link) {
+    return std::nullopt;
+  }
+  const auto* ep = book_.Find(link->PeerKey());
+  return SnapshotOf(link, link->PeerKey(), ep != nullptr, ep ? ep->multiaddr : std::string{});
 }
 
 LinkSnapshotEx PeerLinkManager::GetSnapshotByPeerId(const std::string& peer_id, TransportClass prefer) const {
@@ -2640,7 +2677,8 @@ std::shared_ptr<ChannelSession> PeerLinkManager::BindChannel(const DialKey& peer
     return {};
   }
   auto session = std::make_shared<ChannelSession>();
-  session->Bind(*link->Mux(), channel_id, std::move(policy), std::move(on_frame), std::move(on_closed));
+  ChannelSessionAccess::Bind(*session, *link->Mux(), channel_id, std::move(policy), std::move(on_frame),
+                             std::move(on_closed));
   return session;
 }
 
@@ -2655,7 +2693,8 @@ std::shared_ptr<ChannelSession> PeerLinkManager::BindChannelOnLink(LinkHandle li
     return {};
   }
   auto session = std::make_shared<ChannelSession>();
-  session->Bind(*link->Mux(), channel_id, std::move(policy), std::move(on_frame), std::move(on_closed));
+  ChannelSessionAccess::Bind(*session, *link->Mux(), channel_id, std::move(policy), std::move(on_frame),
+                             std::move(on_closed));
   return session;
 }
 

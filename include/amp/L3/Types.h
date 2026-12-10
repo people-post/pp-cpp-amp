@@ -1,7 +1,9 @@
 #pragma once
 
 #include "amp/L1/Types.h"
+#include "amp/L3/AmpChannelLimits.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -57,6 +59,32 @@ enum class ChannelState : uint8_t {
   Closing = 3,
 };
 
+/**
+ * The RESET code every reset sent so far carries (ChannelSession::Reset's default, a read timeout, a bad message).
+ * Amp's own codes are from 0x1'0000 up; the others are free for products.
+ */
+inline constexpr uint32_t kChannelResetCodeDefault = 1;
+
+/** Channel-mux policy a deployment may tune (PeerLinkConfig::mux; docs/TUNING.md). In L3/ChannelMux.h until v7.8. */
+struct MuxTuning {
+  size_t max_concurrent_channels = AmpChannelLimits::kMaxConcurrentChannels;
+  /** Reliable bytes waiting for transport window space; SendData beyond it fails. */
+  size_t max_queued_bytes = 32 * 1024 * 1024;
+  /** A fragmented message not completed this long after its first fragment is dropped. */
+  int64_t frag_assembly_timeout_ms = kDefaultFragAssemblyTimeoutMs;
+};
+
+/**
+ * Channel opens one peer may send (A-ADV-05, docs/HOST_API.md "Budgets"; PeerLinkBudgets::opens). Zero is no limit: a
+ * bare one is off; a node's (PeerLinkConfig::budgets) is on by default (v8). Each open past the budget is refused as
+ * kOpenAckTooManyChannels, which every release reads as a refusal (no wire change). In L3/ChannelMux.h until v7.8.
+ */
+struct OpenBudget {
+  /** Opens a peer may send per window, refused or not. 0: no limit. */
+  uint32_t per_window = 0;
+  int64_t window_ms = 1000;
+};
+
 inline adp::QosClass QosForClass(ChannelClass cls) {
   switch (cls) {
     case ChannelClass::Realtime:
@@ -77,7 +105,7 @@ enum class ChannelSendErr : int32_t {
   Failed,
 };
 
-/** Why a channel ended, as a program reads it; the reason strings stay their log names (DescribeChannelEnd). */
+/** Why a channel ended, as a program reads it (ChannelEnd::reason); ChannelEnd::text is its log name. */
 enum class ChannelEndReason : uint8_t {
   /** This side closed it (ChannelSession::Close). */
   Closed,
@@ -107,13 +135,25 @@ enum class ChannelEndReason : uint8_t {
   Other,
 };
 
+/**
+ * How a channel ended: what ChannelSession's closed callback is told (v8; a `const char*` reason until then). Branch on
+ * `reason`; log `text`.
+ */
 struct ChannelEnd {
   ChannelEndReason reason = ChannelEndReason::Other;
-  /** PeerReset: the RESET code, when the reason carries one Amp can read (ChannelMux::PeerResetCode). */
+  /** PeerReset: the RESET code, when the reason carries one Amp can read. */
   std::optional<uint32_t> reset_code;
+  /**
+   * The end's log name, as Amp has always written it ("close", "peer_reset: code 7", "link-dropped" …): never null, a
+   * string that lives as long as the process (a callback may keep it). A program branches on `reason`, not on this.
+   */
+  const char* text = "";
 };
 
-/** What a ChannelSession::ClosedCallback's `reason` means. Null or unknown reasons are Other. */
+/**
+ * The ChannelEnd a reason's text names (a log name, as ChannelEnd::text holds it): `text` is the reason itself. Null or
+ * unknown reasons are Other.
+ */
 ChannelEnd DescribeChannelEnd(const char* reason);
 
 } // namespace pp::amp

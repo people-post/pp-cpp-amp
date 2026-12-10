@@ -64,6 +64,30 @@ LinkSnapshotEx AmpGuest::SnapshotByDialKey(const DialKey& key) const {
   return runtime_->SnapshotByDialKey(key);
 }
 
+bool AmpGuest::IsReachable(const std::string& peer_id) const {
+  return runtime_->IsReachable(peer_id);
+}
+
+std::optional<std::string> AmpGuest::PreferredMultiaddr(const std::string& peer_id) const {
+  return runtime_->PreferredMultiaddr(peer_id);
+}
+
+PeerLinkSnapshot AmpGuest::GetLinkSnapshot(const DialKey& peer_key) const {
+  return runtime_->GetLinkSnapshot(peer_key);
+}
+
+LinkSnapshotEx AmpGuest::SnapshotByPeerId(const std::string& peer_id, const TransportClass prefer) const {
+  return runtime_->SnapshotByPeerId(peer_id, prefer);
+}
+
+std::vector<LinkSnapshotEx> AmpGuest::LinksOfPeer(const std::string& peer_id) const {
+  return runtime_->LinksOfPeer(peer_id);
+}
+
+std::optional<LinkSnapshotEx> AmpGuest::SnapshotOf(const LinkHandle handle) const {
+  return runtime_->SnapshotOf(handle);
+}
+
 adp::EndpointStats AmpGuest::DatagramStats() const {
   return runtime_->DatagramStats();
 }

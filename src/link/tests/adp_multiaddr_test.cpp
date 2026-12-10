@@ -26,7 +26,7 @@ TEST(AdpMultiaddrTest, ParseAndFormatRoundTripIpv4) {
   EXPECT_EQ(*formatted, multiaddr);
 }
 
-// pp-browser N032 item 3: an address says its wire version. This build writes ours and parses only ours: another
+// pp-dude N032 item 3: an address says its wire version. This build writes ours and parses only ours: another
 // version, or an address that says none (`1.0.0`, from before addresses said it), is refused, so callers skip it
 // before dialing.
 TEST(AdpMultiaddrTest, AnAddressSaysItsWireVersion) {

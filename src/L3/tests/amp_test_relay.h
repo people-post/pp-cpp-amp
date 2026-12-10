@@ -1,6 +1,7 @@
 #pragma once
 
 #include "amp/L3/ChannelSession.h"
+#include "amp/L3/ChannelSessionAccess.h"
 #include "amp_test_link.h"
 
 #include <memory>
@@ -37,10 +38,10 @@ struct AmpTestRelayPath {
     }
     path->near_channel = *near_ch;
     path->far_channel = *far_ch;
-    path->relay_near->Bind(path->near->responder.mux, path->near_channel, policy,
-                           [](Roe<std::vector<uint8_t>>) { return true; });
-    path->relay_far->Bind(path->far->initiator.mux, path->far_channel, policy,
-                          [](Roe<std::vector<uint8_t>>) { return true; });
+    pp::amp::ChannelSessionAccess::Bind(*path->relay_near, path->near->responder.mux, path->near_channel, policy,
+                                        [](Roe<std::vector<uint8_t>>) { return true; });
+    pp::amp::ChannelSessionAccess::Bind(*path->relay_far, path->far->initiator.mux, path->far_channel, policy,
+                                        [](Roe<std::vector<uint8_t>>) { return true; });
     return path;
   }
 

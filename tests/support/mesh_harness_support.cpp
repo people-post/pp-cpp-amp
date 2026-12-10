@@ -6,7 +6,7 @@
 
 #include <string>
 
-namespace pbr::test {
+namespace amp_test {
 
 namespace {
 
@@ -46,4 +46,4 @@ pp::amp::PeerLinkConfig AmpMeshTestLinkConfig() {
   return config;
 }
 
-} // namespace pbr::test
+} // namespace amp_test

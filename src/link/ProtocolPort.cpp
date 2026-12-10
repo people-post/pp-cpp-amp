@@ -1,7 +1,9 @@
 #include "amp/link/ProtocolPort.h"
 
+#include "amp/L3/ChannelMux.h"
 #include "amp/link/AmpRuntime.h"
 #include "amp/link/PeerLink.h"
+#include "amp/link/RuntimeAccess.h"
 
 #include <algorithm>
 #include <string>
@@ -159,7 +161,7 @@ bool ProtocolPort::Serve(Inbound on_inbound) {
         }
         // The class the open named (on the wire): a port with a policy per class binds with that class's.
         auto cls = self->Policy().cls;
-        (void)self->runtime_.WithLiveLink(link, [&](PeerLink& live) {
+        (void)RuntimeAccess::Core(self->runtime_).WithLiveLink(link, [&](PeerLink& live) {
           if (const auto* mux = live.Mux()) {
             cls = mux->Class(channel_id);
           }
@@ -278,23 +280,8 @@ void ProtocolPort::OpenWith(const LinkHandle link, const ChannelPolicy& policy, 
 }
 
 std::optional<LinkHandle> ProtocolPort::LinkForOpen(const DialKey& peer) const {
-  const auto link = runtime_.ConnectedLinkFor(peer);
-  if (!link) {
-    return std::nullopt;
-  }
-  // OpenChannel's rule takes the key's own link first — a relayed (nested) one too, while a direct link to the same
-  // peer has since come up (a punch or a dial upgraded the path). A port opens on the direct one then: a channel
-  // already open stays where it is, a new one goes direct (pp-cpp-mesh's lab, L4).
-  const std::string by_key = runtime_.SnapshotByDialKey(peer).peer_id;
-  const auto links = runtime_.LinksOfPeer(by_key.empty() ? peer : by_key);
-  const auto chosen =
-      std::find_if(links.begin(), links.end(), [&](const LinkSnapshotEx& s) { return s.handle == *link; });
-  if (chosen == links.end() || chosen->transport == TransportClass::Adp) {
-    return link;
-  }
-  const auto direct = std::find_if(links.begin(), links.end(),
-                                   [](const LinkSnapshotEx& s) { return s.transport == TransportClass::Adp; });
-  return direct != links.end() ? std::optional<LinkHandle>(direct->handle) : link;
+  // Amp's one rule for a key (v8): OpenChannel's — a direct link to the peer over a relayed one under the key.
+  return runtime_.ConnectedLinkFor(peer);
 }
 
 void ProtocolPort::OpenOnLink(const LinkHandle link, const int64_t deadline_ms, PortHandlers handlers,
@@ -324,9 +311,9 @@ void ProtocolPort::BindAndAwait(const LinkHandle link, const uint32_t channel_id
   // only once the channel opened; an open that fails is told through `done`.
   auto opened = std::make_shared<bool>(false);
   auto session = runtime_.BindChannel(link, channel_id, attempt->policy, handlers.on_frame,
-                                      [opened, on_closed = handlers.on_closed](const char* reason) {
+                                      [opened, on_closed = handlers.on_closed](const ChannelEnd& end) {
                                         if (*opened && on_closed) {
-                                          on_closed(reason);
+                                          on_closed(end);
                                         }
                                       });
   if (!session) {
@@ -338,7 +325,9 @@ void ProtocolPort::BindAndAwait(const LinkHandle link, const uint32_t channel_id
     return;
   }
   std::string peer_id;
-  (void)runtime_.WithLiveLink(link, [&](PeerLink& live) { peer_id = live.RemotePeerId(); });
+  if (const auto snapshot = runtime_.SnapshotOf(link)) {
+    peer_id = snapshot->peer_id;
+  }
   const int64_t remaining = std::max<int64_t>(deadline_ms - runtime_.NowMs(), 0);
   runtime_.AwaitChannelOpen(
       link, channel_id, std::chrono::milliseconds(remaining),

@@ -56,7 +56,7 @@ struct LinkStateView {
   /** PreferredMultiaddr for every key it answers for (a dial key, or a peer id in the dial book). */
   std::unordered_map<std::string, std::string> preferred_multiaddrs;
 
-  /** PeerLinkManager::GetLinkSnapshot as published, its backoff counted from `now`. */
+  /** AmpRuntime::GetLinkSnapshot as published, its backoff counted from `now`. */
   PeerLinkSnapshot GetLinkSnapshot(const DialKey& key,
                                    std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) const {
     PeerLinkSnapshot snap;
@@ -83,7 +83,7 @@ struct LinkStateView {
     const auto it = keys.find(key);
     return it != keys.end() && it->second.phase == PeerLinkPhase::Connected;
   }
-  /** PeerLinkManager::ConnectedLinkFor as published (v7.7.1). */
+  /** AmpRuntime::ConnectedLinkFor as published (v7.7.1). */
   std::optional<LinkHandle> ConnectedLinkFor(const DialKey& key) const {
     const auto it = keys.find(key);
     if (it == keys.end() || it->second.phase != PeerLinkPhase::Connected) {
@@ -99,7 +99,7 @@ struct LinkStateView {
     const auto it = peers.find(peer_id);
     return it != peers.end() && it->second.reachable;
   }
-  /** PeerLinkManager::PreferredMultiaddr as published. */
+  /** AmpRuntime::PreferredMultiaddr as published. */
   std::optional<std::string> PreferredMultiaddr(const std::string& peer) const {
     const auto it = preferred_multiaddrs.find(peer);
     if (it == preferred_multiaddrs.end()) {

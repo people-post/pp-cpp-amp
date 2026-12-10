@@ -1,14 +1,13 @@
 #pragma once
 
-#include "amp/link/DriverThread.h"
-
 #include <chrono>
 #include <cstdint>
+#include <memory>
 
 namespace pp::amp {
 
-class MeshRuntime;
-using AmpRuntime = MeshRuntime; // its name from v7.3 (link/AmpRuntime.h)
+class AmpRuntime;
+class DriverThread;
 
 /**
  * A AmpRuntime's one driver, as a thread (docs/HOST_API.md, "One driver"; CR031 step 3e — pp-cpp-mesh's pump thread,
@@ -24,7 +23,8 @@ using AmpRuntime = MeshRuntime; // its name from v7.3 (link/AmpRuntime.h)
  */
 class AmpDriver {
 public:
-  static constexpr std::chrono::milliseconds kMaxIdleWait = DriverThread::kMaxIdleWait;
+  /** The longest an idle driver waits when nothing is due sooner. */
+  static constexpr std::chrono::milliseconds kMaxIdleWait{1000};
 
   explicit AmpDriver(AmpRuntime& runtime);
   /** Stops the driver. */
@@ -36,18 +36,17 @@ public:
   void Start(std::chrono::milliseconds max_wait = kMaxIdleWait);
   /** Stop driving and join; the runtime is released (it may be driven by hand again). Idempotent. */
   void Stop();
-  bool IsRunning() const { return thread_.IsRunning(); }
+  bool IsRunning() const;
 
   /** The share of the last full second spent driving, not waiting (0..1; 1: it never catches up). Any thread. */
-  double BusyFraction() const { return thread_.BusyFraction(); }
+  double BusyFraction() const;
   /** Times the driver stopped polling a socket whose waits kept ending for nothing. Any thread. */
-  uint64_t SpinGuards() const { return thread_.SpinGuards(); }
+  uint64_t SpinGuards() const;
 
 private:
-  DriverThread::Turn DriveTurn();
-
   AmpRuntime& runtime_;
-  DriverThread thread_;
+  /** The thread (internal; behind a pointer since v8, so this header includes no internal one). */
+  std::unique_ptr<DriverThread> thread_;
 };
 
 } // namespace pp::amp

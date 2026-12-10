@@ -1,5 +1,6 @@
 #include "amp/L1/LossyDatagramIo.h"
 #include "amp/link/AdpMultiaddr.h"
+#include "amp/link/RuntimeAccess.h"
 #include "support/mesh_test_harness.h"
 
 #include <gtest/gtest.h>
@@ -18,7 +19,7 @@
 // another thread makes on the lane wakes it when it is due sooner (STACK.md § Drive; pp-browser #596: an idle phone's
 // pump woke 200 times a second for nothing).
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 using pp::amp::AmpRuntime;
@@ -80,7 +81,7 @@ bool Associate(AmpMeshHarness& h) {
   }
   bool done = false;
   bool ok = false;
-  h.runtime_a->EnsureAssociation("b", [&](pp::amp::PeerLinkManager::LinkRoe r) {
+  h.runtime_a->EnsureAssociation("b", [&](pp::amp::LinkRoe r) {
     done = true;
     ok = static_cast<bool>(r);
   });
@@ -237,7 +238,7 @@ TEST(DriveDueTest, DeadlinesComeAsSoonAsWhenPolled) {
       ASSERT_TRUE(static_cast<bool>(h->runtime_a->RegisterEndpoint("x", *nobody)));
       const int64_t start = h->clock->NowMs();
       bool failed = false;
-      h->runtime_a->EnsureAssociation("x", [&](pp::amp::PeerLinkManager::LinkRoe r) { failed = !r; });
+      h->runtime_a->EnsureAssociation("x", [&](pp::amp::LinkRoe r) { failed = !r; });
       times[0][m] = DriveAUntil(*h, mode, 60'000, [&] { return failed; }) - start;
     }
     {
@@ -310,7 +311,7 @@ TEST(DriveDueTest, AReliableSendFromAnotherThreadWakesTheDriver) {
   const int before = wakes.load();
   std::thread sender([&] {
     rt.WithIoLock([&] {
-      auto* link = rt.Links().FindLink("b");
+      auto* link = pp::amp::RuntimeAccess::Links(rt).FindLink("b");
       if (link && link->ConnectionOrNull()) {
         const std::vector<uint8_t> payload{1, 2, 3};
         (void)link->ConnectionOrNull()->Send(pp::adp::QosClass::Reliable, payload);
@@ -451,4 +452,4 @@ TEST(DriveDueTest, StopDropsOffLanePostsAndADestructorThatPostsIsSafe) {
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test

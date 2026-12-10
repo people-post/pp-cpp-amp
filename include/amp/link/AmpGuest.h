@@ -12,12 +12,13 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace pp::amp {
 
-class MeshRuntime;
+class AmpRuntime;
 
 /**
  * What a library hosted on another's Amp node uses (pp-dude capability-repos CR031, step 6; docs/HOST_API.md § The
@@ -59,21 +60,35 @@ public:
 
   /**
    * To read, any thread: the node's links, whether a key's link is up, its socket's traffic, what budgets refused.
-   * CountLinks and the counts never take the io lock; IsConnected and SnapshotByDialKey off the lane answer as the lane
-   * last published while the host publishes link state (AmpRuntime::PublishLinkState), else from the table between the
-   * lane's turns — they wait for a turn only when nothing is published (AmpRuntime::SnapshotByDialKey, v7.7.1).
+   * CountLinks and the counts never take the io lock; the link-state reads (IsConnected, SnapshotByDialKey and v7.8's
+   * IsReachable, PreferredMultiaddr, GetLinkSnapshot, SnapshotByPeerId, LinksOfPeer, SnapshotOf) off the lane answer as
+   * the lane last published while the host publishes link state (AmpRuntime::PublishLinkState), else from the table
+   * between the lane's turns — they wait for a turn only when nothing is published (AmpRuntime::SnapshotByDialKey,
+   * v7.7.1).
    */
   size_t CountLinks() const;
   bool IsConnected(const DialKey& peer_key) const;
   LinkSnapshotEx SnapshotByDialKey(const DialKey& key) const;
+  /** Whether a link to `peer_id` (ADP or carrier-backed) is Connected (AmpRuntime::IsReachable, v7.8). */
+  bool IsReachable(const std::string& peer_id) const;
+  /** The address the dial book holds first for `peer_id` (AmpRuntime::PreferredMultiaddr, v7.8). */
+  std::optional<std::string> PreferredMultiaddr(const std::string& peer_id) const;
+  /** A key's link phase, backoff and address (AmpRuntime::GetLinkSnapshot, v7.8). */
+  PeerLinkSnapshot GetLinkSnapshot(const DialKey& peer_key) const;
+  /** The link to `peer_id`, of `prefer` when it has both (AmpRuntime::SnapshotByPeerId, v7.8). */
+  LinkSnapshotEx SnapshotByPeerId(const std::string& peer_id, TransportClass prefer = TransportClass::Adp) const;
+  /** Every Connected link to `peer_id` (AmpRuntime::LinksOfPeer, v7.8). */
+  std::vector<LinkSnapshotEx> LinksOfPeer(const std::string& peer_id) const;
+  /** The link `handle` names, or nullopt when it is gone (AmpRuntime::SnapshotOf, v7.8). */
+  std::optional<LinkSnapshotEx> SnapshotOf(LinkHandle handle) const;
   adp::EndpointStats DatagramStats() const;
   PeerLinkBudgetStats BudgetStats() const;
 
 private:
-  friend class MeshRuntime;
-  explicit AmpGuest(MeshRuntime& runtime) : runtime_(&runtime) {}
+  friend class AmpRuntime;
+  explicit AmpGuest(AmpRuntime& runtime) : runtime_(&runtime) {}
 
-  MeshRuntime* runtime_;
+  AmpRuntime* runtime_;
 };
 
 } // namespace pp::amp

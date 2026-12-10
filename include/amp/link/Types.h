@@ -1,20 +1,37 @@
 #pragma once
 
-#include "amp/L3/ChannelMux.h"
-#include "amp/link/CodedFailure.h"
-
+// Supported, and stands alone (v7.8): it includes no internal header (tests/supported_headers checks it).
 #include "amp/L1/Types.h"
-#include "amp/L2/Types.h"
-
-#include <sodium.h>
+#include "amp/L3/Capability.h"
+#include "amp/L3/Types.h"
+#include "amp/link/CodedFailure.h"
+#include "common/Error.h"
+#include "crypto/Types.h"
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace pp::amp {
+
+/** Bytes: keys, identities (pp-cpp-crypto's). In the internal L2/Types.h until v7.8, which still names it. */
+using ByteVector = pp::crypto::ByteVector;
+
+/**
+ * This node's MSH identity: the ML-DSA-65 key pair it proves in each handshake (AmpStack::Create, AmpRuntime). In the
+ * internal L2/Types.h until v7.8, which still names it.
+ */
+struct MshIdentity {
+  ByteVector ml_dsa_secret_key;
+  ByteVector ml_dsa_public_key;
+};
+
+/** In link/LinkIdentity.h (which includes this header). */
+struct LinkHandle;
 
 /** DialKey prefix of AmpRuntime::BurstDial's per-candidate ephemeral dials. */
 inline constexpr std::string_view kBurstDialKeyPrefix = "amp:burst:";
@@ -62,19 +79,31 @@ struct PeerLinkSnapshot {
 };
 
 /**
- * What a stranger or a peer may make this node do (docs/HOST_API.md "Budgets"). Built but off by default in v7.x:
- * pp-cpp-mesh's role presets turn them on, and v8 does by default. What each refused is in BudgetStats.
+ * What a stranger or a peer may make this node do (docs/HOST_API.md "Budgets"; docs/TUNING.md). On by default since
+ * v8, at pp-cpp-mesh's desktop preset: a host overrides them (the mesh's roles do — a phone, a serving node), and 0 turns
+ * one off (Off() turns them all off). What each refused is in AmpRuntime::BudgetStats. (The layers' own PreSessionBudget
+ * and OpenBudget are off when made bare; these are what a node gets.)
  */
 struct PeerLinkBudgets {
   /** A-ADV-01: strangers' datagrams before any handshake, per source and per association. */
-  adp::PreSessionBudget pre_session;
+  adp::PreSessionBudget pre_session{.per_source = 64, .max_sources = 4096, .window_ms = 1000, .per_association = 256};
   /** A-ADV-05: a peer's channel opens. */
-  OpenBudget opens;
+  OpenBudget opens{.per_window = 64, .window_ms = 1000};
   /**
    * A-ADV-07: a peer's rekey requests are answered at most once per this long; one sooner waits until then (its
    * asker's rekey completes late, never fails). With it on, a rekey ack nobody here asked for is ignored. 0: no limit.
    */
-  std::chrono::milliseconds min_rekey_interval{0};
+  std::chrono::milliseconds min_rekey_interval{10'000};
+
+  /** Every limit off (v7.x's default): a test, or a host that budgets elsewhere. */
+  static PeerLinkBudgets Off() {
+    PeerLinkBudgets off;
+    off.pre_session.per_source = 0;
+    off.pre_session.per_association = 0;
+    off.opens.per_window = 0;
+    off.min_rekey_interval = std::chrono::milliseconds{0};
+    return off;
+  }
 };
 
 /** What the budgets (PeerLinkBudgets) turned away, since start. */
@@ -115,6 +144,23 @@ using LinkRoe = CodedRoe<void, LinkErr>;
 using ChannelRoe = CodedRoe<uint32_t, LinkErr>;
 using LinkCb = std::function<void(LinkRoe)>;
 using ChannelCb = std::function<void(ChannelRoe)>;
+/**
+ * A peer opened a channel of a protocol this node serves (AmpRuntime::SetProtocolHandler): the link it came on (bind
+ * it there: AmpRuntime::BindChannel(LinkHandle, …)), the peer's PeerId and the channel's id. On the io lane. No
+ * PeerLink& (ADR_LINK_PLANE).
+ */
+using ProtocolHandler = std::function<void(LinkHandle handle, const std::string& remote_peer_id, uint32_t channel_id)>;
+/**
+ * A peer's capability offer arrived (AmpRuntime::SetCapabilityHandler). On the io lane.
+ */
+using CapabilityHandler =
+    std::function<void(LinkHandle handle, const std::string& remote_peer_id, const CapabilityPayload& remote)>;
+/**
+ * Which remote peers are told this node's listen addresses in the capability offer
+ * (AmpRuntime::SetListenAddrDisclosure): asked on the io lane with the remote PeerId (empty when not known); must be
+ * cheap and thread-safe. Empty: every peer.
+ */
+using ListenAddrDisclosure = std::function<bool(const std::string& remote_peer_id)>;
 /** Told the PeerId of a link that became Connected (AmpRuntime::AddPeerConnectedListener). */
 using PeerConnectedListener = std::function<void(const std::string& remote_peer_id)>;
 using PeerConnectedListenerId = uint64_t;
@@ -166,7 +212,7 @@ struct PeerLinkConfig {
 /**
  * Check a config's tunables for values that cannot work together (e.g. a replay
  * window smaller than the send window stalls delivery after a loss). AmpStack::Create
- * refuses an invalid config; call it directly when building PeerLinkManager by hand.
+ * refuses an invalid config; a host may call it first to say why.
  */
 Roe<void> ValidatePeerLinkConfig(const PeerLinkConfig& config);
 
