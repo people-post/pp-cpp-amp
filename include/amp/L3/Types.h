@@ -60,9 +60,8 @@ enum class ChannelState : uint8_t {
 };
 
 /**
- * The RESET code every reset sent so far carries (ChannelSession::Reset's default, a read timeout, a bad message;
- * ChannelMux::kResetCodeDefault is the same value). Amp's own codes are from 0x1'0000 up; the others are free for
- * products (v7.8: here, so a host needs no internal header to name it).
+ * The RESET code every reset sent so far carries (ChannelSession::Reset's default, a read timeout, a bad message).
+ * Amp's own codes are from 0x1'0000 up; the others are free for products.
  */
 inline constexpr uint32_t kChannelResetCodeDefault = 1;
 

@@ -121,15 +121,13 @@ public:
   std::vector<std::function<void()>> DetachAllChannels();
 
   /**
-   * RESET codes. kResetCodeDefault is what every reset sent so far carries (ChannelSession::Reset, a read timeout, a
-   * bad message): the supported kChannelResetCodeDefault (L3/Types.h). Amp's own codes are from 0x1'0000 up; the
-   * others are free for products.
-   */
-  static constexpr uint32_t kResetCodeDefault = kChannelResetCodeDefault;
-  /** RESET code: the channel carried a frame type this release does not know (ChannelWire::IsKnownFrameType). */
+   * RESET codes beside kChannelResetCodeDefault (L3/Types.h: what every reset sent so far carries — ChannelSession::Reset,
+   * a read timeout, a bad message). Amp's own codes are from 0x1'0000 up; the others are free for products.
+   *
+   * RESET code: the channel carried a frame type this release does not know (ChannelWire::IsKnownFrameType). */
   static constexpr uint32_t kResetCodeUnknownFrameType = 0x0001'0001;
   /**
-   * Terminal reason of the peer's RESET with kResetCodeDefault — the same as before the code reached the reason, so a
+   * Terminal reason of the peer's RESET with kChannelResetCodeDefault — the same as before the code reached the reason, so a
    * product matching "peer_reset" sees no change from any v6.0.0 peer. Other codes read
    * "peer_reset: unknown-frame-type" or "peer_reset: code N" (PeerResetReason); match with PeerResetCode.
    */
@@ -167,7 +165,7 @@ public:
   Roe<void> SendData(uint32_t channel_id, std::vector<uint8_t> payload);
   /** The same from the caller's bytes: a payload that fits one frame is encoded straight from them (one copy). */
   Roe<void> SendData(uint32_t channel_id, std::span<const uint8_t> payload);
-  Roe<void> ResetChannel(uint32_t channel_id, uint32_t code = kResetCodeDefault);
+  Roe<void> ResetChannel(uint32_t channel_id, uint32_t code = kChannelResetCodeDefault);
   Roe<void> CloseChannel(uint32_t channel_id, std::string reason = {});
 
   /** One inbound frame the link opened (ChannelWire bytes). */

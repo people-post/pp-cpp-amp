@@ -985,16 +985,6 @@ void AmpRuntime::OpenChannel(const LinkHandle link, const std::string& protocol_
   links_.OpenChannelOnLink(link, protocol_id, std::move(policy), std::move(on_complete));
 }
 
-void AmpRuntime::WhenChannelOpen(const DialKey& peer_key, uint32_t channel_id, int64_t deadline_ms_abs,
-                                 std::function<void(bool ok)> done) {
-  links_.WhenChannelOpen(peer_key, channel_id, deadline_ms_abs, std::move(done));
-}
-
-void AmpRuntime::WhenChannelOpenIn(const DialKey& peer_key, uint32_t channel_id, std::chrono::milliseconds remaining,
-                                   std::function<void(bool ok)> done) {
-  links_.WhenChannelOpenIn(peer_key, channel_id, remaining, std::move(done));
-}
-
 void AmpRuntime::AwaitChannelOpen(const DialKey& peer_key, const uint32_t channel_id,
                                   const std::chrono::milliseconds remaining, ChannelOpenCb done) {
   links_.AwaitChannelOpen(peer_key, channel_id, remaining, std::move(done));

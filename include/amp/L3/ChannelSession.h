@@ -49,14 +49,14 @@ public:
   /**
    * Send an L4 payload: to the mux at once, which sends a best-effort frame to the link and holds a reliable one for
    * window space. Nothing waits here, but a payload sent from inside a write (its call chain), which goes right after
-   * it. False once the session is closed; a write that fails closes it.
-   */
-  bool EnqueueOutbound(std::vector<uint8_t> body);
-  /**
-   * EnqueueOutbound with a coded result (ChannelSendErr): Closed when the session was closed already; TooLarge or Failed
-   * when the write failed, which closes the session as EnqueueOutbound does. EnqueueOutbound's bool form leaves at v8.
+   * it. Closed when the session was closed already; TooLarge or Failed when the write failed, which closes the session.
    */
   pp::CodedRoe<void, ChannelSendErr> Send(std::vector<uint8_t> body);
+  /**
+   * Send from the caller's bytes, encoded straight from them (a relay's fan-out: one frame to many channels, no copy per
+   * channel); copied only when sent from inside a write. As Send(vector) otherwise.
+   */
+  pp::CodedRoe<void, ChannelSendErr> Send(std::span<const uint8_t> body);
 
   /**
    * Once a session is closed — Close, CloseQuiet, Reset, the peer's CLOSE / RESET, a read
@@ -85,16 +85,6 @@ public:
 
   uint32_t ChannelId() const { return channel_id_; }
   ChannelMux* Mux() { return mux_; }
-  /**
-   * EnqueueOutbound from the caller's bytes, encoded straight from them (a relay's fan-out: one frame to many
-   * channels, no copy per channel); copied only when sent from inside a write.
-   */
-  bool EnqueueOutbound(std::span<const uint8_t> body);
-  /**
-   * Send from the caller's bytes with a coded result (v7.8): EnqueueOutbound(span)'s, as Send(vector) is
-   * EnqueueOutbound(vector)'s — what a relay's fan-out moves to before the bool forms leave at v8.
-   */
-  pp::CodedRoe<void, ChannelSendErr> Send(std::span<const uint8_t> body);
   bool IsClosed() const { return closed_; }
 
 private:

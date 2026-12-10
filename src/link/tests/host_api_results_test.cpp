@@ -142,22 +142,6 @@ TEST(HostApiResultsTest, AChannelThatNeverOpensSaysTimeoutAtItsDeadline) {
   EXPECT_GE(h->clock->NowMs() - asked_at, 300);
 }
 
-// The bool forms keep answering as before (they leave at v8).
-TEST(HostApiResultsTest, TheBoolFormStillAnswersTrueAndFalse) {
-  auto h = Harness();
-  Serve(*h);
-  Connect(*h);
-  const uint32_t served = Open(*h, kServed);
-  const uint32_t unserved = Open(*h, kUnserved);
-  auto served_ok = std::make_shared<std::optional<bool>>();
-  auto unserved_ok = std::make_shared<std::optional<bool>>();
-  h->runtime_a->WhenChannelOpenIn("b", served, 5s, [served_ok](bool ok) { *served_ok = ok; });
-  h->runtime_a->WhenChannelOpenIn("b", unserved, 5s, [unserved_ok](bool ok) { *unserved_ok = ok; });
-  RunUntil(*h, [&] { return served_ok->has_value() && unserved_ok->has_value(); });
-  EXPECT_EQ(*served_ok, std::optional<bool>(true));
-  EXPECT_EQ(*unserved_ok, std::optional<bool>(false));
-}
-
 TEST(HostApiResultsTest, SendSaysSentTooLargeAndClosed) {
   auto h = Harness();
   Serve(*h);
@@ -174,11 +158,11 @@ TEST(HostApiResultsTest, SendSaysSentTooLargeAndClosed) {
   ASSERT_FALSE(too_large.isOk());
   EXPECT_EQ(too_large.error().GetCode(), ChannelSendErr::TooLarge);
   const auto after = session->Send({'h', 'i'});
-  ASSERT_FALSE(after.isOk()) << "a failed write closes the session, as EnqueueOutbound's always did";
+  ASSERT_FALSE(after.isOk()) << "a failed write closes the session";
   EXPECT_EQ(after.error().GetCode(), ChannelSendErr::Closed);
 }
 
-// Send from the caller's bytes (v7.8): the span form of EnqueueOutbound, coded as Send(vector) is.
+// Send from the caller's bytes (v7.8): coded as Send(vector) is.
 TEST(HostApiResultsTest, SendFromASpanSaysSentTooLargeAndClosed) {
   auto h = Harness();
   Serve(*h);

@@ -121,7 +121,7 @@ TEST(HostApiTest, AChannelBoundOnItsLinkCarriesDataAndReportsItsState) {
                                         [](pp::Roe<std::vector<uint8_t>>) { return true; });
   ASSERT_NE(ours, nullptr);
   const std::vector<uint8_t> hello = {'h', 'i'};
-  ASSERT_TRUE(ours->EnqueueOutbound(hello));
+  ASSERT_TRUE(ours->Send(hello).isOk());
   h->PumpUntil([&] { return received == hello; });
   EXPECT_EQ(received, hello);
 

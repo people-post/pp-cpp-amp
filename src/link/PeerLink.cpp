@@ -482,7 +482,8 @@ PeerLink::LinkRoe PeerLink::SendCarrierWire(std::vector<uint8_t> payload) {
   if (!carrier_ || carrier_->IsClosed()) {
     return LinkRoe::error(Failure::Of(Err::CarrierClosed, "amp link: carrier closed"));
   }
-  if (!carrier_->EnqueueOutbound(std::move(payload))) {
+  // A write that fails closes the carrier, whose closed callback ends the link: only a closed one fails here.
+  if (auto sent = carrier_->Send(std::move(payload)); !sent && sent.error().GetCode() == ChannelSendErr::Closed) {
     return LinkRoe::error(Failure::Of(Err::CarrierEnqueueFailed, "amp link: carrier enqueue failed"));
   }
   return LinkRoe();

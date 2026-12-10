@@ -38,12 +38,12 @@ TEST(ChannelEndTest, EveryReasonAChannelEndsWithHasItsMeaning) {
 
 // A v6 peer's plain "peer_reset" is still the default RESET; other codes come back as sent.
 TEST(ChannelEndTest, APeersResetKeepsItsCode) {
-  for (const uint32_t code : {ChannelMux::kResetCodeDefault, ChannelMux::kResetCodeUnknownFrameType, 7u, 4096u}) {
+  for (const uint32_t code : {kChannelResetCodeDefault, ChannelMux::kResetCodeUnknownFrameType, 7u, 4096u}) {
     const ChannelEnd end = DescribeChannelEnd(ChannelMux::PeerResetReason(code));
     EXPECT_EQ(end.reason, ChannelEndReason::PeerReset) << code;
     EXPECT_EQ(end.reset_code, std::optional<uint32_t>(code)) << ChannelMux::PeerResetReason(code);
   }
-  EXPECT_EQ(DescribeChannelEnd(ChannelMux::kPeerResetReason).reset_code, std::optional(ChannelMux::kResetCodeDefault));
+  EXPECT_EQ(DescribeChannelEnd(ChannelMux::kPeerResetReason).reset_code, std::optional(kChannelResetCodeDefault));
   const ChannelEnd other = DescribeChannelEnd("peer_reset: code other");
   EXPECT_EQ(other.reason, ChannelEndReason::PeerReset) << "a code past the ones the reason table keeps";
   EXPECT_FALSE(other.reset_code.has_value());

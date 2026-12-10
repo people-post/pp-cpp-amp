@@ -140,20 +140,6 @@ TEST(HostApiVerbsTest, AnOpenThatTimesOutIsReset) {
   EXPECT_NE(h->runtime_a->GetChannelState(link, channel), std::optional(ChannelState::Opening)) << "reset";
 }
 
-// The bool form (it leaves at v8) keeps its behaviour: a timed-out open stays as it was.
-TEST(HostApiVerbsTest, TheBoolFormLeavesATimedOutOpenAsItWas) {
-  auto h = Harness();
-  const LinkHandle link = Connect(*h);
-  const auto opened = OpenOn(*h, link, kServed);
-  ASSERT_TRUE(opened.has_value() && opened->isOk());
-  const uint32_t channel = opened->value();
-  auto ok = std::make_shared<std::optional<bool>>();
-  h->runtime_a->WhenChannelOpenIn("b", channel, 300ms, [ok](bool r) { *ok = r; });
-  RunUntil(*h, [&] { return ok->has_value(); }, 2000, /*b_silent=*/true);
-  EXPECT_EQ(*ok, std::optional<bool>(false));
-  EXPECT_EQ(h->runtime_a->GetChannelState(link, channel), std::optional(ChannelState::Opening));
-}
-
 TEST(HostApiVerbsTest, APeersConnectedLinksAreListed) {
   auto h = Harness();
   const LinkHandle link = Connect(*h);

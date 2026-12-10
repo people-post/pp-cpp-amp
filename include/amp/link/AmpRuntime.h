@@ -379,16 +379,8 @@ public:
    */
   void OpenChannel(LinkHandle link, const std::string& protocol_id, ChannelPolicy policy, ChannelCb on_complete);
   /**
-   * Absolute Amp-clock deadline (`Endpoint::GetClock().NowMs()`). Prefer WhenChannelOpenIn.
-   */
-  void WhenChannelOpen(const DialKey& peer_key, uint32_t channel_id, int64_t deadline_ms_abs,
-                       std::function<void(bool ok)> done);
-  /** Remaining duration from Amp clock now → absolute deadline for WhenChannelOpen. */
-  void WhenChannelOpenIn(const DialKey& peer_key, uint32_t channel_id, std::chrono::milliseconds remaining,
-                         std::function<void(bool ok)> done);
-  /**
    * The channel's id once it is open, or why not: the peer refused it, the link it was opened on is gone, or
-   * `remaining` ran out (ChannelOpenErr). Prefer it to WhenChannelOpen / WhenChannelOpenIn, which leave at v8.
+   * `remaining` ran out (ChannelOpenErr; an open that ran out of time is reset).
    */
   void AwaitChannelOpen(const DialKey& peer_key, uint32_t channel_id, std::chrono::milliseconds remaining,
                         ChannelOpenCb done);

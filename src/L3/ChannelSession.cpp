@@ -115,25 +115,6 @@ void ChannelSession::SetClosedCallback(ClosedCallback on_closed) {
   on_closed_ = std::move(on_closed);
 }
 
-bool ChannelSession::EnqueueOutbound(std::vector<uint8_t> body) {
-  if (closed_ || !mux_) {
-    return false;
-  }
-  if (write_inflight_) {
-    reentrant_.push_back(std::move(body)); // sent from inside a write: right after it, in order
-    return true;
-  }
-  write_inflight_ = true;
-  auto sent = mux_->SendData(channel_id_, std::move(body));
-  write_inflight_ = false;
-  if (!sent) {
-    FailOutbound(sent.error()); // the last use of `this`
-    return true;
-  }
-  SendReentrant();
-  return true;
-}
-
 pp::CodedRoe<void, ChannelSendErr> ChannelSession::Send(std::vector<uint8_t> body) {
   using Failure = pp::CodedFailure<ChannelSendErr>;
   if (closed_ || !mux_) {
@@ -176,25 +157,6 @@ pp::CodedRoe<void, ChannelSendErr> ChannelSession::Send(const std::span<const ui
   }
   SendReentrant();
   return pp::CodedRoe<void, ChannelSendErr>();
-}
-
-bool ChannelSession::EnqueueOutbound(const std::span<const uint8_t> body) {
-  if (closed_ || !mux_) {
-    return false;
-  }
-  if (write_inflight_) {
-    reentrant_.emplace_back(body.begin(), body.end());
-    return true;
-  }
-  write_inflight_ = true;
-  auto sent = mux_->SendData(channel_id_, body);
-  write_inflight_ = false;
-  if (!sent) {
-    FailOutbound(sent.error());
-    return true;
-  }
-  SendReentrant();
-  return true;
 }
 
 void ChannelSession::SendReentrant() {

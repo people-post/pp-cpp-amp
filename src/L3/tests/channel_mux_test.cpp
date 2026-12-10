@@ -411,7 +411,7 @@ TEST(ChannelSessionTest, AMuxDestroyedWithItsOwnerEndsTheSessionsBoundToIt) {
   EXPECT_TRUE(owned_by_handlers.expired()) << "the session its handlers own leaked";
   EXPECT_FALSE(closed_called) << "no closed callback runs while the owner is torn down";
   EXPECT_TRUE(held_elsewhere->IsClosed());
-  EXPECT_FALSE(held_elsewhere->EnqueueOutbound(std::vector<uint8_t>{'a'})) << "it no longer reaches the mux";
+  EXPECT_FALSE(held_elsewhere->Send(std::vector<uint8_t>{'a'}).isOk()) << "it no longer reaches the mux";
   held_elsewhere.reset(); // destroying it later touches no freed mux (ASan)
 }
 
@@ -490,7 +490,7 @@ TEST(ChannelSessionTest, ALinkDropEndsSessionsOnOpeningAndUnrecordedChannelsOnce
   for (const auto& session : {on_opening, unrecorded}) {
     EXPECT_TRUE(session->IsClosed());
     EXPECT_EQ(session->Mux(), nullptr);
-    EXPECT_FALSE(session->EnqueueOutbound(std::vector<uint8_t>{'a'})) << "it no longer reaches the mux";
+    EXPECT_FALSE(session->Send(std::vector<uint8_t>{'a'}).isOk()) << "it no longer reaches the mux";
   }
   on_opening.reset();
   unrecorded.reset(); // destroying them touches no freed mux (ASan)
@@ -803,14 +803,14 @@ TEST(ChannelSessionTest, ABestEffortSessionSendsEveryPayloadAtOnceInOrder) {
     sent.push_back(frame.back());
     if (frame.back() == 3 && !reentered) {
       reentered = true;
-      EXPECT_TRUE(session.EnqueueOutbound(std::vector<uint8_t>{0xEE})) << "from inside the send of 3";
+      EXPECT_TRUE(session.Send(std::vector<uint8_t>{0xEE}).isOk()) << "from inside the send of 3";
       EXPECT_EQ(sent.size(), 4u) << "not sent inside the send that caused it";
     }
     return Roe<void>();
   });
   for (int i = 0; i < 200; ++i) {
     const std::vector<uint8_t> payload{static_cast<uint8_t>(i)};
-    ASSERT_TRUE(session.EnqueueOutbound(std::span<const uint8_t>(payload))); // a relay's fan-out form
+    ASSERT_TRUE(session.Send(std::span<const uint8_t>(payload)).isOk()); // a relay's fan-out form
     ASSERT_EQ(sent.back(), i == 3 ? 0xEE : static_cast<uint8_t>(i)) << "sent at once, not with the next send";
   }
   ASSERT_EQ(sent.size(), 201u) << "every payload, past the old cap of 64";

@@ -2026,7 +2026,7 @@ TEST(MeshLinkTest, DroppedLinkClosesItsChannelSessions) {
   ASSERT_FALSE(fixture->mgr_a->IsConnected("bob"));
   EXPECT_EQ(closed_reason, ChannelMux::kLinkDroppedReason);
   EXPECT_TRUE(session->IsClosed());
-  EXPECT_FALSE(session->EnqueueOutbound({1, 2, 3})) << "no write through the destroyed mux";
+  EXPECT_FALSE(session->Send({1, 2, 3}).isOk()) << "no write through the destroyed mux";
   EXPECT_EQ(session->Mux(), nullptr) << "the session forgot the destroyed mux";
   session.reset(); // destruction must not unbind through the destroyed mux either
 }
@@ -2073,7 +2073,7 @@ TEST(MeshLinkTest, InboundHandlerBindsOnTheLinkItsChannelCameIn) {
                                             [](Roe<std::vector<uint8_t>>) { return true; });
   ASSERT_NE(client, nullptr);
   const std::string hello = "{\"hello\":1}";
-  ASSERT_TRUE(client->EnqueueOutbound(std::vector<uint8_t>(hello.begin(), hello.end())));
+  ASSERT_TRUE(client->Send(std::vector<uint8_t>(hello.begin(), hello.end())).isOk());
   fixture->PumpUntil([&] { return !got.empty(); });
   EXPECT_EQ(got, hello);
 
