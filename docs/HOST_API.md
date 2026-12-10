@@ -303,6 +303,16 @@ Measured with the in-memory bottleneck (`MemoryDatagramIo::SetBottleneck`, testi
 are lost in it; with it the queue stays near 20 ms, the path settles at ~75 kB/s, the excess video is dropped at the
 sender past its deadline, and nothing is lost on the way.
 
+## Send budgets (v8.5)
+
+Phase 2's last step in Amp (TC006, "one controller per bitrate"): **`AmpRuntime::SendBudget(link)`** (and
+`AmpGuest::SendBudget`), any thread, tells a producer streaming over a link what it may send now — a
+**`LinkSendBudget`**: the path's limit and the uplink's rate, the lower (`bytes_per_s`; 0: no limit known),
+`congested` (its controller limited it), and the facts behind it: `queue_delay_ms`, `loss_permille`,
+`delivered_bytes_per_s`. For a nested link, the path carrying it. A call's adaptation takes its audio and video budget
+from it instead of estimating from its jitter buffer; what to send within it stays the producer's. `ConnectionStats`
+gains `path_loss_permille` and `delivered_bytes_per_s`.
+
 ## What v8.0 moved (drafted as v7.8)
 
 Decided by Hongwei, 2026-12-09.

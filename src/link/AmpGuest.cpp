@@ -108,4 +108,8 @@ TrafficBudget AmpGuest::TransferBudget(const TrafficClass cls) const {
   return runtime_->TransferBudget(cls);
 }
 
+std::optional<LinkSendBudget> AmpGuest::SendBudget(const LinkHandle handle) const {
+  return runtime_->SendBudget(handle);
+}
+
 } // namespace pp::amp

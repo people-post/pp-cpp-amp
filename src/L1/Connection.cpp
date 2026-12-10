@@ -433,6 +433,8 @@ void Connection::NotePathEstimate(const int64_t now_ms) {
   const PathEstimate e = rate_controller_.Estimate(now_ms);
   stats_.path_limit_bytes_per_s = e.bytes_per_s;
   stats_.queue_delay_ms = e.queue_delay_ms;
+  stats_.path_loss_permille = static_cast<uint32_t>(e.loss * 1000.0 + 0.5);
+  stats_.delivered_bytes_per_s = e.delivered_bytes_per_s;
 }
 
 void Connection::Tick(int64_t now_ms) {
