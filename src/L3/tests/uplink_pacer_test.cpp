@@ -146,6 +146,42 @@ TEST(UplinkPacerTest, LiftingTheRateReleasesEverything) {
   EXPECT_EQ(log.size(), 5u);
 }
 
+// The rate kept is the lower of the host's cap and the paths' estimate; either alone, or none.
+TEST(UplinkPacerTest, TheRateIsTheLowerOfTheCapAndTheEstimate) {
+  UplinkPacer pacer;
+  pacer.SetEstimate(300'000, 0);
+  EXPECT_EQ(pacer.Rate(), 300'000u);
+  pacer.SetRate(100'000, 0);
+  EXPECT_EQ(pacer.Rate(), 100'000u);
+  pacer.SetEstimate(50'000, 0);
+  EXPECT_EQ(pacer.Rate(), 50'000u);
+  pacer.SetEstimate(0, 0);
+  EXPECT_EQ(pacer.Rate(), 100'000u) << "no congestion: the cap alone";
+  pacer.SetRate(0, 0);
+  EXPECT_FALSE(pacer.Limited());
+}
+
+// The scavenger: while a path's delay rises, tier 3 waits — even with no rate — and the rest goes past it.
+TEST(UplinkPacerTest, AHeldTierThreeWaitsAndTheRestGoes) {
+  UplinkPacer pacer;
+  pacer.SetLeftoverHeld(true);
+  EXPECT_TRUE(pacer.Limited());
+  EXPECT_FALSE(pacer.MaySendNow(0, TrafficTier::Leftover));
+  EXPECT_TRUE(pacer.MaySendNow(0, TrafficTier::Shared));
+  std::vector<std::string> log;
+  FakeLink link("a", &log);
+  link.Push(TrafficClass::Background, 1000, 0);
+  link.Push(TrafficClass::Messages, 1000, 0);
+  pacer.Wait(&link);
+  (void)pacer.Release(0);
+  EXPECT_EQ(log, (std::vector<std::string>{"a:messages"}));
+  EXPECT_EQ(pacer.Waiters(), 1u) << "the background frame still waits";
+  EXPECT_EQ(pacer.NextDueMs(0), std::optional<int64_t>(UplinkPacer::kHeldLookAgainMs)) << "looked at again later";
+  pacer.SetLeftoverHeld(false);
+  (void)pacer.Release(10);
+  EXPECT_EQ(log, (std::vector<std::string>{"a:messages", "a:background"}));
+}
+
 TEST(SendSchedulerTest, LossyFramesPastTheirDeadlineAreDroppedAndCounted) {
   SendScheduler s;
   const int64_t deadline = TrafficPreset(TrafficClass::Audio).deadline_ms;

@@ -357,6 +357,12 @@ struct ConnectionStats {
   uint64_t reports_received = 0;
   uint64_t reported_arrived = 0;
   uint64_t reported_lost = 0;
+  /**
+   * The path's congestion controller (v8.4): the limit it set, bytes per second (0: none — no congestion seen), and the
+   * queueing delay it reads (ms over the path's base; -1: not known yet).
+   */
+  uint64_t path_limit_bytes_per_s = 0;
+  int64_t queue_delay_ms = -1;
 };
 
 } // namespace pp::adp

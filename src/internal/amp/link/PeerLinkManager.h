@@ -320,6 +320,9 @@ public:
   /** The uplink's rate, bytes per second (0: none). Io lane. */
   void SetUplinkRate(uint64_t bytes_per_s);
   uint64_t UplinkRate() const { return uplink_.Rate(); }
+  /** The uplink as the lane last set it, for any thread: its rate (0: none) and whether tier 3 stands back. */
+  uint64_t PublishedUplinkRate() const { return published_uplink_rate_.load(std::memory_order_relaxed); }
+  bool PublishedLeftoverHeld() const { return published_leftover_held_.load(std::memory_order_relaxed); }
   /** Open L3 channels across every link, by protocol id (aggregate; io-thread or under the io lock). */
   std::unordered_map<std::string, size_t> CountOpenChannelsByProtocol() const;
   /**
@@ -458,6 +461,10 @@ private:
   DialBook book_;
   /** The device's uplink every link's mux shares (declared before the links: it outlives their muxes). */
   UplinkPacer uplink_;
+  std::atomic<uint64_t> published_uplink_rate_{0};
+  std::atomic<bool> published_leftover_held_{false};
+  /** Step each path's congestion controller; the device's estimate and tier 3's hold from them (each walk). */
+  void UpdateUplinkEstimateLocked(int64_t now);
   LinkTable table_;
   std::vector<std::string> local_listen_multiaddrs_;
   std::vector<std::string> advertised_protocols_;

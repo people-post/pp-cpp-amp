@@ -66,6 +66,13 @@ Roe<void> MemoryDatagramIo::SendTo(const IpEndpoint& peer, std::span<const uint8
     return {};
   }
   std::vector<uint8_t> copy(datagram.begin(), datagram.end());
+  if (bottleneck_bytes_per_s_ > 0) {
+    const auto arrival = BottleneckArrival(datagram.size());
+    if (!arrival) {
+      return {}; // the bottleneck's queue is full: tail drop
+    }
+    return hub_->Deliver(local_, peer, std::move(copy), *arrival);
+  }
   auto deliver = [&](std::vector<uint8_t> buf) {
     if (reorder_window_ > 0) {
       pending_reorder_.emplace_back(peer, std::move(buf));
@@ -87,6 +94,31 @@ Roe<void> MemoryDatagramIo::SendTo(const IpEndpoint& peer, std::span<const uint8
   return {};
 }
 
+void MemoryDatagramIo::SetBottleneck(const uint64_t bytes_per_s, const size_t queue_bytes) {
+  bottleneck_bytes_per_s_ = bytes_per_s;
+  bottleneck_queue_bytes_ = queue_bytes;
+  bottleneck_held_.clear();
+  bottleneck_free_ms_ = 0;
+}
+
+std::optional<int64_t> MemoryDatagramIo::BottleneckArrival(const size_t bytes) {
+  const int64_t now = hub_->NowMs();
+  while (!bottleneck_held_.empty() && bottleneck_held_.front().first <= now) {
+    bottleneck_held_.pop_front();
+  }
+  size_t backlog = 0;
+  for (const auto& [_, held] : bottleneck_held_) {
+    backlog += held;
+  }
+  if (backlog + bytes > bottleneck_queue_bytes_) {
+    return std::nullopt;
+  }
+  const auto transfer_ms = static_cast<int64_t>((bytes * 1000 + bottleneck_bytes_per_s_ - 1) / bottleneck_bytes_per_s_);
+  bottleneck_free_ms_ = std::max(bottleneck_free_ms_, now) + transfer_ms;
+  bottleneck_held_.emplace_back(bottleneck_free_ms_, bytes);
+  return bottleneck_free_ms_;
+}
+
 Roe<std::optional<std::pair<IpEndpoint, std::vector<uint8_t>>>> MemoryDatagramIo::RecvFrom() {
   // Flush any held reorder buffer occasionally when idle sends stopped — tests call FlushReorder.
   return hub_->Pop(local_);
@@ -103,14 +135,26 @@ void MemoryDatagramHub::Unregister(const IpEndpoint& local) {
   queues_.erase(local);
 }
 
-Roe<void> MemoryDatagramHub::Deliver(const IpEndpoint& from, const IpEndpoint& to, std::vector<uint8_t> datagram) {
-  Enqueue(to, from, std::move(datagram));
+Roe<void> MemoryDatagramHub::Deliver(const IpEndpoint& from, const IpEndpoint& to, std::vector<uint8_t> datagram,
+                                     const int64_t not_before_ms) {
+  Enqueue(to, from, std::move(datagram), not_before_ms);
   return {};
 }
 
-void MemoryDatagramHub::Enqueue(const IpEndpoint& to, IpEndpoint from, std::vector<uint8_t> datagram) {
+void MemoryDatagramHub::Enqueue(const IpEndpoint& to, IpEndpoint from, std::vector<uint8_t> datagram,
+                                const int64_t not_before_ms) {
   std::lock_guard lock(mu_);
-  queues_[to].emplace_back(std::move(from), std::move(datagram));
+  queues_[to].push_back(Held{std::move(from), std::move(datagram), not_before_ms});
+}
+
+void MemoryDatagramHub::SetClock(std::shared_ptr<const Clock> clock) {
+  std::lock_guard lock(mu_);
+  clock_ = std::move(clock);
+}
+
+int64_t MemoryDatagramHub::NowMs() const {
+  std::lock_guard lock(mu_);
+  return clock_ ? clock_->NowMs() : 0;
 }
 
 Roe<std::optional<std::pair<IpEndpoint, std::vector<uint8_t>>>> MemoryDatagramHub::Pop(const IpEndpoint& local) {
@@ -119,9 +163,13 @@ Roe<std::optional<std::pair<IpEndpoint, std::vector<uint8_t>>>> MemoryDatagramHu
   if (it == queues_.end() || it->second.empty()) {
     return std::optional<std::pair<IpEndpoint, std::vector<uint8_t>>>{};
   }
-  auto pkt = std::move(it->second.front());
+  if (clock_ && it->second.front().not_before_ms > clock_->NowMs()) {
+    return std::optional<std::pair<IpEndpoint, std::vector<uint8_t>>>{}; // still on its way (a bottleneck's queue)
+  }
+  Held pkt = std::move(it->second.front());
   it->second.pop_front();
-  return std::optional<std::pair<IpEndpoint, std::vector<uint8_t>>>{std::move(pkt)};
+  return std::optional<std::pair<IpEndpoint, std::vector<uint8_t>>>{
+      std::pair<IpEndpoint, std::vector<uint8_t>>{std::move(pkt.from), std::move(pkt.datagram)}};
 }
 
 } // namespace pp::adp

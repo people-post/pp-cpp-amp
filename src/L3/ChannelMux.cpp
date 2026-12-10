@@ -265,7 +265,7 @@ Roe<void> ChannelMux::SendWire(const uint32_t channel_id, const adp::QosClass qo
     }
     // At once while the uplink has room and none of this channel's frames waits (they keep their order); else it waits
     // for the uplink, and goes only while its deadline holds.
-    if (!scheduler_.Waiting(channel_id) && uplink_->MaySendNow(now)) {
+    if (!scheduler_.Waiting(channel_id) && uplink_->MaySendNow(now, TrafficPreset(cls).tier)) {
       uplink_->Charge(wire.size());
       counters_->NoteSent(cls, wire.size(), 0, false, now);
       return Transport(qos, wire);
@@ -276,7 +276,8 @@ Roe<void> ChannelMux::SendWire(const uint32_t channel_id, const adp::QosClass qo
   }
   FlushQueued();
   // FlushQueued sent all it could: with window left, nothing else waits (caps never hold the link idle).
-  if (!scheduler_.Waiting(channel_id) && HasReliableCredit() && (!uplink_ || uplink_->MaySendNow(now))) {
+  if (!scheduler_.Waiting(channel_id) && HasReliableCredit() &&
+      (!uplink_ || uplink_->MaySendNow(now, TrafficPreset(cls).tier))) {
     scheduler_.Charge(channel_id, cls, wire.size(), now);
     if (uplink_) {
       uplink_->Charge(wire.size());

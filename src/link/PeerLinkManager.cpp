@@ -539,6 +539,9 @@ bool PeerLinkManager::OnLinkEstablished(PeerLink& link) {
     mux->SetUplink(&uplink_);
     mux->SetOpenBudget(budgets.opens, [this] { opens_over_budget_.fetch_add(1, std::memory_order_relaxed); });
   }
+  if (auto* conn = link.ConnectionOrNull()) {
+    conn->SetCongestionControl(book_.Config().congestion_control);
+  }
   link.SetRekeyBudget(
       budgets.min_rekey_interval.count(), [this] { rekeys_held_.fetch_add(1, std::memory_order_relaxed); },
       [this] { rekey_acks_ignored_.fetch_add(1, std::memory_order_relaxed); });
@@ -1691,10 +1694,47 @@ void PeerLinkManager::MaybeSendKeepalives(const int64_t now_ms) {
   });
 }
 
+void PeerLinkManager::UpdateUplinkEstimateLocked(const int64_t now) {
+  uint64_t total = 0;
+  bool limited = false;
+  bool held = false;
+  if (book_.Config().congestion_control) {
+    table_.ForEach([&](PeerLink& link) {
+      auto* conn = link.ConnectionOrNull();
+      if (!conn || link.IsCarrierBacked() || link.Phase() != PeerLinkPhase::Connected) {
+        return;
+      }
+      conn->UpdatePathRate(now);
+      if (!conn->PathActive(now)) {
+        return;
+      }
+      const adp::PathEstimate e = conn->PathEstimateNow(now);
+      held = held || e.leftover_held;
+      if (e.bytes_per_s > 0) {
+        limited = true;
+        total += e.bytes_per_s;
+      } else {
+        // A clear path beside a congested one: what it sends, with room to grow (the device has one bucket).
+        total +=
+            std::max<uint64_t>(e.sent_bytes_per_s + e.sent_bytes_per_s / 2, 4 * adp::PathRateController::kMinBytesPerS);
+      }
+    });
+  }
+  const bool was_held = uplink_.LeftoverHeld();
+  uplink_.SetEstimate(limited ? total : 0, now); // no path congested: no limit from the estimate
+  uplink_.SetLeftoverHeld(held);
+  published_uplink_rate_.store(uplink_.Rate(), std::memory_order_relaxed);
+  published_leftover_held_.store(held, std::memory_order_relaxed);
+  if (was_held && !held) {
+    (void)uplink_.Release(now); // tier 3 may go again
+  }
+}
+
 void PeerLinkManager::SetUplinkRate(const uint64_t bytes_per_s) {
   std::lock_guard lock(strand_mu_);
   const int64_t now = endpoint_.GetClock().NowMs();
   uplink_.SetRate(bytes_per_s, now);
+  published_uplink_rate_.store(uplink_.Rate(), std::memory_order_relaxed);
   // Lifted or raised: what waited goes now (a mux whose limit is gone flushes on its next send or tick).
   (void)uplink_.Release(now);
 }
@@ -1733,6 +1773,7 @@ void PeerLinkManager::Tick(const bool sweep) {
   const int64_t now = endpoint_.GetClock().NowMs();
   if (sweep) {
     SweepLinksLocked(now);
+    UpdateUplinkEstimateLocked(now);
   }
   TickChannelOpenWaitersLocked(now);
 }

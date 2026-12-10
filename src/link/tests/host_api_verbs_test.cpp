@@ -352,5 +352,62 @@ TEST(HostApiVerbsTest, APeerThatDoesNotOfferReportsGetsNone) {
   EXPECT_EQ(stats->reports_received, 0u) << "B never reports to a peer that did not offer to read them";
 }
 
+/**
+ * A's uplink a 100 kB/s bottleneck with 0.6 s of queue; A sends call video at 150 kB/s for `seconds`. Returns A's
+ * connection stats at the end; `queue_ms` is the queueing delay its last second's frames met at the bottleneck (from
+ * the receiver's reports: the controller's reading).
+ */
+std::optional<pp::adp::ConnectionStats> OverloadedUplink(const bool congestion_control, const int seconds,
+                                                         pp::amp::TrafficStats& traffic) {
+  EXPECT_GE(sodium_init(), 0);
+  auto h = std::make_unique<AmpTestHarness>();
+  pp::amp::PeerLinkConfig config = AmpTestLinkConfig();
+  config.congestion_control = congestion_control;
+  EXPECT_TRUE(AmpTestHarness::Build(*h, config).isOk());
+  h->hub->SetClock(h->clock);
+  const LinkHandle link = Connect(*h);
+  const auto noop = [](pp::Roe<std::vector<uint8_t>>) { return true; };
+  auto opened = std::make_shared<std::optional<ChannelRoe>>();
+  h->runtime_a->OpenChannel(link, kServed, pp::amp::CallMediaChannelPolicy(), [opened](ChannelRoe r) { *opened = r; });
+  RunUntil(*h, [&] { return opened->has_value(); });
+  EXPECT_TRUE(opened->has_value() && (*opened)->isOk());
+  auto video = h->runtime_a->BindChannel(link, (*opened)->value(), pp::amp::CallMediaChannelPolicy(), noop);
+  EXPECT_NE(video, nullptr);
+  RunUntil(*h, [&] {
+    return h->runtime_a->GetChannelState(link, (*opened)->value()) == ChannelState::Open; // its open acked
+  });
+  h->io_a->SetBottleneck(100'000, 60'000);
+  for (int t = 0; t < seconds * 100; ++t) { // a 1500 B frame every 10 ms: 150 kB/s
+    EXPECT_TRUE(video->Send(std::vector<uint8_t>(1'400, 'v'), pp::amp::TrafficClass::LiveVideo).isOk()) << t;
+    h->runtime_a->Drive();
+    h->runtime_b->Drive();
+    h->clock->Advance(10);
+  }
+  traffic = h->runtime_a->TrafficByClass();
+  return h->runtime_a->PublishedConnectionStats(link);
+}
+
+// pp-specs traffic-classes TC006 (v8.4): on an overloaded uplink the controller sees the queue build in the reports,
+// limits the path near what the bottleneck carries, and the excess video is dropped at the sender past its deadline —
+// the bottleneck's queue stays short. Without it the queue fills (0.6 s) and stays full.
+TEST(HostApiVerbsTest, OnAnOverloadedUplinkTheControllerKeepsTheQueueShort) {
+  pp::amp::TrafficStats with_traffic;
+  const auto with = OverloadedUplink(true, 10, with_traffic);
+  ASSERT_TRUE(with.has_value());
+  EXPECT_GT(with->path_limit_bytes_per_s, 50'000u) << "congestion seen: a limit near what the bottleneck carries";
+  EXPECT_LT(with->path_limit_bytes_per_s, 100'000u);
+  EXPECT_GE(with->queue_delay_ms, 0);
+  EXPECT_LT(with->queue_delay_ms, 150) << "the queue kept short";
+  EXPECT_GT(with_traffic.Of(pp::amp::TrafficClass::LiveVideo).deadline_drops, 0u) << "the excess dropped at the sender";
+  EXPECT_LT(with->reported_lost, 20u) << "not lost at the bottleneck";
+
+  pp::amp::TrafficStats without_traffic;
+  const auto without = OverloadedUplink(false, 10, without_traffic);
+  ASSERT_TRUE(without.has_value());
+  EXPECT_EQ(without->path_limit_bytes_per_s, 0u);
+  EXPECT_GT(without->queue_delay_ms, 300) << "no controller: the bottleneck's queue full";
+  EXPECT_GT(without->reported_lost, 100u) << "and what overflows it lost";
+}
+
 } // namespace
 } // namespace amp_test

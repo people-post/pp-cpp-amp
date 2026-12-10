@@ -1,3 +1,4 @@
+#include "amp/L1/Clock.h"
 #include "amp/L1/MemoryDatagramIo.h"
 
 #include <gtest/gtest.h>
@@ -10,6 +11,39 @@ namespace {
 
 std::vector<uint8_t> Byte(uint8_t v) {
   return {v};
+}
+
+// A bottleneck (v8.4, for congestion tests): datagrams arrive as the link carries them, on the hub's clock, and one
+// that would overfill its queue is dropped.
+TEST(MemoryDatagramIoTest, ABottleneckDelaysAndTailDrops) {
+  auto hub = pp::adp::MemoryDatagramIo::MakeHub();
+  auto clock = std::make_shared<pp::adp::VirtualClock>(1'000);
+  hub->SetClock(clock);
+  const auto addr_a = pp::adp::IpEndpoint::V4(10, 0, 0, 1, 1000);
+  const auto addr_b = pp::adp::IpEndpoint::V4(10, 0, 0, 2, 2000);
+  auto io_a = std::make_shared<pp::adp::MemoryDatagramIo>(hub, addr_a);
+  auto io_b = std::make_shared<pp::adp::MemoryDatagramIo>(hub, addr_b);
+  io_a->SetBottleneck(100'000, 2'500); // 100 kB/s: 1000 B take 10 ms; room for two and a half
+  for (int i = 0; i < 3; ++i) {
+    ASSERT_TRUE(io_a->SendTo(addr_b, std::vector<uint8_t>(1'000, static_cast<uint8_t>(i))).isOk());
+  }
+  const auto received = [&] {
+    size_t n = 0;
+    while (true) {
+      auto got = io_b->RecvFrom();
+      if (!got.isOk() || !got.value().has_value()) {
+        return n;
+      }
+      ++n;
+    }
+  };
+  EXPECT_EQ(received(), 0u) << "still on the link";
+  clock->Advance(10);
+  EXPECT_EQ(received(), 1u);
+  clock->Advance(10);
+  EXPECT_EQ(received(), 1u);
+  clock->Advance(100);
+  EXPECT_EQ(received(), 0u) << "the third overfilled the queue: dropped";
 }
 
 TEST(MemoryDatagramIoTest, ReorderWindowDeliversAllAndCanPermute) {

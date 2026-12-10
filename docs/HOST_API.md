@@ -38,7 +38,7 @@ since v8 they are not installed and not on a consumer's include path.
 |---|---|---|
 | **Supported** (27) | `include/` | `link/AmpStack.h`, `link/AmpRuntime.h`, `link/AmpDriver.h`, `link/ProtocolPort.h`, `link/AmpGuest.h`, `link/Types.h`, `link/LinkIdentity.h`, `link/LinkEvents.h`, `link/LinkStateView.h`, `link/LinkStatsView.h`, `link/CodedFailure.h`, `link/NamedTask.h`, `link/IoLaneMutex.h`, `link/AdpMultiaddr.h`, `link/PeerId.h`, `L3/ChannelSession.h`, `L3/ChannelPolicy.h`, `L3/TrafficClass.h`, `L3/ChannelBridge.h`, `L3/Capability.h`, `L3/AmpChannelLimits.h`, `L3/Types.h`, `L1/Clock.h`, `L1/CodedFailure.h`, `L1/Types.h`, `L1/DatagramIo.h`, `L1/OsUdpDatagramIo.h` |
 | **Testing** (4) | `include/` | `L1/MemoryDatagramIo.h`, `L1/LossyDatagramIo.h`, `testing/LinkFaults.h`, `testing/WireTesting.h` |
-| **Internal** (35) | `src/internal/` (not installed) | `link/PeerLink.h`, `link/PeerLinkManager.h`, `link/RuntimeCore.h`, `link/RuntimeAccess.h`, `link/EndpointPump.h`, `link/DriverThread.h`, `link/DialBook.h`, `link/LinkTable.h`, `link/DualDialElector.h`, `link/CarrierLane.h`, `link/AmpAdpCarrier.h`, `link/HostResolver.h`, `link/MshAdpHandshake.h`, `L3/ChannelMux.h`, `L3/ChannelSessionAccess.h`, `L3/ChannelWire.h`, `L3/MessageReassembly.h`, `L3/SendScheduler.h`, `L3/TrafficCounters.h`, `L3/UplinkPacer.h`, `L2/Session.h`, `L2/SessionAead.h`, `L2/SessionControl.h`, `L2/SessionCrypto.h`, `L2/SessionKeys.h`, `L2/MshHandshake.h`, `L2/MshMessages.h`, `L2/Types.h`, `L1/BestEffortFeedback.h`, `L1/Connection.h`, `L1/Endpoint.h`, `L1/HmacBinder.h`, `L1/PacketProtection.h`, `L1/ReplayWindow.h`, `L1/WireCodec.h` |
+| **Internal** (36) | `src/internal/` (not installed) | `link/PeerLink.h`, `link/PeerLinkManager.h`, `link/RuntimeCore.h`, `link/RuntimeAccess.h`, `link/EndpointPump.h`, `link/DriverThread.h`, `link/DialBook.h`, `link/LinkTable.h`, `link/DualDialElector.h`, `link/CarrierLane.h`, `link/AmpAdpCarrier.h`, `link/HostResolver.h`, `link/MshAdpHandshake.h`, `L3/ChannelMux.h`, `L3/ChannelSessionAccess.h`, `L3/ChannelWire.h`, `L3/MessageReassembly.h`, `L3/SendScheduler.h`, `L3/TrafficCounters.h`, `L3/UplinkPacer.h`, `L2/Session.h`, `L2/SessionAead.h`, `L2/SessionControl.h`, `L2/SessionCrypto.h`, `L2/SessionKeys.h`, `L2/MshHandshake.h`, `L2/MshMessages.h`, `L2/Types.h`, `L1/BestEffortFeedback.h`, `L1/Connection.h`, `L1/PathRateController.h`, `L1/Endpoint.h`, `L1/HmacBinder.h`, `L1/PacketProtection.h`, `L1/ReplayWindow.h`, `L1/WireCodec.h` |
 
 `ChannelBridge` stays supported: it is the splice a relay uses to forward opaque bytes between two sessions.
 
@@ -279,6 +279,29 @@ leading byte 5), so the sender learns delay and loss on streams nothing acknowle
 (appended to the offer only when not empty). What the reports said shows in `adp::ConnectionStats` —
 `reports_received`, `reported_arrived`, `reported_lost`; the delay-based estimate (the next step) reads them. Nothing
 for a host to do.
+
+## Congestion control (v8.4)
+
+Phase 2's third step (TC006): each path has a delay-based controller (`PathRateController`), loss its backstop. It
+reads the queueing delay — one way from receiver reports, else the round trip — over the lowest of the last ten
+seconds, and **acts only on congestion**: while the path is clear it sets no limit and nothing changes. Past ~50 ms of
+queue (or 10 % loss) it limits the path to 85 % of what the reports show arriving, and makes no further cut until the
+queue had time to drain; below ~15 ms it grows the limit again, and lets it go once the path sends well under it. It
+never goes below 16 kB/s (a call's audio and control). **It budgets, it never judges**: nothing here says a path
+failed; that stays with the path set above.
+
+- The uplink's rate is the lower of `uplink_bytes_per_s` and the paths' limits together; a congested path beside clear
+  ones counts their sending with room to grow.
+- **Tier 3 is a scavenger**: as a path's delay passes ~10 ms, Background frames wait (the rest go past them) and
+  `TransferBudget(Background)` says paused; `TransferBudget` of tiers 2 and 3 gives the uplink's rate as
+  `bytes_per_s`.
+- `adp::ConnectionStats::path_limit_bytes_per_s` and `queue_delay_ms` show each path's reading.
+- `PeerLinkConfig::congestion_control` (default on) turns it off: the controllers still measure, set no limit.
+
+Measured with the in-memory bottleneck (`MemoryDatagramIo::SetBottleneck`, testing): 150 kB/s of call video into a
+100 kB/s uplink with 0.6 s of queue. Without the controller the queue stays full (~640 ms) and a third of the frames
+are lost in it; with it the queue stays near 20 ms, the path settles at ~75 kB/s, the excess video is dropped at the
+sender past its deadline, and nothing is lost on the way.
 
 ## What v8.0 moved (drafted as v7.8)
 

@@ -288,7 +288,15 @@ TrafficStats AmpRuntime::TrafficByClass() const {
 }
 
 TrafficBudget AmpRuntime::TransferBudget(const TrafficClass cls) const {
-  return TrafficBudgetFor(cls, core_->TrafficStatsSnapshot(), NowMs());
+  TrafficBudget budget = TrafficBudgetFor(cls, core_->TrafficStatsSnapshot(), NowMs());
+  const TrafficTier tier = TrafficPreset(cls).tier;
+  if (tier == TrafficTier::Leftover && core_->UplinkLeftoverHeld()) {
+    budget.paused = true; // a path's delay is rising: tier 3 stands back (the scavenger)
+  }
+  if (tier != TrafficTier::Immediate) {
+    budget.bytes_per_s = core_->UplinkRate(); // what the uplink allows now (0: no limit)
+  }
+  return budget;
 }
 
 adp::EndpointStats AmpRuntime::DatagramStats() const {
