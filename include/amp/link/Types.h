@@ -135,12 +135,11 @@ using ChannelCb = std::function<void(ChannelRoe)>;
 /**
  * A peer opened a channel of a protocol this node serves (AmpRuntime::SetProtocolHandler): the link it came on (bind
  * it there: AmpRuntime::BindChannel(LinkHandle, …)), the peer's PeerId and the channel's id. On the io lane. No
- * PeerLink& (ADR_LINK_PLANE). PeerLinkManager::ProtocolHandler until v7.8, which stays its alias until v8.
+ * PeerLink& (ADR_LINK_PLANE).
  */
 using ProtocolHandler = std::function<void(LinkHandle handle, const std::string& remote_peer_id, uint32_t channel_id)>;
 /**
  * A peer's capability offer arrived (AmpRuntime::SetCapabilityHandler). On the io lane.
- * PeerLinkManager::CapabilityHandler until v7.8, which stays its alias until v8.
  */
 using CapabilityHandler =
     std::function<void(LinkHandle handle, const std::string& remote_peer_id, const CapabilityPayload& remote)>;

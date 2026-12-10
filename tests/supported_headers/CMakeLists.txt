@@ -9,7 +9,6 @@ set(PP_AMP_HEADERS_UNTIL_V8
   amp/link/AmpGuest.h
   amp/link/AmpRuntime.h
   amp/link/AmpStack.h
-  amp/link/MeshRuntime.h
   amp/link/ProtocolPort.h)
 
 set(_include_dir ${PP_AMP_SOURCE_ROOT}/include)

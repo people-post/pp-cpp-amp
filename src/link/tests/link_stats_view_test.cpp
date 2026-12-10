@@ -44,7 +44,7 @@ bool Associate(AmpMeshHarness& h) {
   }
   bool done = false;
   bool ok = false;
-  h.runtime_a->EnsureAssociation("b", [&](pp::amp::PeerLinkManager::LinkRoe r) {
+  h.runtime_a->EnsureAssociation("b", [&](pp::amp::LinkRoe r) {
     done = true;
     ok = static_cast<bool>(r);
   });

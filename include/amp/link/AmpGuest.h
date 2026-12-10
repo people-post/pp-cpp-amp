@@ -18,7 +18,7 @@
 
 namespace pp::amp {
 
-class MeshRuntime;
+class AmpRuntime;
 
 /**
  * What a library hosted on another's Amp node uses (pp-dude capability-repos CR031, step 6; docs/HOST_API.md § The
@@ -85,10 +85,10 @@ public:
   PeerLinkBudgetStats BudgetStats() const;
 
 private:
-  friend class MeshRuntime;
-  explicit AmpGuest(MeshRuntime& runtime) : runtime_(&runtime) {}
+  friend class AmpRuntime;
+  explicit AmpGuest(AmpRuntime& runtime) : runtime_(&runtime) {}
 
-  MeshRuntime* runtime_;
+  AmpRuntime* runtime_;
 };
 
 } // namespace pp::amp

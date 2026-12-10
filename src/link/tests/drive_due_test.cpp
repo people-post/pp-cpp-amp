@@ -80,7 +80,7 @@ bool Associate(AmpMeshHarness& h) {
   }
   bool done = false;
   bool ok = false;
-  h.runtime_a->EnsureAssociation("b", [&](pp::amp::PeerLinkManager::LinkRoe r) {
+  h.runtime_a->EnsureAssociation("b", [&](pp::amp::LinkRoe r) {
     done = true;
     ok = static_cast<bool>(r);
   });
@@ -237,7 +237,7 @@ TEST(DriveDueTest, DeadlinesComeAsSoonAsWhenPolled) {
       ASSERT_TRUE(static_cast<bool>(h->runtime_a->RegisterEndpoint("x", *nobody)));
       const int64_t start = h->clock->NowMs();
       bool failed = false;
-      h->runtime_a->EnsureAssociation("x", [&](pp::amp::PeerLinkManager::LinkRoe r) { failed = !r; });
+      h->runtime_a->EnsureAssociation("x", [&](pp::amp::LinkRoe r) { failed = !r; });
       times[0][m] = DriveAUntil(*h, mode, 60'000, [&] { return failed; }) - start;
     }
     {

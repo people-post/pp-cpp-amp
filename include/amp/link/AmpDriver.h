@@ -7,8 +7,7 @@
 
 namespace pp::amp {
 
-class MeshRuntime;
-using AmpRuntime = MeshRuntime; // its name from v7.3 (link/AmpRuntime.h)
+class AmpRuntime;
 
 /**
  * A AmpRuntime's one driver, as a thread (docs/HOST_API.md, "One driver"; CR031 step 3e — pp-cpp-mesh's pump thread,

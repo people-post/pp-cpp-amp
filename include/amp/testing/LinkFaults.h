@@ -9,9 +9,7 @@
 
 namespace pp::amp {
 
-class MeshRuntime;
-/** As link/AmpRuntime.h names it (the class keeps its old name until v8). */
-using AmpRuntime = MeshRuntime;
+class AmpRuntime;
 
 namespace testing {
 

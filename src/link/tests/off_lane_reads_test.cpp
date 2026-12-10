@@ -26,7 +26,7 @@ namespace {
 using pp::amp::AmpGuest;
 using pp::amp::AmpRuntime;
 using pp::amp::IoLaneMutex;
-using pp::amp::PeerLinkManager;
+using pp::amp::LinkRoe;
 using pp::amp::PeerLinkPhase;
 using std::chrono::milliseconds;
 
@@ -47,7 +47,7 @@ void Turn(AmpMeshHarness& h, const int64_t ms = 5) {
 bool Associate(AmpMeshHarness& h) {
   bool done = false;
   bool ok = false;
-  h.runtime_a->EnsureAssociation("b", [&](PeerLinkManager::LinkRoe r) {
+  h.runtime_a->EnsureAssociation("b", [&](LinkRoe r) {
     done = true;
     ok = static_cast<bool>(r);
   });

@@ -252,7 +252,7 @@ bool RunE4(const int warmup, const int iters) {
     bool open_done = false;
     std::optional<uint32_t> carrier_ch;
     h.mgr_a().OpenChannel("b", pp::amp::kAmpCircuitCarrierProtocolId, pp::amp::CircuitCarrierChannelPolicy(),
-                          [&](pp::amp::PeerLinkManager::ChannelRoe ch) {
+                          [&](pp::amp::ChannelRoe ch) {
                             if (ch.isOk()) {
                               carrier_ch = ch.value();
                             }
@@ -280,7 +280,7 @@ bool RunE4(const int warmup, const int iters) {
     bool nested_done = false;
     bool nested_ok = false;
     const std::string nested_key = "nested-b";
-    h.mgr_a().EstablishNestedOverCarrier(nested_key, carrier, true, [&](pp::amp::PeerLinkManager::LinkRoe r) {
+    h.mgr_a().EstablishNestedOverCarrier(nested_key, carrier, true, [&](pp::amp::LinkRoe r) {
       nested_ok = r.isOk();
       nested_done = true;
     });
@@ -312,7 +312,7 @@ bool RunE4(const int warmup, const int iters) {
     bool ch_done = false;
     std::optional<uint32_t> nested_ch;
     h.mgr_a().OpenChannelOnLink(*nested, "/test/chat/1.0.0", pp::amp::ControlJsonChannelPolicy(),
-                                [&](pp::amp::PeerLinkManager::ChannelRoe ch) {
+                                [&](pp::amp::ChannelRoe ch) {
                                   if (ch.isOk()) {
                                     nested_ch = ch.value();
                                   }
@@ -435,7 +435,7 @@ bool RunOsUdpAmp(const int warmup, const int iters) {
 
     bool done = false;
     bool ok = false;
-    rt_a->Links().EnsureAssociation("b", [&](pp::amp::PeerLinkManager::LinkRoe r) {
+    rt_a->Links().EnsureAssociation("b", [&](pp::amp::LinkRoe r) {
       ok = r.isOk();
       done = true;
     });
@@ -458,13 +458,12 @@ bool RunOsUdpAmp(const int warmup, const int iters) {
 
     bool ch_done = false;
     std::optional<uint32_t> ch;
-    rt_a->Links().OpenChannel("b", "/test/chat-blob/1.0.0", pp::amp::BulkChannelPolicy(),
-                              [&](pp::amp::PeerLinkManager::ChannelRoe r) {
-                                if (r.isOk()) {
-                                  ch = r.value();
-                                }
-                                ch_done = true;
-                              });
+    rt_a->Links().OpenChannel("b", "/test/chat-blob/1.0.0", pp::amp::BulkChannelPolicy(), [&](pp::amp::ChannelRoe r) {
+      if (r.isOk()) {
+        ch = r.value();
+      }
+      ch_done = true;
+    });
     PumpUntilWall(pump, [&] { return ch_done; }, kSetupLimit);
     if (!ch) {
       std::fprintf(stderr, "OsUdpAmp OpenChannel failed\n");

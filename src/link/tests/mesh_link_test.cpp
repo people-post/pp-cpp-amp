@@ -183,7 +183,7 @@ TEST(MeshLinkTest, ALostFinishedFromTheAnsweringSideStillConnects) {
   ASSERT_TRUE(static_cast<bool>(bob_addr));
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
   std::optional<bool> associated;
-  fixture->mgr_a->EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe result) { associated = result.isOk(); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = result.isOk(); });
   const int64_t took = fixture->PumpTimed([&] { return associated.has_value(); }, 8000);
   ASSERT_TRUE(filter->dropped) << "the test never saw bob's Finished";
   ASSERT_TRUE(associated.has_value()) << "the dial never finished";
@@ -218,10 +218,10 @@ std::optional<HotChannelLink> OpenHotChannel(MeshLinkFixture& f) {
                           [&](PeerLink& inbound) { (void)inbound.Mux()->ApplyChannelPolicy(ch, HotChannelPolicy()); });
   });
   bool associated = false;
-  f.mgr_a->EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  f.mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   f.PumpUntil([&] { return associated && f.mgr_b->FindConnectedInboundLink() != nullptr; });
   std::optional<uint32_t> id;
-  f.mgr_a->OpenChannel("bob", kHotProtocol, HotChannelPolicy(), [&](PeerLinkManager::ChannelRoe ch) {
+  f.mgr_a->OpenChannel("bob", kHotProtocol, HotChannelPolicy(), [&](ChannelRoe ch) {
     if (ch.isOk()) {
       id = ch.value();
     }
@@ -288,17 +288,15 @@ TEST(MeshLinkTest, ANestedLinksTierKeepsTheLinkCarryingItAlive) {
   ASSERT_TRUE(static_cast<bool>(bob_addr));
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
   bool associated = false;
-  fixture->mgr_a->EnsureAssociation("bob",
-                                    [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   fixture->PumpUntil([&] { return associated; });
   ASSERT_TRUE(associated);
   std::optional<uint32_t> channel_id;
-  fixture->mgr_a->OpenChannel("bob", kAmpCircuitCarrierProtocolId, CircuitCarrierChannelPolicy(),
-                              [&](PeerLinkManager::ChannelRoe ch) {
-                                if (ch.isOk()) {
-                                  channel_id = ch.value();
-                                }
-                              });
+  fixture->mgr_a->OpenChannel("bob", kAmpCircuitCarrierProtocolId, CircuitCarrierChannelPolicy(), [&](ChannelRoe ch) {
+    if (ch.isOk()) {
+      channel_id = ch.value();
+    }
+  });
   fixture->PumpUntil([&] {
     auto* outbound = fixture->mgr_a->FindLink("bob");
     return channel_id && outbound && outbound->Mux() && outbound->Mux()->State(*channel_id) == ChannelState::Open;
@@ -308,8 +306,8 @@ TEST(MeshLinkTest, ANestedLinksTierKeepsTheLinkCarryingItAlive) {
   carrier->Bind(*fixture->mgr_a->FindLink("bob")->Mux(), *channel_id, CircuitCarrierChannelPolicy(),
                 [](Roe<std::vector<uint8_t>>) { return true; });
   bool nested_ok = false;
-  fixture->mgr_a->EstablishNestedOverCarrier(
-      "nested:bob", carrier, true, [&](PeerLinkManager::LinkRoe result) { nested_ok = static_cast<bool>(result); });
+  fixture->mgr_a->EstablishNestedOverCarrier("nested:bob", carrier, true,
+                                             [&](LinkRoe result) { nested_ok = static_cast<bool>(result); });
   carrier.reset();
   fixture->PumpUntil([&] { return nested_ok; });
   ASSERT_TRUE(nested_ok);
@@ -381,7 +379,7 @@ TEST(MeshLinkTest, EnsureAssociationOverMemoryIo) {
 
   bool associated = false;
   std::string assoc_error;
-  fixture->mgr_a->EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe result) {
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) {
     associated = result.isOk();
     if (!associated) {
       assoc_error = result.error().message;
@@ -433,7 +431,7 @@ TEST(MeshLinkTest, AHostnameCandidateIsResolvedThenDialed) {
   int answered = 0;
   bool associated = false;
   std::string error;
-  auto cb = [&](PeerLinkManager::LinkRoe result) {
+  auto cb = [&](LinkRoe result) {
     ++answered;
     associated = result.isOk();
     error = associated ? "" : result.error().message;
@@ -464,16 +462,16 @@ TEST(MeshLinkTest, AHostnameThatDoesNotResolveFailsLikeADial) {
   ManualResolver resolver;
   fixture->mgr_a->SetHostResolver(resolver.fn());
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", "/dns4/gone.test/udp/2000/adp/2/p2p/QmBob")));
-  std::optional<PeerLinkManager::LinkRoe> outcome;
-  fixture->mgr_a->EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe r) { outcome = std::move(r); });
+  std::optional<LinkRoe> outcome;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { outcome = std::move(r); });
   resolver.answer(Error("amp addr: cannot resolve gone.test"));
   fixture->PumpUntil([&] { return outcome.has_value(); });
   ASSERT_TRUE(outcome.has_value());
   ASSERT_FALSE(outcome->isOk());
   EXPECT_NE(outcome->error().message.find("cannot resolve gone.test"), std::string::npos) << outcome->error().message;
 
-  std::optional<PeerLinkManager::LinkRoe> again;
-  fixture->mgr_a->EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe r) { again = std::move(r); });
+  std::optional<LinkRoe> again;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { again = std::move(r); });
   ASSERT_TRUE(again.has_value());
   EXPECT_NE(again->error().message.find("backoff"), std::string::npos) << again->error().message;
   EXPECT_TRUE(resolver.requests.empty()) << "a backed-off key does not resolve again";
@@ -489,8 +487,8 @@ TEST(MeshLinkTest, AFailedDialResolvesTheHostnameAgain) {
   ManualResolver resolver;
   fixture->mgr_a->SetHostResolver(resolver.fn());
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", "/dns4/bob.test/udp/2000/adp/2/p2p/QmBob")));
-  std::optional<PeerLinkManager::LinkRoe> first;
-  fixture->mgr_a->EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe r) { first = std::move(r); });
+  std::optional<LinkRoe> first;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { first = std::move(r); });
   resolver.answer(adp::IpEndpoint::V4(10, 0, 0, 9, 2000)); // where bob was: nobody answers
   for (int i = 0; i < 200 && !first.has_value(); ++i) {
     fixture->clock->Advance(100);
@@ -499,8 +497,8 @@ TEST(MeshLinkTest, AFailedDialResolvesTheHostnameAgain) {
   ASSERT_TRUE(first.has_value());
   EXPECT_FALSE(first->isOk());
 
-  std::optional<PeerLinkManager::LinkRoe> second;
-  fixture->mgr_a->EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe r) { second = std::move(r); });
+  std::optional<LinkRoe> second;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { second = std::move(r); });
   ASSERT_EQ(resolver.requests.size(), 1u) << "resolved again after the failed dial";
   resolver.answer(fixture->addr_b); // bob moved
   fixture->PumpUntil([&] { return second.has_value(); });
@@ -546,8 +544,8 @@ TEST(MeshLinkTest, AFullTableRefusesADialerAtOnce) {
   ASSERT_TRUE(static_cast<bool>(fixture));
   ASSERT_TRUE(
       static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *FormatAdpMultiaddr(fixture->addr_b, "QmBob"))));
-  std::optional<PeerLinkManager::LinkRoe> result;
-  fixture->mgr_a->EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe r) { result = std::move(r); });
+  std::optional<LinkRoe> result;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { result = std::move(r); });
   const int64_t took = fixture->PumpTimed([&] { return result.has_value(); }, 9000);
   ASSERT_TRUE(result.has_value());
   ASSERT_FALSE(result->isOk());
@@ -590,12 +588,12 @@ TEST(MeshLinkTest, ADialToAnotherWireVersionFailsAtOnceAsAVersionMismatch) {
   fixture->mgr_a->AddLinkEventListener([&](const LinkEvent& e) { events.push_back(e); });
   ASSERT_TRUE(
       static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *FormatAdpMultiaddr(fixture->addr_b, "QmBob"))));
-  std::optional<PeerLinkManager::LinkRoe> result;
-  fixture->mgr_a->EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe r) { result = std::move(r); });
+  std::optional<LinkRoe> result;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { result = std::move(r); });
   const int64_t took = fixture->PumpTimed([&] { return result.has_value(); }, 9000);
   ASSERT_TRUE(result.has_value());
   ASSERT_FALSE(result->isOk());
-  EXPECT_EQ(result->error().GetCode(), PeerLinkManager::Err::VersionMismatch) << result->error().message;
+  EXPECT_EQ(result->error().GetCode(), LinkErr::VersionMismatch) << result->error().message;
   EXPECT_NE(result->error().message.find("wire v3"), std::string::npos) << result->error().message;
   EXPECT_LT(took, 1000) << "at once, not at the dial timeout";
   fixture->PumpTimed([] { return false; }, 50);
@@ -612,8 +610,8 @@ TEST(MeshLinkTest, TheDialerResendsItsHelloOnADoublingInterval) {
   ASSERT_TRUE(
       static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *FormatAdpMultiaddr(fixture->addr_b, "QmBob"))));
   fixture->lossy_a->DropNext(8); // the dial's first sends: the old cap (two resends, 50 ms apart) gave up
-  std::optional<PeerLinkManager::LinkRoe> result;
-  fixture->mgr_a->EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe r) { result = std::move(r); });
+  std::optional<LinkRoe> result;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { result = std::move(r); });
   const int64_t took = fixture->PumpTimed([&] { return result.has_value(); }, 8000);
   ASSERT_TRUE(result.has_value());
   EXPECT_TRUE(result->isOk()) << result->error().message;
@@ -627,8 +625,8 @@ TEST(MeshLinkTest, AFullBacklogDropsTheHelloSilently) {
   ASSERT_TRUE(static_cast<bool>(fixture));
   ASSERT_TRUE(
       static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *FormatAdpMultiaddr(fixture->addr_b, "QmBob"))));
-  std::optional<PeerLinkManager::LinkRoe> result;
-  fixture->mgr_a->EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe r) { result = std::move(r); });
+  std::optional<LinkRoe> result;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { result = std::move(r); });
   fixture->PumpTimed([&] { return result.has_value(); }, 2000);
   EXPECT_FALSE(result.has_value()) << "not refused: " << (result ? result->error().message : "");
   fixture->PumpTimed([&] { return result.has_value(); }, 9000);
@@ -666,15 +664,15 @@ TEST(MeshLinkTest, AFullTableEvictsItsLongestIdleInboundLink) {
   };
 
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", bob)));
-  std::optional<PeerLinkManager::LinkRoe> alice;
-  fixture->mgr_a->EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe r) { alice = std::move(r); });
+  std::optional<LinkRoe> alice;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { alice = std::move(r); });
   pumpAll([&] { return alice.has_value(); }, 2000);
   ASSERT_TRUE(alice.has_value() && alice->isOk());
   pumpAll([] { return false; }, PeerLinkManager::kMinIdleForEvictionMs + 200); // alice falls idle
 
   ASSERT_TRUE(static_cast<bool>(mgr_c.RegisterEndpoint("bob", bob)));
-  std::optional<PeerLinkManager::LinkRoe> carolDial;
-  mgr_c.EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe r) { carolDial = std::move(r); });
+  std::optional<LinkRoe> carolDial;
+  mgr_c.EnsureAssociation("bob", [&](LinkRoe r) { carolDial = std::move(r); });
   pumpAll([&] { return carolDial.has_value(); }, 3000);
   ASSERT_TRUE(carolDial.has_value());
   EXPECT_TRUE(carolDial->isOk()) << carolDial->error().message;
@@ -700,8 +698,7 @@ TEST(MeshLinkTest, OpenChannelDataRoundTrip) {
   });
 
   bool associated = false;
-  fixture->mgr_a->EnsureAssociation("bob",
-                                    [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   fixture->PumpUntil([&] { return associated && fixture->mgr_b->FindConnectedInboundLink() != nullptr; });
   ASSERT_TRUE(associated);
 
@@ -709,15 +706,14 @@ TEST(MeshLinkTest, OpenChannelDataRoundTrip) {
   bool channel_done = false;
   std::optional<uint32_t> channel_id_result;
   std::string channel_error;
-  fixture->mgr_a->OpenChannel("bob", "/test/chat/1.0.0", ControlJsonChannelPolicy(),
-                              [&](PeerLinkManager::ChannelRoe ch) {
-                                if (ch.isOk()) {
-                                  channel_id_result = ch.value();
-                                } else {
-                                  channel_error = ch.error().message;
-                                }
-                                channel_done = true;
-                              });
+  fixture->mgr_a->OpenChannel("bob", "/test/chat/1.0.0", ControlJsonChannelPolicy(), [&](ChannelRoe ch) {
+    if (ch.isOk()) {
+      channel_id_result = ch.value();
+    } else {
+      channel_error = ch.error().message;
+    }
+    channel_done = true;
+  });
   fixture->PumpUntil([&] { return channel_done; });
   ASSERT_TRUE(channel_id_result.has_value()) << channel_error;
   channel_id = *channel_id_result;
@@ -752,7 +748,7 @@ TEST(MeshLinkTest, UnservedProtocolOpenIsRefusedPromptly) {
   const auto open_and_wait = [&](const std::string& protocol) -> std::optional<bool> {
     std::optional<uint32_t> id;
     bool done = false;
-    fixture->mgr_a->OpenChannel("bob", protocol, ControlJsonChannelPolicy(), [&](PeerLinkManager::ChannelRoe ch) {
+    fixture->mgr_a->OpenChannel("bob", protocol, ControlJsonChannelPolicy(), [&](ChannelRoe ch) {
       if (ch.isOk()) {
         id = ch.value();
       }
@@ -790,7 +786,7 @@ TEST(MeshLinkTest, WhenChannelOpenOnLinkFollowsTheBoundLink) {
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
   fixture->mgr_b->SetProtocolHandler("/served/1", [](LinkHandle, const std::string&, uint32_t) {});
   bool linked = false;
-  fixture->mgr_a->EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe r) { linked = r.isOk(); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { linked = r.isOk(); });
   fixture->PumpUntil([&] { return linked; });
   ASSERT_TRUE(linked);
   PeerLink* link = fixture->mgr_a->FindLink("bob");
@@ -800,13 +796,12 @@ TEST(MeshLinkTest, WhenChannelOpenOnLinkFollowsTheBoundLink) {
   const auto open_on_link = [&]() -> std::optional<uint32_t> {
     std::optional<uint32_t> id;
     bool done = false;
-    fixture->mgr_a->OpenChannelOnLink(*link, "/served/1", ControlJsonChannelPolicy(),
-                                      [&](PeerLinkManager::ChannelRoe ch) {
-                                        if (ch.isOk()) {
-                                          id = ch.value();
-                                        }
-                                        done = true;
-                                      });
+    fixture->mgr_a->OpenChannelOnLink(*link, "/served/1", ControlJsonChannelPolicy(), [&](ChannelRoe ch) {
+      if (ch.isOk()) {
+        id = ch.value();
+      }
+      done = true;
+    });
     fixture->PumpUntil([&] { return done; });
     return id;
   };
@@ -844,18 +839,16 @@ TEST(MeshLinkTest, NestedCarrierResetDuringHandshakeDefersDrop) {
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
 
   bool associated = false;
-  fixture->mgr_a->EnsureAssociation("bob",
-                                    [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   fixture->PumpUntil([&] { return associated && fixture->mgr_b->FindConnectedInboundLink() != nullptr; });
   ASSERT_TRUE(associated);
 
   std::optional<uint32_t> channel_id;
-  fixture->mgr_a->OpenChannel("bob", "/pp-test/carrier/1.0.0", CircuitCarrierChannelPolicy(),
-                              [&](PeerLinkManager::ChannelRoe ch) {
-                                if (ch.isOk()) {
-                                  channel_id = ch.value();
-                                }
-                              });
+  fixture->mgr_a->OpenChannel("bob", "/pp-test/carrier/1.0.0", CircuitCarrierChannelPolicy(), [&](ChannelRoe ch) {
+    if (ch.isOk()) {
+      channel_id = ch.value();
+    }
+  });
   fixture->PumpUntil([&] {
     auto* outbound = fixture->mgr_a->FindLink("bob");
     return channel_id && outbound && outbound->Mux() && outbound->Mux()->State(*channel_id) == ChannelState::Open;
@@ -872,9 +865,8 @@ TEST(MeshLinkTest, NestedCarrierResetDuringHandshakeDefersDrop) {
   fixture->mgr_a->AddLinkEventListener([&](const LinkEvent& event) { events.push_back(event); });
 
   // Bob never answers the nested handshake, so it stays Handshaking until the reset lands.
-  std::optional<PeerLinkManager::LinkRoe> nested;
-  fixture->mgr_a->EstablishNestedOverCarrier("nested:bob", carrier, true,
-                                             [&](PeerLinkManager::LinkRoe result) { nested = result; });
+  std::optional<LinkRoe> nested;
+  fixture->mgr_a->EstablishNestedOverCarrier("nested:bob", carrier, true, [&](LinkRoe result) { nested = result; });
   carrier.reset();
   auto* nested_link = fixture->mgr_a->FindLink("nested:bob");
   ASSERT_NE(nested_link, nullptr);
@@ -914,8 +906,7 @@ TEST(MeshLinkTest, LinkConnectionStatsFollowACarrierDownToItsAssociation) {
   ASSERT_TRUE(static_cast<bool>(bob_addr));
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
   bool associated = false;
-  fixture->mgr_a->EnsureAssociation("bob",
-                                    [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   fixture->PumpUntil([&] { return associated && fixture->mgr_b->FindConnectedInboundLink() != nullptr; });
   ASSERT_TRUE(associated);
 
@@ -926,12 +917,11 @@ TEST(MeshLinkTest, LinkConnectionStatsFollowACarrierDownToItsAssociation) {
   EXPECT_GT(direct->reliable_sent, 0u) << "the handshake went out Reliable";
 
   std::optional<uint32_t> channel_id;
-  fixture->mgr_a->OpenChannel("bob", "/pp-test/carrier/1.0.0", CircuitCarrierChannelPolicy(),
-                              [&](PeerLinkManager::ChannelRoe ch) {
-                                if (ch.isOk()) {
-                                  channel_id = ch.value();
-                                }
-                              });
+  fixture->mgr_a->OpenChannel("bob", "/pp-test/carrier/1.0.0", CircuitCarrierChannelPolicy(), [&](ChannelRoe ch) {
+    if (ch.isOk()) {
+      channel_id = ch.value();
+    }
+  });
   fixture->PumpUntil([&] {
     auto* link = fixture->mgr_a->FindLink("bob");
     return channel_id && link && link->Mux() && link->Mux()->State(*channel_id) == ChannelState::Open;
@@ -941,7 +931,7 @@ TEST(MeshLinkTest, LinkConnectionStatsFollowACarrierDownToItsAssociation) {
   auto carrier = std::make_shared<ChannelSession>();
   carrier->Bind(*outbound->Mux(), *channel_id, CircuitCarrierChannelPolicy(),
                 [](Roe<std::vector<uint8_t>>) { return true; });
-  fixture->mgr_a->EstablishNestedOverCarrier("nested:bob", carrier, true, [](PeerLinkManager::LinkRoe) {});
+  fixture->mgr_a->EstablishNestedOverCarrier("nested:bob", carrier, true, [](LinkRoe) {});
   auto* nested = fixture->mgr_a->FindLink("nested:bob");
   ASSERT_NE(nested, nullptr);
   ASSERT_TRUE(nested->IsCarrierBacked());
@@ -968,18 +958,16 @@ TEST(MeshLinkTest, NestedHandshakeTimesOutWhenPeerNeverAnswers) {
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
 
   bool associated = false;
-  fixture->mgr_a->EnsureAssociation("bob",
-                                    [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   fixture->PumpUntil([&] { return associated && fixture->mgr_b->FindConnectedInboundLink() != nullptr; });
   ASSERT_TRUE(associated);
 
   std::optional<uint32_t> channel_id;
-  fixture->mgr_a->OpenChannel("bob", "/pp-test/carrier/1.0.0", CircuitCarrierChannelPolicy(),
-                              [&](PeerLinkManager::ChannelRoe ch) {
-                                if (ch.isOk()) {
-                                  channel_id = ch.value();
-                                }
-                              });
+  fixture->mgr_a->OpenChannel("bob", "/pp-test/carrier/1.0.0", CircuitCarrierChannelPolicy(), [&](ChannelRoe ch) {
+    if (ch.isOk()) {
+      channel_id = ch.value();
+    }
+  });
   fixture->PumpUntil([&] {
     auto* outbound = fixture->mgr_a->FindLink("bob");
     return channel_id && outbound && outbound->Mux() && outbound->Mux()->State(*channel_id) == ChannelState::Open;
@@ -993,9 +981,8 @@ TEST(MeshLinkTest, NestedHandshakeTimesOutWhenPeerNeverAnswers) {
                 [](Roe<std::vector<uint8_t>>) { return true; });
 
   // Bob never answers the nested handshake: it stays Handshaking indefinitely on its own.
-  std::optional<PeerLinkManager::LinkRoe> nested;
-  fixture->mgr_a->EstablishNestedOverCarrier("nested:bob", carrier, true,
-                                             [&](PeerLinkManager::LinkRoe result) { nested = result; });
+  std::optional<LinkRoe> nested;
+  fixture->mgr_a->EstablishNestedOverCarrier("nested:bob", carrier, true, [&](LinkRoe result) { nested = result; });
   carrier.reset();
   ASSERT_NE(fixture->mgr_a->FindLink("nested:bob"), nullptr);
   EXPECT_FALSE(nested.has_value());
@@ -1022,17 +1009,15 @@ TEST(MeshLinkTest, NestedHandshakeKeepsTheFullDialBudgetWhenThePeerHasUntriedAdd
   ASSERT_TRUE(static_cast<bool>(bob_addr));
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
   bool associated = false;
-  fixture->mgr_a->EnsureAssociation("bob",
-                                    [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   fixture->PumpUntil([&] { return associated && fixture->mgr_b->FindConnectedInboundLink() != nullptr; });
   ASSERT_TRUE(associated);
   std::optional<uint32_t> channel_id;
-  fixture->mgr_a->OpenChannel("bob", "/pp-test/carrier/1.0.0", CircuitCarrierChannelPolicy(),
-                              [&](PeerLinkManager::ChannelRoe ch) {
-                                if (ch.isOk()) {
-                                  channel_id = ch.value();
-                                }
-                              });
+  fixture->mgr_a->OpenChannel("bob", "/pp-test/carrier/1.0.0", CircuitCarrierChannelPolicy(), [&](ChannelRoe ch) {
+    if (ch.isOk()) {
+      channel_id = ch.value();
+    }
+  });
   fixture->PumpUntil([&] {
     auto* outbound = fixture->mgr_a->FindLink("bob");
     return channel_id && outbound && outbound->Mux() && outbound->Mux()->State(*channel_id) == ChannelState::Open;
@@ -1052,9 +1037,8 @@ TEST(MeshLinkTest, NestedHandshakeKeepsTheFullDialBudgetWhenThePeerHasUntriedAdd
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints(key, {*dead1, *dead2})));
 
   // The nested handshake gets no answer yet (bob does not accept nested carriers): only the budget can end it.
-  std::optional<PeerLinkManager::LinkRoe> nested;
-  fixture->mgr_a->EstablishNestedOverCarrier(key, carrier, true,
-                                             [&](PeerLinkManager::LinkRoe result) { nested = result; });
+  std::optional<LinkRoe> nested;
+  fixture->mgr_a->EstablishNestedOverCarrier(key, carrier, true, [&](LinkRoe result) { nested = result; });
   auto* link = fixture->mgr_a->FindLink(key);
   ASSERT_NE(link, nullptr);
   ASSERT_TRUE(link->IsCarrierBacked());
@@ -1079,20 +1063,18 @@ TEST(MeshLinkTest, ScheduledDropHitsTheFailedLinkNotItsReplacement) {
   ASSERT_TRUE(static_cast<bool>(bob_addr));
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
   bool associated = false;
-  fixture->mgr_a->EnsureAssociation("bob",
-                                    [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   fixture->PumpUntil([&] { return associated && fixture->mgr_b->FindConnectedInboundLink() != nullptr; });
   ASSERT_TRUE(associated);
   const LinkHandle outer_b = fixture->mgr_b->FindConnectedInboundLink()->Handle();
 
   const auto open_carrier = [&]() -> std::shared_ptr<ChannelSession> {
     std::optional<uint32_t> channel_id;
-    fixture->mgr_a->OpenChannel("bob", "/pp-test/carrier/1.0.0", CircuitCarrierChannelPolicy(),
-                                [&](PeerLinkManager::ChannelRoe ch) {
-                                  if (ch.isOk()) {
-                                    channel_id = ch.value();
-                                  }
-                                });
+    fixture->mgr_a->OpenChannel("bob", "/pp-test/carrier/1.0.0", CircuitCarrierChannelPolicy(), [&](ChannelRoe ch) {
+      if (ch.isOk()) {
+        channel_id = ch.value();
+      }
+    });
     fixture->PumpUntil([&] {
       auto* outbound = fixture->mgr_a->FindLink("bob");
       return channel_id && outbound && outbound->Mux() && outbound->Mux()->State(*channel_id) == ChannelState::Open;
@@ -1113,7 +1095,7 @@ TEST(MeshLinkTest, ScheduledDropHitsTheFailedLinkNotItsReplacement) {
   ASSERT_NE(second_carrier, nullptr);
   // First nested attempt (never answered), then its carrier resets: failed, drop scheduled.
   const uint32_t first_channel = first_carrier->ChannelId();
-  fixture->mgr_a->EstablishNestedOverCarrier("nested:bob", first_carrier, true, [](PeerLinkManager::LinkRoe) {});
+  fixture->mgr_a->EstablishNestedOverCarrier("nested:bob", first_carrier, true, [](LinkRoe) {});
   first_carrier.reset();
   const LinkHandle first = fixture->mgr_a->FindLink("nested:bob")->Handle();
   ASSERT_TRUE(
@@ -1122,7 +1104,7 @@ TEST(MeshLinkTest, ScheduledDropHitsTheFailedLinkNotItsReplacement) {
   fixture->pump_a->Pump();
 
   // Before Tick drains that drop, a new attempt takes the same key.
-  fixture->mgr_a->EstablishNestedOverCarrier("nested:bob", second_carrier, true, [](PeerLinkManager::LinkRoe) {});
+  fixture->mgr_a->EstablishNestedOverCarrier("nested:bob", second_carrier, true, [](LinkRoe) {});
   auto* replacement = fixture->mgr_a->FindLink("nested:bob");
   ASSERT_NE(replacement, nullptr);
   const LinkHandle second = replacement->Handle();
@@ -1149,8 +1131,7 @@ TEST(MeshLinkTest, FailedAdpDialUnderASharedKeyLeavesTheNestedLinkAlone) {
   ASSERT_TRUE(static_cast<bool>(bob_addr));
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
   bool associated = false;
-  fixture->mgr_a->EnsureAssociation("bob",
-                                    [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   fixture->PumpUntil([&] { return associated; });
   ASSERT_TRUE(associated);
 
@@ -1160,7 +1141,7 @@ TEST(MeshLinkTest, FailedAdpDialUnderASharedKeyLeavesTheNestedLinkAlone) {
   ASSERT_TRUE(static_cast<bool>(dead));
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint(key, *dead)));
   std::optional<bool> adp_ok;
-  fixture->mgr_a->EnsureAssociation(key, [&](PeerLinkManager::LinkRoe result) { adp_ok = static_cast<bool>(result); });
+  fixture->mgr_a->EnsureAssociation(key, [&](LinkRoe result) { adp_ok = static_cast<bool>(result); });
   auto* adp_link = fixture->mgr_a->FindLink(key);
   ASSERT_NE(adp_link, nullptr);
   const LinkHandle adp_handle = adp_link->Handle();
@@ -1169,12 +1150,11 @@ TEST(MeshLinkTest, FailedAdpDialUnderASharedKeyLeavesTheNestedLinkAlone) {
 
   // … and, meanwhile, the nested link over a carrier under the same key.
   std::optional<uint32_t> channel_id;
-  fixture->mgr_a->OpenChannel("bob", kAmpCircuitCarrierProtocolId, CircuitCarrierChannelPolicy(),
-                              [&](PeerLinkManager::ChannelRoe ch) {
-                                if (ch.isOk()) {
-                                  channel_id = ch.value();
-                                }
-                              });
+  fixture->mgr_a->OpenChannel("bob", kAmpCircuitCarrierProtocolId, CircuitCarrierChannelPolicy(), [&](ChannelRoe ch) {
+    if (ch.isOk()) {
+      channel_id = ch.value();
+    }
+  });
   const auto carrier_open = [&] {
     auto* outbound = fixture->mgr_a->FindLink("bob");
     return channel_id && outbound && outbound->Mux() && outbound->Mux()->State(*channel_id) == ChannelState::Open;
@@ -1189,8 +1169,8 @@ TEST(MeshLinkTest, FailedAdpDialUnderASharedKeyLeavesTheNestedLinkAlone) {
   carrier->Bind(*fixture->mgr_a->FindLink("bob")->Mux(), *channel_id, CircuitCarrierChannelPolicy(),
                 [](Roe<std::vector<uint8_t>>) { return true; });
   bool nested_ok = false;
-  fixture->mgr_a->EstablishNestedOverCarrier(
-      key, carrier, true, [&](PeerLinkManager::LinkRoe result) { nested_ok = static_cast<bool>(result); });
+  fixture->mgr_a->EstablishNestedOverCarrier(key, carrier, true,
+                                             [&](LinkRoe result) { nested_ok = static_cast<bool>(result); });
   auto* nested_link = fixture->mgr_a->FindLink(key);
   ASSERT_NE(nested_link, nullptr);
   ASSERT_TRUE(nested_link->IsCarrierBacked());
@@ -1219,8 +1199,7 @@ TEST(MeshLinkTest, NestedEstablishDoesNotWaitOnAnAdpDialUnderTheSameKey) {
   ASSERT_TRUE(static_cast<bool>(bob_addr));
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
   bool associated = false;
-  fixture->mgr_a->EnsureAssociation("bob",
-                                    [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   fixture->PumpUntil([&] { return associated; });
   ASSERT_TRUE(associated);
 
@@ -1230,19 +1209,18 @@ TEST(MeshLinkTest, NestedEstablishDoesNotWaitOnAnAdpDialUnderTheSameKey) {
   ASSERT_TRUE(static_cast<bool>(dead));
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint(key, *dead)));
   std::optional<bool> adp_ok;
-  fixture->mgr_a->EnsureAssociation(key, [&](PeerLinkManager::LinkRoe result) { adp_ok = static_cast<bool>(result); });
+  fixture->mgr_a->EnsureAssociation(key, [&](LinkRoe result) { adp_ok = static_cast<bool>(result); });
   auto* adp_link = fixture->mgr_a->FindLink(key);
   ASSERT_NE(adp_link, nullptr);
   const LinkHandle adp_handle = adp_link->Handle();
 
   // … while the nested link over a carrier to the same key is established.
   std::optional<uint32_t> channel_id;
-  fixture->mgr_a->OpenChannel("bob", kAmpCircuitCarrierProtocolId, CircuitCarrierChannelPolicy(),
-                              [&](PeerLinkManager::ChannelRoe ch) {
-                                if (ch.isOk()) {
-                                  channel_id = ch.value();
-                                }
-                              });
+  fixture->mgr_a->OpenChannel("bob", kAmpCircuitCarrierProtocolId, CircuitCarrierChannelPolicy(), [&](ChannelRoe ch) {
+    if (ch.isOk()) {
+      channel_id = ch.value();
+    }
+  });
   fixture->PumpUntil([&] {
     auto* outbound = fixture->mgr_a->FindLink("bob");
     return channel_id && outbound && outbound->Mux() && outbound->Mux()->State(*channel_id) == ChannelState::Open;
@@ -1252,8 +1230,8 @@ TEST(MeshLinkTest, NestedEstablishDoesNotWaitOnAnAdpDialUnderTheSameKey) {
   carrier->Bind(*fixture->mgr_a->FindLink("bob")->Mux(), *channel_id, CircuitCarrierChannelPolicy(),
                 [](Roe<std::vector<uint8_t>>) { return true; });
   std::optional<bool> nested_ok;
-  fixture->mgr_a->EstablishNestedOverCarrier(
-      key, carrier, true, [&](PeerLinkManager::LinkRoe result) { nested_ok = static_cast<bool>(result); });
+  fixture->mgr_a->EstablishNestedOverCarrier(key, carrier, true,
+                                             [&](LinkRoe result) { nested_ok = static_cast<bool>(result); });
   fixture->PumpUntil([&] { return nested_ok.has_value(); });
 
   ASSERT_TRUE(nested_ok.has_value()) << "the nested handshake finished on its own, not with the ADP dial";
@@ -1279,19 +1257,18 @@ std::optional<ConnectedNested> BringUpConnectedNested(MeshLinkFixture& f,
     return std::nullopt;
   }
   bool associated = false;
-  f.mgr_a->EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  f.mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   f.PumpUntil([&] { return associated && f.mgr_b->FindConnectedInboundLink() != nullptr; });
   if (!associated) {
     return std::nullopt;
   }
   const LinkHandle outer_b = f.mgr_b->FindConnectedInboundLink()->Handle();
   std::optional<uint32_t> channel_id;
-  f.mgr_a->OpenChannel("bob", kAmpCircuitCarrierProtocolId, CircuitCarrierChannelPolicy(),
-                       [&](PeerLinkManager::ChannelRoe ch) {
-                         if (ch.isOk()) {
-                           channel_id = ch.value();
-                         }
-                       });
+  f.mgr_a->OpenChannel("bob", kAmpCircuitCarrierProtocolId, CircuitCarrierChannelPolicy(), [&](ChannelRoe ch) {
+    if (ch.isOk()) {
+      channel_id = ch.value();
+    }
+  });
   f.PumpUntil([&] {
     auto* outbound = f.mgr_a->FindLink("bob");
     return channel_id && outbound && outbound->Mux() && outbound->Mux()->State(*channel_id) == ChannelState::Open;
@@ -1308,7 +1285,7 @@ std::optional<ConnectedNested> BringUpConnectedNested(MeshLinkFixture& f,
   out.nested_key = nested_key;
   bool nested_ok = false;
   f.mgr_a->EstablishNestedOverCarrier(out.nested_key, carrier, true,
-                                      [&](PeerLinkManager::LinkRoe result) { nested_ok = static_cast<bool>(result); });
+                                      [&](LinkRoe result) { nested_ok = static_cast<bool>(result); });
   f.PumpUntil([&] { return nested_ok; });
   if (!nested_ok) {
     return std::nullopt;
@@ -1373,12 +1350,11 @@ std::optional<NestedReliableChannel> OpenNestedReliableChannel(MeshLinkFixture& 
     });
   });
   std::optional<uint32_t> id;
-  f.mgr_a->OpenChannel(nested_key, kNestedReliableProtocol, NestedReliablePolicy(),
-                       [&](PeerLinkManager::ChannelRoe ch) {
-                         if (ch.isOk()) {
-                           id = ch.value();
-                         }
-                       });
+  f.mgr_a->OpenChannel(nested_key, kNestedReliableProtocol, NestedReliablePolicy(), [&](ChannelRoe ch) {
+    if (ch.isOk()) {
+      id = ch.value();
+    }
+  });
   PumpAdvancing(f, [&] {
     auto* nested = FindNestedLink(f, nested_key);
     return id && nested && nested->Mux()->State(*id) == ChannelState::Open;
@@ -1444,12 +1420,11 @@ TEST(MeshLinkTest, ANestedLinkTurnsAwayAReplayedInnerPacket) {
     });
   });
   std::optional<uint32_t> id;
-  fixture->mgr_a->OpenChannel(nested->nested_key, kProtocol, CallMediaChannelPolicy(),
-                              [&](PeerLinkManager::ChannelRoe ch) {
-                                if (ch.isOk()) {
-                                  id = ch.value();
-                                }
-                              });
+  fixture->mgr_a->OpenChannel(nested->nested_key, kProtocol, CallMediaChannelPolicy(), [&](ChannelRoe ch) {
+    if (ch.isOk()) {
+      id = ch.value();
+    }
+  });
   PumpAdvancing(*fixture, [&] {
     auto* link = FindNestedLink(*fixture, nested->nested_key);
     return id && link && link->Mux()->State(*id) == ChannelState::Open;
@@ -1535,16 +1510,15 @@ TEST(MeshLinkTest, NestedHandshakeOverALossyCarrierResendsUntilItComesUp) {
   auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
   ASSERT_TRUE(bob_addr && fixture->mgr_a->RegisterEndpoint("bob", *bob_addr));
   bool associated = false;
-  fixture->mgr_a->EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe result) { associated = result.isOk(); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = result.isOk(); });
   fixture->PumpUntil([&] { return associated && fixture->mgr_b->FindConnectedInboundLink() != nullptr; });
   ASSERT_TRUE(associated);
   std::optional<uint32_t> channel_id;
-  fixture->mgr_a->OpenChannel("bob", kAmpCircuitCarrierProtocolId, CircuitCarrierChannelPolicy(),
-                              [&](PeerLinkManager::ChannelRoe ch) {
-                                if (ch.isOk()) {
-                                  channel_id = ch.value();
-                                }
-                              });
+  fixture->mgr_a->OpenChannel("bob", kAmpCircuitCarrierProtocolId, CircuitCarrierChannelPolicy(), [&](ChannelRoe ch) {
+    if (ch.isOk()) {
+      channel_id = ch.value();
+    }
+  });
   fixture->PumpUntil([&] {
     auto* outbound = fixture->mgr_a->FindLink("bob");
     return channel_id && outbound && outbound->Mux() && outbound->Mux()->State(*channel_id) == ChannelState::Open;
@@ -1566,7 +1540,7 @@ TEST(MeshLinkTest, NestedHandshakeOverALossyCarrierResendsUntilItComesUp) {
   }
   std::optional<bool> nested_ok;
   fixture->mgr_a->EstablishNestedOverCarrier("nested:bob", carrier, true,
-                                             [&](PeerLinkManager::LinkRoe result) { nested_ok = result.isOk(); });
+                                             [&](LinkRoe result) { nested_ok = result.isOk(); });
   // Within the dial budget (8 s).
   PumpAdvancing(*fixture, [&] { return nested_ok.has_value(); }, 790);
   ASSERT_TRUE(nested_ok.has_value()) << "the handshake neither came up nor failed in 7.9 s";
@@ -1622,8 +1596,7 @@ TEST(MeshLinkTest, ADroppedLinkReportsTheKeepaliveCadenceItRanAt) {
     ASSERT_TRUE(static_cast<bool>(bob_addr));
     ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
     bool associated = false;
-    fixture->mgr_a->EnsureAssociation("bob",
-                                      [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+    fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
     fixture->PumpUntil([&] { return associated; });
     ASSERT_TRUE(associated);
     if (hot) {
@@ -1750,8 +1723,7 @@ TEST(MeshLinkTest, InboundLinkIsDroppedWhenItsHandshakeFails) {
   ASSERT_TRUE(static_cast<bool>(bob_addr));
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
   std::optional<bool> associated;
-  fixture->mgr_a->EnsureAssociation("bob",
-                                    [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   const auto inbound_failed = [&] {
     for (const auto& event : events_b) {
       if (event.kind == LinkEvent::Kind::Dropped && !event.was_connected &&
@@ -1796,17 +1768,16 @@ TEST(MeshLinkTest, LinkIsDroppedAtOnceWhenTheOsReportsThePeerUnreachable) {
   ASSERT_TRUE(static_cast<bool>(bob_addr));
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
   bool associated = false;
-  fixture->mgr_a->EnsureAssociation("bob",
-                                    [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   fixture->PumpUntil([&] { return associated; });
   ASSERT_TRUE(associated);
   std::vector<LinkEvent> events;
   fixture->mgr_a->AddLinkEventListener([&](const LinkEvent& event) { events.push_back(event); });
 
   fixture->io_a->SetUnreachable(fixture->addr_b, true);
-  std::optional<PeerLinkManager::ChannelRoe> opened; // any send on the link hits the route error
+  std::optional<ChannelRoe> opened; // any send on the link hits the route error
   fixture->mgr_a->OpenChannel("bob", "/pp-test/any/1.0.0", ControlJsonChannelPolicy(),
-                              [&](PeerLinkManager::ChannelRoe ch) { opened = std::move(ch); });
+                              [&](ChannelRoe ch) { opened = std::move(ch); });
   fixture->pump_a->Pump();
   fixture->pump_a->Tick(); // no clock advance: well inside the liveness window
 
@@ -1831,9 +1802,9 @@ TEST(MeshLinkTest, ADialWhoseCorkedHelloFindsNoRouteFails) {
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
   fixture->io_a->SetUnreachable(fixture->addr_b, true);
 
-  std::optional<PeerLinkManager::LinkRoe> done;
+  std::optional<LinkRoe> done;
   fixture->ep_a->CorkSends();
-  fixture->mgr_a->EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe result) { done = std::move(result); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { done = std::move(result); });
   EXPECT_FALSE(done.has_value()) << "the hello is queued, not sent";
   fixture->ep_a->FlushSends();
   fixture->pump_a->Tick();
@@ -1851,8 +1822,7 @@ TEST(MeshLinkTest, RequestDropLinkEvictsBothEnds) {
   ASSERT_TRUE(static_cast<bool>(bob_addr));
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
   bool associated = false;
-  fixture->mgr_a->EnsureAssociation("bob",
-                                    [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   fixture->PumpUntil([&] { return associated && fixture->mgr_b->FindConnectedInboundLink() != nullptr; });
   ASSERT_TRUE(associated);
   const std::string bob_peer_id = fixture->mgr_a->FindLink("bob")->RemotePeerId();
@@ -1885,8 +1855,7 @@ TEST(MeshLinkTest, CloseAllLinksEvictsThePeerAtOnce) {
   ASSERT_TRUE(static_cast<bool>(bob_addr));
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
   bool associated = false;
-  fixture->mgr_a->EnsureAssociation("bob",
-                                    [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   fixture->PumpUntil([&] { return associated && fixture->mgr_b->FindConnectedInboundLink() != nullptr; });
   ASSERT_TRUE(associated);
 
@@ -1922,7 +1891,7 @@ TEST(MeshLinkTest, ServerAtMaxLinksAdmitsANewPeerOnceTheLastOneClosed) {
   ASSERT_TRUE(static_cast<bool>(bob_addr));
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
   bool first = false;
-  fixture->mgr_a->EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe result) { first = static_cast<bool>(result); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { first = static_cast<bool>(result); });
   fixture->PumpUntil([&] { return first && fixture->mgr_b->FindConnectedInboundLink() != nullptr; });
   ASSERT_TRUE(first);
   fixture->mgr_a->CloseAllLinks(); // the first client exits; its Close reaches bob in the same
@@ -1944,7 +1913,7 @@ TEST(MeshLinkTest, ServerAtMaxLinksAdmitsANewPeerOnceTheLastOneClosed) {
   EndpointPump pump_c(ep_c, mgr_c);
   ASSERT_TRUE(static_cast<bool>(mgr_c.RegisterEndpoint("bob", *bob_addr)));
   bool second = false;
-  mgr_c.EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe result) { second = static_cast<bool>(result); });
+  mgr_c.EnsureAssociation("bob", [&](LinkRoe result) { second = static_cast<bool>(result); });
   for (int i = 0; i < 200 && !second; ++i) {
     pump_c.Pump();
     fixture->pump_b->Pump();
@@ -1966,7 +1935,7 @@ TEST(MeshLinkTest, TheAdmissionGateRefusesANewcomerBeforeTheHandshake) {
   ASSERT_TRUE(static_cast<bool>(bob_addr));
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
   std::optional<bool> first;
-  fixture->mgr_a->EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe result) { first = static_cast<bool>(result); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { first = static_cast<bool>(result); });
   fixture->PumpUntil([&] { return first.has_value(); });
   ASSERT_TRUE(first.has_value()) << "a refused dial ends at once, not at its timeout";
   EXPECT_FALSE(*first);
@@ -1977,7 +1946,7 @@ TEST(MeshLinkTest, TheAdmissionGateRefusesANewcomerBeforeTheHandshake) {
   fixture->mgr_a->ClearDialBackoff("bob"); // the refusal started a dial backoff (steady clock, from 1 s)
   std::optional<bool> second;
   std::string second_error;
-  fixture->mgr_a->EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe result) {
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) {
     second = static_cast<bool>(result);
     if (!result) {
       second_error = result.error().message;
@@ -1998,13 +1967,12 @@ TEST(MeshLinkTest, DroppedLinkClosesItsChannelSessions) {
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
   fixture->mgr_b->SetProtocolHandler("/served/1", [](LinkHandle, const std::string&, uint32_t) {});
   bool associated = false;
-  fixture->mgr_a->EnsureAssociation("bob",
-                                    [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   fixture->PumpUntil([&] { return associated && fixture->mgr_b->FindConnectedInboundLink() != nullptr; });
   ASSERT_TRUE(associated);
 
   std::optional<uint32_t> id;
-  fixture->mgr_a->OpenChannel("bob", "/served/1", ControlJsonChannelPolicy(), [&](PeerLinkManager::ChannelRoe ch) {
+  fixture->mgr_a->OpenChannel("bob", "/served/1", ControlJsonChannelPolicy(), [&](ChannelRoe ch) {
     if (ch.isOk()) {
       id = ch.value();
     }
@@ -2054,12 +2022,11 @@ TEST(MeshLinkTest, InboundHandlerBindsOnTheLinkItsChannelCameIn) {
                                                });
   });
   bool associated = false;
-  fixture->mgr_a->EnsureAssociation("bob",
-                                    [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   fixture->PumpUntil([&] { return associated; });
   ASSERT_TRUE(associated);
   std::optional<uint32_t> id;
-  fixture->mgr_a->OpenChannel("bob", "/served/1", ControlJsonChannelPolicy(), [&](PeerLinkManager::ChannelRoe ch) {
+  fixture->mgr_a->OpenChannel("bob", "/served/1", ControlJsonChannelPolicy(), [&](ChannelRoe ch) {
     if (ch.isOk()) {
       id = ch.value();
     }
@@ -2095,8 +2062,7 @@ TEST(MeshLinkTest, InboundAdoptSkipsEphemeralBurstAlias) {
   ASSERT_TRUE(static_cast<bool>(bob_addr));
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
   bool associated = false;
-  fixture->mgr_a->EnsureAssociation("bob",
-                                    [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   fixture->PumpUntil([&] { return associated && fixture->mgr_b->FindConnectedInboundLink() != nullptr; });
   ASSERT_TRUE(associated);
   const std::string alice_id = fixture->mgr_b->FindConnectedInboundLink()->RemotePeerId();
@@ -2111,8 +2077,7 @@ TEST(MeshLinkTest, InboundAdoptSkipsEphemeralBurstAlias) {
       fixture->mgr_b->RegisterEndpoint(std::string(kBurstDialKeyPrefix) + "0:" + alice_id.substr(0, 12), *alice_ma)));
 
   associated = false;
-  fixture->mgr_a->EnsureAssociation("bob",
-                                    [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   fixture->PumpUntil([&] { return associated && fixture->mgr_b->FindConnectedInboundLink() != nullptr; });
   ASSERT_TRUE(associated);
   auto* inbound = fixture->mgr_b->FindConnectedInboundLink();
@@ -2131,8 +2096,7 @@ TEST(MeshLinkTest, MarkWarmBeforeAssociationAppliesOnConnect) {
   ASSERT_TRUE(static_cast<bool>(bob_addr));
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
   bool associated = false;
-  fixture->mgr_a->EnsureAssociation("bob",
-                                    [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   fixture->PumpUntil([&] { return associated; });
   ASSERT_TRUE(associated);
   auto* link = fixture->mgr_a->FindLink("bob");
@@ -2154,8 +2118,7 @@ TEST(MeshLinkTest, LinkEventsConnectedThenDeadDrop) {
   ASSERT_TRUE(static_cast<bool>(bob_addr));
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
   bool associated = false;
-  fixture->mgr_a->EnsureAssociation("bob",
-                                    [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   fixture->PumpUntil([&] { return associated && fixture->mgr_b->FindConnectedInboundLink() != nullptr; });
   ASSERT_TRUE(associated);
 
@@ -2196,7 +2159,7 @@ LinkHandle ConnectHotLink(MeshLinkFixture& f) {
   EXPECT_TRUE(static_cast<bool>(bob_addr));
   EXPECT_TRUE(static_cast<bool>(f.mgr_a->RegisterEndpoint("bob", *bob_addr)));
   bool associated = false;
-  f.mgr_a->EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  f.mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   f.PumpUntil([&] { return associated && f.mgr_b->FindConnectedInboundLink() != nullptr; });
   EXPECT_TRUE(associated);
   f.mgr_a->MarkHot("bob");
@@ -2363,8 +2326,7 @@ TEST(AmpRuntimeTest, PumpDrivesAssociationRoundTrip) {
   ASSERT_TRUE(static_cast<bool>(harness->mgr_b().RegisterEndpoint("a", harness->ma_a)));
 
   bool associated = false;
-  harness->mgr_a().EnsureAssociation("b",
-                                     [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  harness->mgr_a().EnsureAssociation("b", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   harness->PumpUntil([&] {
     return associated && harness->mgr_a().IsConnected("b") && harness->mgr_b().FindLinkByPeerId(harness->peer_id_a);
   });
@@ -2412,8 +2374,7 @@ TEST(AmpRuntimeTest, AClosedConnectionsLinkGoesAtOnce) {
   auto harness = std::move(*created);
   ASSERT_TRUE(static_cast<bool>(harness->mgr_a().RegisterEndpoint("b", harness->ma_b)));
   bool associated = false;
-  harness->mgr_a().EnsureAssociation("b",
-                                     [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  harness->mgr_a().EnsureAssociation("b", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   harness->PumpUntil([&] { return associated; });
   ASSERT_TRUE(associated);
   auto* link = harness->mgr_a().FindLink("b");
@@ -2434,8 +2395,7 @@ TEST(AmpRuntimeTest, StopClosesEveryLinkAndThePeerEvicts) {
   auto harness = std::move(*created);
   ASSERT_TRUE(static_cast<bool>(harness->mgr_a().RegisterEndpoint("b", harness->ma_b)));
   bool associated = false;
-  harness->mgr_a().EnsureAssociation("b",
-                                     [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  harness->mgr_a().EnsureAssociation("b", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   harness->PumpUntil([&] { return associated && harness->mgr_b().FindLinkByPeerId(harness->peer_id_a); });
   ASSERT_NE(harness->mgr_b().FindLinkByPeerId(harness->peer_id_a), nullptr);
 
@@ -2462,7 +2422,7 @@ TEST(MeshLinkTest, InboundLinkRekeysToRegisteredAlias) {
   ASSERT_TRUE(static_cast<bool>(h.mgr_b().RegisterEndpoint("a", h.ma_a)));
 
   bool associated = false;
-  h.mgr_a().EnsureAssociation("b", [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  h.mgr_a().EnsureAssociation("b", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   h.PumpUntil([&] { return associated; });
   ASSERT_TRUE(associated);
 
@@ -2508,7 +2468,7 @@ TEST(MeshLinkTest, CapabilityExchangeAfterAssociation) {
   ASSERT_TRUE(static_cast<bool>(h.mgr_b().RegisterEndpoint("a", h.ma_a)));
 
   bool associated = false;
-  h.mgr_a().EnsureAssociation("b", [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  h.mgr_a().EnsureAssociation("b", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   h.PumpUntil([&] {
     return associated && caps_a > 0 && caps_b > 0 && h.mgr_a().FindLink("b") &&
            h.mgr_a().FindLink("b")->RemoteCapability() && h.mgr_b().FindLink("a") &&
@@ -2552,7 +2512,7 @@ TEST(MeshLinkTest, EachSideLearnsTheOthersVersionAndFeaturesOverChannelZero) {
 
   ASSERT_TRUE(static_cast<bool>(h.mgr_a().RegisterEndpoint("b", h.ma_b)));
   bool associated = false;
-  h.mgr_a().EnsureAssociation("b", [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  h.mgr_a().EnsureAssociation("b", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   h.PumpUntil(
       [&] { return associated && h.mgr_a().RemoteCapability(h.peer_id_b) && h.mgr_b().RemoteCapability(h.peer_id_a); });
   ASSERT_TRUE(associated);
@@ -2587,7 +2547,7 @@ TEST(MeshLinkTest, CapabilityOmitsListenAddrsForPeersTheDisclosurePolicyRefuses)
   ASSERT_TRUE(static_cast<bool>(h.mgr_a().RegisterEndpoint("b", h.ma_b)));
 
   bool associated = false;
-  h.mgr_a().EnsureAssociation("b", [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  h.mgr_a().EnsureAssociation("b", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   h.PumpUntil([&] {
     auto* a_link = h.mgr_a().FindLink("b");
     auto* b_link = h.mgr_b().FindConnectedInboundLink();
@@ -2625,7 +2585,7 @@ TEST(MeshLinkTest, CapabilityIngestEnablesPeerIdDial) {
   // Intentionally do not RegisterEndpoint(peer_id_a) on B before caps.
 
   bool associated = false;
-  h.mgr_a().EnsureAssociation("b", [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  h.mgr_a().EnsureAssociation("b", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   h.PumpUntil([&] {
     return associated && h.mgr_b().PreferredMultiaddr(h.peer_id_a).has_value() &&
            h.mgr_a().PreferredMultiaddr(h.peer_id_b).has_value();
@@ -2643,7 +2603,7 @@ TEST(MeshLinkTest, CapabilityIngestEnablesPeerIdDial) {
   // B can now EnsureAssociation by authenticated PeerId without a prior alias registration.
   bool b_assoc = false;
   std::string b_err;
-  h.mgr_b().EnsureAssociation(h.peer_id_a, [&](PeerLinkManager::LinkRoe result) {
+  h.mgr_b().EnsureAssociation(h.peer_id_a, [&](LinkRoe result) {
     b_assoc = static_cast<bool>(result);
     if (!result) {
       b_err = result.error().message;
@@ -2707,14 +2667,14 @@ TEST(MeshLinkTest, DualDialElectsOneConnectedLinkPerPeerId) {
   int done_b = 0;
   std::string err_a;
   std::string err_b;
-  h.mgr_a().EnsureAssociation("b", [&](PeerLinkManager::LinkRoe result) {
+  h.mgr_a().EnsureAssociation("b", [&](LinkRoe result) {
     assoc_a = result.isOk();
     if (!assoc_a) {
       err_a = result.error().message;
     }
     ++done_a;
   });
-  h.mgr_b().EnsureAssociation("a", [&](PeerLinkManager::LinkRoe result) {
+  h.mgr_b().EnsureAssociation("a", [&](LinkRoe result) {
     assoc_b = result.isOk();
     if (!assoc_b) {
       err_b = result.error().message;
@@ -2803,8 +2763,7 @@ TEST(AmpStackTest, CreateAndAssociateViaStacks) {
   ASSERT_TRUE(static_cast<bool>((*stack_a)->Links().RegisterEndpoint("b", *ma_b)));
 
   bool associated = false;
-  (*stack_a)->Links().EnsureAssociation(
-      "b", [&](PeerLinkManager::LinkRoe result) { associated = static_cast<bool>(result); });
+  (*stack_a)->Links().EnsureAssociation("b", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   for (size_t i = 0; i < 500 && !associated; ++i) {
     (*stack_a)->Pump();
     (*stack_b)->Pump();
@@ -2865,7 +2824,7 @@ TEST(MeshLinkTest, EnsureAssociationOverMemoryIoIpv6) {
 
   bool associated = false;
   std::string assoc_error;
-  mgr_a.EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe result) {
+  mgr_a.EnsureAssociation("bob", [&](LinkRoe result) {
     associated = result.isOk();
     if (!associated) {
       assoc_error = result.error().message;
@@ -2968,14 +2927,14 @@ TEST(MeshLinkTest, IsConnectedSeesAConnectedLinkPastAPendingDialUnderTheKey) {
   auto dead = FormatAdpMultiaddr(adp::IpEndpoint::V4(10, 9, 9, 1, 901), key);
   ASSERT_TRUE(static_cast<bool>(dead));
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint(key, *dead)));
-  fixture->mgr_a->EnsureAssociation(key, [](PeerLinkManager::LinkRoe) {});
+  fixture->mgr_a->EnsureAssociation(key, [](LinkRoe) {});
   ASSERT_NE(fixture->mgr_a->FindLink(key), nullptr) << "the dial holds the key";
 
   auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
   ASSERT_TRUE(static_cast<bool>(bob_addr));
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
   bool associated = false;
-  fixture->mgr_a->EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe result) { associated = result.isOk(); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = result.isOk(); });
   for (int i = 0; i < 200 && !associated; ++i) {
     fixture->pump_a->Pump();
     fixture->pump_b->Pump();
@@ -2996,7 +2955,7 @@ TEST(MeshLinkTest, PeerLookupsResolvePastADialHoldingTheKey) {
   auto dead = FormatAdpMultiaddr(adp::IpEndpoint::V4(10, 9, 9, 1, 901), key);
   ASSERT_TRUE(static_cast<bool>(dead));
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint(key, *dead)));
-  fixture->mgr_a->EnsureAssociation(key, [](PeerLinkManager::LinkRoe) {});
+  fixture->mgr_a->EnsureAssociation(key, [](LinkRoe) {});
   PeerLink* dial = fixture->mgr_a->FindLink(key);
   ASSERT_NE(dial, nullptr);
   const LinkHandle dial_handle = dial->Handle();
@@ -3006,7 +2965,7 @@ TEST(MeshLinkTest, PeerLookupsResolvePastADialHoldingTheKey) {
   ASSERT_TRUE(static_cast<bool>(bob_addr));
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
   bool associated = false;
-  fixture->mgr_a->EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe result) { associated = result.isOk(); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = result.isOk(); });
   for (int i = 0; i < 200 && !associated; ++i) { // Pump only: keep the dead dial pending
     fixture->pump_a->Pump();
     fixture->pump_b->Pump();
@@ -3021,7 +2980,7 @@ TEST(MeshLinkTest, PeerLookupsResolvePastADialHoldingTheKey) {
 
   std::optional<uint32_t> channel_id;
   bool opened_cb = false;
-  fixture->mgr_a->OpenChannel(key, "/served/1", ControlJsonChannelPolicy(), [&](PeerLinkManager::ChannelRoe ch) {
+  fixture->mgr_a->OpenChannel(key, "/served/1", ControlJsonChannelPolicy(), [&](ChannelRoe ch) {
     if (ch.isOk()) {
       channel_id = ch.value();
     }
@@ -3065,26 +3024,25 @@ TEST(MeshLinkTest, CandidateRetryDoesNotDialOverAConnectedCarrierUnderTheKey) {
   ASSERT_TRUE(dead1 && dead2);
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints(key, {*dead1, *dead2})));
   std::optional<bool> dial_ok;
-  fixture->mgr_a->EnsureAssociation(key, [&](PeerLinkManager::LinkRoe result) { dial_ok = result.isOk(); });
+  fixture->mgr_a->EnsureAssociation(key, [&](LinkRoe result) { dial_ok = result.isOk(); });
 
   // The relay: a link to bob under another key, and a carrier channel over it.
   auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
   ASSERT_TRUE(static_cast<bool>(bob_addr));
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
   bool associated = false;
-  fixture->mgr_a->EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe result) { associated = result.isOk(); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = result.isOk(); });
   for (int i = 0; i < 200 && !associated; ++i) { // Pump only: keep the dead dial's first attempt pending
     fixture->pump_a->Pump();
     fixture->pump_b->Pump();
   }
   ASSERT_TRUE(associated);
   std::optional<uint32_t> channel_id;
-  fixture->mgr_a->OpenChannel("bob", kAmpCircuitCarrierProtocolId, CircuitCarrierChannelPolicy(),
-                              [&](PeerLinkManager::ChannelRoe ch) {
-                                if (ch.isOk()) {
-                                  channel_id = ch.value();
-                                }
-                              });
+  fixture->mgr_a->OpenChannel("bob", kAmpCircuitCarrierProtocolId, CircuitCarrierChannelPolicy(), [&](ChannelRoe ch) {
+    if (ch.isOk()) {
+      channel_id = ch.value();
+    }
+  });
   const auto carrier_open = [&] {
     auto* outbound = fixture->mgr_a->FindLink("bob");
     return channel_id && outbound && outbound->Mux() && outbound->Mux()->State(*channel_id) == ChannelState::Open;
@@ -3098,8 +3056,7 @@ TEST(MeshLinkTest, CandidateRetryDoesNotDialOverAConnectedCarrierUnderTheKey) {
   carrier->Bind(*fixture->mgr_a->FindLink("bob")->Mux(), *channel_id, CircuitCarrierChannelPolicy(),
                 [](Roe<std::vector<uint8_t>>) { return true; });
   bool nested_ok = false;
-  fixture->mgr_a->EstablishNestedOverCarrier(key, carrier, true,
-                                             [&](PeerLinkManager::LinkRoe result) { nested_ok = result.isOk(); });
+  fixture->mgr_a->EstablishNestedOverCarrier(key, carrier, true, [&](LinkRoe result) { nested_ok = result.isOk(); });
   for (int i = 0; i < 200 && !nested_ok; ++i) {
     fixture->pump_a->Pump();
     fixture->pump_b->Pump();
@@ -3136,7 +3093,7 @@ TEST(MeshLinkTest, EnsureAssociationFallsBackToSecondCandidate) {
 
   bool associated = false;
   std::string assoc_error;
-  fixture->mgr_a->EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe result) {
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) {
     associated = result.isOk();
     if (!associated) {
       assoc_error = result.error().message;
@@ -3168,7 +3125,7 @@ TEST(MeshLinkTest, ACandidateThatAnswersKeepsTheFullDialBudget) {
   fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(5000);
 
   std::optional<bool> associated;
-  fixture->mgr_a->EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe result) { associated = result.isOk(); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = result.isOk(); });
   const auto heard = [&] {
     const auto* link = fixture->mgr_a->FindLink("bob");
     const auto* conn = link ? link->ConnectionOrNull() : nullptr;
@@ -3405,7 +3362,7 @@ TEST(PeerLinkConfigTest, TuningReachesEndpointAndLinkMux) {
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
   fixture->mgr_b->SetProtocolHandler("/x/1", [](LinkHandle, const std::string&, uint32_t) {});
   bool associated = false;
-  fixture->mgr_a->EnsureAssociation("bob", [&](PeerLinkManager::LinkRoe r) { associated = static_cast<bool>(r); });
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { associated = static_cast<bool>(r); });
   fixture->PumpUntil([&] { return associated && fixture->mgr_b->FindConnectedInboundLink() != nullptr; });
   ASSERT_TRUE(associated);
 
@@ -3415,7 +3372,7 @@ TEST(PeerLinkConfigTest, TuningReachesEndpointAndLinkMux) {
   for (int i = 0; i < 6; ++i) {
     std::optional<uint32_t> ch;
     bool done = false;
-    fixture->mgr_a->OpenChannel("bob", "/x/1", ControlJsonChannelPolicy(), [&](PeerLinkManager::ChannelRoe r) {
+    fixture->mgr_a->OpenChannel("bob", "/x/1", ControlJsonChannelPolicy(), [&](ChannelRoe r) {
       if (r) {
         ch = r.value();
       }
@@ -3455,7 +3412,7 @@ TEST(MeshLinkTest, ADialThatMissesEveryCandidateReportsDialFailedOnce) {
   ASSERT_TRUE(dead1 && dead2);
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints(key, {*dead1, *dead2})));
   std::optional<bool> dial_ok;
-  fixture->mgr_a->EnsureAssociation(key, [&](PeerLinkManager::LinkRoe result) { dial_ok = result.isOk(); });
+  fixture->mgr_a->EnsureAssociation(key, [&](LinkRoe result) { dial_ok = result.isOk(); });
   for (int i = 0; i < 1000 && !dial_ok; ++i) {
     fixture->clock->Advance(10);
     fixture->PumpBoth();
@@ -3485,7 +3442,7 @@ TEST(MeshLinkTest, ADialThatMissesEveryCandidateReportsDialFailedOnce) {
   events.clear();
   dial_ok.reset();
   fixture->mgr_a->ClearDialBackoff(key);
-  fixture->mgr_a->EnsureAssociation(key, [&](PeerLinkManager::LinkRoe result) { dial_ok = result.isOk(); });
+  fixture->mgr_a->EnsureAssociation(key, [&](LinkRoe result) { dial_ok = result.isOk(); });
   fixture->mgr_a->AbortInflightDial(key);
   for (int i = 0; i < 50; ++i) {
     fixture->clock->Advance(10);
@@ -3580,7 +3537,7 @@ bool StripClosePayload(adp::WirePacket& packet) {
 }
 
 struct DialOutcome {
-  std::optional<PeerLinkManager::LinkRoe> result;
+  std::optional<LinkRoe> result;
   std::vector<LinkEvent> a_events;
   std::vector<LinkEvent> b_events;
   int64_t took_ms = 0;
@@ -3600,7 +3557,7 @@ DialOutcome DialBob(MeshLinkFixture& fixture) {
   fixture.mgr_a->AddLinkEventListener([&out](const LinkEvent& e) { out.a_events.push_back(e); });
   fixture.mgr_b->AddLinkEventListener([&out](const LinkEvent& e) { out.b_events.push_back(e); });
   EXPECT_TRUE(static_cast<bool>(fixture.mgr_a->RegisterEndpoint("bob", *FormatAdpMultiaddr(fixture.addr_b, "QmBob"))));
-  fixture.mgr_a->EnsureAssociation("bob", [&out](PeerLinkManager::LinkRoe r) { out.result = std::move(r); });
+  fixture.mgr_a->EnsureAssociation("bob", [&out](LinkRoe r) { out.result = std::move(r); });
   out.took_ms = fixture.PumpTimed([&] { return out.result.has_value(); }, 9000);
   fixture.PumpTimed([] { return false; }, 50); // the events that follow
   return out;
@@ -3614,7 +3571,7 @@ TEST(ReleaseCompatTest, AFullTableSaysSoInItsClose) {
   auto out = DialBob(*fixture);
   ASSERT_TRUE(out.result.has_value());
   ASSERT_FALSE(out.result->isOk());
-  EXPECT_EQ(out.result->error().GetCode(), PeerLinkManager::Err::TransportFailed);
+  EXPECT_EQ(out.result->error().GetCode(), LinkErr::TransportFailed);
   EXPECT_NE(out.result->error().message.find("its link table is full"), std::string::npos)
       << out.result->error().message;
   EXPECT_LT(out.took_ms, 1000);
@@ -3640,7 +3597,7 @@ TEST(ReleaseCompatTest, AV600StyleEmptyCloseReadsAsARefusalAsBefore) {
   ASSERT_GE(io->rewritten, 1u) << "bob sent no Close";
   ASSERT_TRUE(out.result.has_value());
   ASSERT_FALSE(out.result->isOk());
-  EXPECT_EQ(out.result->error().GetCode(), PeerLinkManager::Err::TransportFailed);
+  EXPECT_EQ(out.result->error().GetCode(), LinkErr::TransportFailed);
   EXPECT_NE(out.result->error().message.find("refused by the peer (no reason given"), std::string::npos)
       << out.result->error().message;
   EXPECT_LT(out.took_ms, 1000);
@@ -3678,7 +3635,7 @@ TEST(ReleaseCompatTest, AServerHelloOfANewerMshVersionIsAVersionMismatchPeerNewe
   ASSERT_GE(io->rewritten, 1u);
   ASSERT_TRUE(out.result.has_value());
   ASSERT_FALSE(out.result->isOk());
-  EXPECT_EQ(out.result->error().GetCode(), PeerLinkManager::Err::VersionMismatch) << out.result->error().message;
+  EXPECT_EQ(out.result->error().GetCode(), LinkErr::VersionMismatch) << out.result->error().message;
   EXPECT_NE(out.result->error().message.find("this side must update"), std::string::npos)
       << out.result->error().message;
   EXPECT_LT(out.took_ms, 1000) << "at once, not at the dial timeout";
@@ -3707,7 +3664,7 @@ TEST(ReleaseCompatTest, AClientHelloOfAnotherMshVersionGetsACloseNamingTheRespon
   ASSERT_GE(io->rewritten, 1u);
   ASSERT_TRUE(out.result.has_value());
   ASSERT_FALSE(out.result->isOk());
-  EXPECT_EQ(out.result->error().GetCode(), PeerLinkManager::Err::VersionMismatch) << out.result->error().message;
+  EXPECT_EQ(out.result->error().GetCode(), LinkErr::VersionMismatch) << out.result->error().message;
   EXPECT_LT(out.took_ms, 1000) << "at once, not at the dial timeout";
   const auto* failed = out.Find(out.a_events, LinkEvent::Kind::DialFailed);
   ASSERT_NE(failed, nullptr);
@@ -3768,7 +3725,7 @@ TEST(ReleaseCompatTest, AWireVersionMismatchSaysWhoMustUpdate) {
     auto out = DialBob(*fixture);
     ASSERT_TRUE(out.result.has_value());
     ASSERT_FALSE(out.result->isOk());
-    EXPECT_EQ(out.result->error().GetCode(), PeerLinkManager::Err::VersionMismatch);
+    EXPECT_EQ(out.result->error().GetCode(), LinkErr::VersionMismatch);
     EXPECT_NE(out.result->error().message.find(c.text), std::string::npos) << out.result->error().message;
     const auto* failed = out.Find(out.a_events, LinkEvent::Kind::DialFailed);
     ASSERT_NE(failed, nullptr);

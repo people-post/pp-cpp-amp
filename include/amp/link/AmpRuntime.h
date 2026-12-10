@@ -46,7 +46,7 @@ struct BurstDialResult {
   /**
    * Why it failed, as a dial's code (none when ok): no address to dial is EndpointNotRegistered, the window running out
    * with no answer is DialTimeout, else the last dial's own code. `error` stays its text. LinkErr (link/Types.h) since
-   * v7.8: PeerLinkManager::Err is the same enum (an alias), so a switch on either keeps compiling.
+   * v7.8: LinkErr is the same enum (an alias), so a switch on either keeps compiling.
    */
   std::optional<LinkErr> code;
 };
@@ -135,12 +135,7 @@ struct DriveResult {
   static constexpr std::chrono::milliseconds kNothingDue = std::chrono::milliseconds::max();
 };
 
-/**
- * The class keeps its old name, MeshRuntime, until v8: a host that forward-declares `class MeshRuntime;` keeps building
- * on v7.x (an alias cannot be forward-declared). Write AmpRuntime (below); include this header rather than
- * forward-declare `class AmpRuntime;` until v8, when the class itself is AmpRuntime and the old name goes.
- */
-class MeshRuntime {
+class AmpRuntime {
 public:
   using IoTask = std::function<void()>;
   /** An io tick that says how soon it wants to run again (kIoTickIdle: not before the lane is active again). */
@@ -150,12 +145,12 @@ public:
   using TimerId = uint64_t;
   using BurstDialCb = std::function<void(BurstDialResult)>;
 
-  MeshRuntime(adp::Endpoint& endpoint, MshIdentity local_identity, std::string local_peer_id,
-              PeerLinkConfig config = {});
+  AmpRuntime(adp::Endpoint& endpoint, MshIdentity local_identity, std::string local_peer_id,
+             PeerLinkConfig config = {});
   /** Its IoExecutor's calls stop here: they are no-ops from now on (one running elsewhere is waited for). */
-  ~MeshRuntime();
-  MeshRuntime(const MeshRuntime&) = delete;
-  MeshRuntime& operator=(const MeshRuntime&) = delete;
+  ~AmpRuntime();
+  AmpRuntime(const AmpRuntime&) = delete;
+  AmpRuntime& operator=(const AmpRuntime&) = delete;
 
   adp::Endpoint& GetEndpoint() { return endpoint_; }
   const std::string& LocalPeerId() const { return links_.LocalPeerId(); }
@@ -419,7 +414,6 @@ public:
    * Who is told our listen addresses in the capability offer: asked on the io lane with the remote PeerId (empty when
    * not known); must be cheap and thread-safe. Empty: every peer.
    */
-  using ListenAddrDisclosure = ::pp::amp::ListenAddrDisclosure;
   void SetListenAddrDisclosure(ListenAddrDisclosure disclosure);
   /** Whether this node takes inbound associations (a relay or a node does; one that only dials need not). */
   void SetAcceptInbound(bool accept);
@@ -746,8 +740,5 @@ private:
   Lifetime io_lifetime_;
   std::shared_ptr<SerialExecutor> io_executor_;
 };
-
-/** The runtime's name (v7.3; pp-dude CR031): a class in Amp is not named for the layer above it. */
-using AmpRuntime = MeshRuntime;
 
 } // namespace pp::amp

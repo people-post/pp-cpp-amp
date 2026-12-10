@@ -100,8 +100,8 @@ private:
 
 } // namespace
 
-MeshRuntime::MeshRuntime(adp::Endpoint& endpoint, MshIdentity local_identity, std::string local_peer_id,
-                         PeerLinkConfig config)
+AmpRuntime::AmpRuntime(adp::Endpoint& endpoint, MshIdentity local_identity, std::string local_peer_id,
+                       PeerLinkConfig config)
     : endpoint_(endpoint),
       links_(endpoint, std::move(local_identity), std::move(local_peer_id), std::move(config), io_mu_),
       pump_(endpoint, links_),
@@ -118,7 +118,7 @@ MeshRuntime::MeshRuntime(adp::Endpoint& endpoint, MshIdentity local_identity, st
   endpoint_.SetReceiveErrorObserver([this](const Error& error) { OnReceiveError(error); });
 }
 
-MeshRuntime::~MeshRuntime() {
+AmpRuntime::~AmpRuntime() {
   endpoint_.SetReceiveErrorObserver(nullptr); // the endpoint outlives this runtime
   io_lifetime_.InvalidateAndWait();
   std::lock_guard lock(io_mu_);

@@ -43,25 +43,8 @@ public:
   /** An inbound link silent this long, with no open channel and not warm, may be evicted for a newcomer. */
   static constexpr int64_t kMinIdleForEvictionMs = 1000;
 
-  /** The supported names are in link/Types.h (LinkErr, LinkRoe, ChannelRoe); these aliases leave at v8. */
-  using Err = LinkErr;
-  using Failure = LinkFailure;
-  using LinkRoe = ::pp::amp::LinkRoe;
-  using ChannelRoe = ::pp::amp::ChannelRoe;
-
-  using LinkCb = ::pp::amp::LinkCb;
-  using ChannelCb = ::pp::amp::ChannelCb;
-  /** The supported names are in link/Types.h (v7.8); these aliases leave at v8. */
-  using ProtocolHandler = ::pp::amp::ProtocolHandler;
-  using CapabilityHandler = ::pp::amp::CapabilityHandler;
   /** Queue association/channel completions off the establish stack (AmpRuntime::PostToIo). */
   using CompletionPoster = std::function<void(std::function<void()>)>;
-  /**
-   * Fired (via CompletionPoster / PostToIo) when a PeerLink reaches Connected for a PeerId.
-   * Multiple listeners supported (circuit ServeDial waiters + product seed park).
-   */
-  using PeerConnectedListener = ::pp::amp::PeerConnectedListener;
-  using PeerConnectedListenerId = ::pp::amp::PeerConnectedListenerId;
 
   PeerLinkManager(adp::Endpoint& endpoint, MshIdentity local_identity, std::string local_peer_id,
                   PeerLinkConfig config = {});
@@ -118,7 +101,6 @@ public:
    * address-disclosure policy). Called on the io strand with the remote PeerId (empty when not
    * known); must be cheap and thread-safe. Unset = every peer (the default).
    */
-  using ListenAddrDisclosure = ::pp::amp::ListenAddrDisclosure;
   void SetListenAddrDisclosure(ListenAddrDisclosure disclosure);
 
   std::optional<std::string> PreferredMultiaddr(const std::string& peer_id) const;
@@ -338,7 +320,9 @@ public:
    */
   std::optional<adp::ConnectionStats> LinkConnectionStats(LinkHandle handle);
 
-  static bool IsAssociationNotReady(const Failure& failure) { return failure.GetCode() == Err::AssociationNotReady; }
+  static bool IsAssociationNotReady(const LinkFailure& failure) {
+    return failure.GetCode() == LinkErr::AssociationNotReady;
+  }
 
   /**
    * Housekeeping. Queued work (drops, retries, alias adoption, channel-open waiters) every call; with `sweep` also
@@ -452,8 +436,8 @@ private:
   LinkSnapshotEx SnapshotOf(const PeerLink* link, const DialKey& dial_key, bool has_endpoint,
                             const std::string& multiaddr) const;
 
-  static Failure WrapPeerLinkFailure(const PeerLink::Failure& child);
-  static LinkDropReason DropReasonFor(const Failure& failure);
+  static LinkFailure WrapPeerLinkFailure(const PeerLink::Failure& child);
+  static LinkDropReason DropReasonFor(const LinkFailure& failure);
   static LinkPathKind PathKindOf(const PeerLink& link);
   /** A BurstDial (punch) toward `peer_id` is registered right now. */
   bool HasBurstDialFor(const std::string& peer_id) const;
@@ -497,7 +481,7 @@ private:
   std::unordered_map<LinkId, std::vector<std::function<void(bool)>>> verify_waiters_;
   /** Answer and forget the verify waiters of `id` (strand held). */
   void AnswerVerifyWaiters(LinkId id, bool alive);
-  std::unordered_map<std::string, Failure> last_error_;
+  std::unordered_map<std::string, LinkFailure> last_error_;
   /** TakeLinkStateChanged's: set by a dial-book change or a link event, on the lane. */
   bool link_state_changed_ = false;
   std::unordered_set<std::string> suppress_dial_backoff_;

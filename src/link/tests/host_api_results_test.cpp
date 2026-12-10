@@ -27,10 +27,12 @@ using namespace std::chrono_literals;
 using pp::amp::BurstDialResult;
 using pp::amp::ChannelOpenErr;
 using pp::amp::ChannelOpenRoe;
+using pp::amp::ChannelRoe;
 using pp::amp::ChannelSendErr;
 using pp::amp::ControlJsonChannelPolicy;
+using pp::amp::LinkErr;
 using pp::amp::LinkHandle;
-using pp::amp::PeerLinkManager;
+using pp::amp::LinkRoe;
 
 enum class SampleErr : int32_t { Ok = 0, Broken };
 
@@ -61,7 +63,7 @@ void RunUntil(AmpMeshHarness& h, const std::function<bool()>& done, const int64_
 void Connect(AmpMeshHarness& h) {
   ASSERT_TRUE(h.runtime_a->RegisterEndpoint("b", h.ma_b));
   auto ok = std::make_shared<std::optional<bool>>(); // a late answer lands here, never in a returned frame
-  h.runtime_a->EnsureAssociation("b", [ok](PeerLinkManager::LinkRoe r) { *ok = static_cast<bool>(r); });
+  h.runtime_a->EnsureAssociation("b", [ok](LinkRoe r) { *ok = static_cast<bool>(r); });
   RunUntil(h, [&] { return ok->has_value(); });
   ASSERT_EQ(*ok, std::optional<bool>(true));
 }
@@ -69,7 +71,7 @@ void Connect(AmpMeshHarness& h) {
 /** A opens `protocol` on B and returns the channel's id (the open is sent; whether B takes it is AwaitChannelOpen's). */
 uint32_t Open(AmpMeshHarness& h, const std::string& protocol) {
   auto channel = std::make_shared<std::optional<uint32_t>>();
-  h.runtime_a->OpenChannel("b", protocol, ControlJsonChannelPolicy(), [channel](PeerLinkManager::ChannelRoe r) {
+  h.runtime_a->OpenChannel("b", protocol, ControlJsonChannelPolicy(), [channel](ChannelRoe r) {
     if (r) {
       *channel = r.value();
     }
@@ -192,7 +194,7 @@ TEST(HostApiResultsTest, ABurstDialWithNoAddressSaysEndpointNotRegistered) {
   RunUntil(*h, [&] { return result->has_value(); });
   ASSERT_TRUE(result->has_value());
   EXPECT_FALSE((*result)->ok);
-  EXPECT_EQ((*result)->code, std::optional(PeerLinkManager::Err::EndpointNotRegistered));
+  EXPECT_EQ((*result)->code, std::optional(LinkErr::EndpointNotRegistered));
   EXPECT_FALSE((*result)->error.empty()) << "the text stays";
 }
 
@@ -207,7 +209,7 @@ TEST(HostApiResultsTest, ABurstDialNobodyAnswersSaysDialTimeoutWhenTheWindowEnds
   RunUntil(*h, [&] { return result->has_value(); });
   ASSERT_TRUE(result->has_value());
   EXPECT_FALSE((*result)->ok);
-  EXPECT_EQ((*result)->code, std::optional(PeerLinkManager::Err::DialTimeout));
+  EXPECT_EQ((*result)->code, std::optional(LinkErr::DialTimeout));
 }
 
 } // namespace

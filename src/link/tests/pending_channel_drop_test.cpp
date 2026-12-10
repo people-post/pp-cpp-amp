@@ -18,10 +18,11 @@ namespace pbr::test {
 namespace {
 
 using pp::amp::ChannelMux;
+using pp::amp::ChannelRoe;
 using pp::amp::ChannelSession;
 using pp::amp::ChannelState;
 using pp::amp::ControlJsonChannelPolicy;
-using pp::amp::PeerLinkManager;
+using pp::amp::LinkRoe;
 
 std::unique_ptr<AmpMeshHarness> Harness() {
   EXPECT_GE(sodium_init(), 0);
@@ -33,7 +34,7 @@ std::unique_ptr<AmpMeshHarness> Harness() {
 bool Associate(AmpMeshHarness& h) {
   bool done = false;
   bool ok = false;
-  h.runtime_a->EnsureAssociation("b", [&](PeerLinkManager::LinkRoe r) {
+  h.runtime_a->EnsureAssociation("b", [&](LinkRoe r) {
     done = true;
     ok = static_cast<bool>(r);
   });
@@ -54,7 +55,7 @@ TEST(PendingChannelDropTest, ALinkDropEndsSessionsOnOpeningAndNotYetOpenedChanne
 
   // Opened, and bound before the peer acks: B does not run until the link is gone.
   std::optional<uint32_t> opening;
-  rt.OpenChannel("b", "/test/pending/1", ControlJsonChannelPolicy(), [&](PeerLinkManager::ChannelRoe r) {
+  rt.OpenChannel("b", "/test/pending/1", ControlJsonChannelPolicy(), [&](ChannelRoe r) {
     if (r.isOk()) {
       opening = r.value();
     }

@@ -594,7 +594,7 @@ bool RunD1Multi(const int warmup, const int drive_iters) {
       }
       bool done = false;
       bool ok = false;
-      c.rt->Links().EnsureAssociation(c.alias, [&](pp::amp::PeerLinkManager::LinkRoe result) {
+      c.rt->Links().EnsureAssociation(c.alias, [&](pp::amp::LinkRoe result) {
         ok = result.isOk();
         done = true;
       });
@@ -879,7 +879,7 @@ bool RunD2(const int warmup, const int iters) {
       }
       bool done = false;
       bool ok = false;
-      c.rt->Links().EnsureAssociation("hub", [&](pp::amp::PeerLinkManager::LinkRoe result) {
+      c.rt->Links().EnsureAssociation("hub", [&](pp::amp::LinkRoe result) {
         ok = result.isOk();
         done = true;
       });
@@ -903,7 +903,7 @@ bool RunD2(const int warmup, const int iters) {
       bool done = false;
       std::optional<uint32_t> ch;
       c.rt->Links().OpenChannel("hub", "/pp-perf/fanin/1.0.0", pp::amp::BulkChannelPolicy(),
-                                [&](pp::amp::PeerLinkManager::ChannelRoe result) {
+                                [&](pp::amp::ChannelRoe result) {
                                   if (result.isOk()) {
                                     ch = result.value();
                                   }

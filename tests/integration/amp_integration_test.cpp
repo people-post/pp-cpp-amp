@@ -277,7 +277,7 @@ TEST_F(AmpIntegrationTest, MshFailureNoConnectedMux) {
   h.io_b->SetDropRate(1.0);
   bool done = false;
   bool ok = true;
-  h.mgr_a().EnsureAssociation("b", [&](pp::amp::PeerLinkManager::LinkRoe result) {
+  h.mgr_a().EnsureAssociation("b", [&](pp::amp::LinkRoe result) {
     ok = result.isOk();
     done = true;
   });
@@ -297,16 +297,15 @@ TEST_F(AmpIntegrationTest, OpenChannelWithoutEndpointReturnsCodedError) {
   auto& h = **created;
 
   bool done = false;
-  pp::amp::PeerLinkManager::Err err_code = pp::amp::PeerLinkManager::Err::Ok;
-  h.mgr_a().OpenChannel("b", "/test/chat/1.0.0", pp::amp::ControlJsonChannelPolicy(),
-                        [&](pp::amp::PeerLinkManager::ChannelRoe channel) {
-                          if (!channel) {
-                            err_code = channel.error().GetCode();
-                          }
-                          done = true;
-                        });
+  pp::amp::LinkErr err_code = pp::amp::LinkErr::Ok;
+  h.mgr_a().OpenChannel("b", "/test/chat/1.0.0", pp::amp::ControlJsonChannelPolicy(), [&](pp::amp::ChannelRoe channel) {
+    if (!channel) {
+      err_code = channel.error().GetCode();
+    }
+    done = true;
+  });
   EXPECT_TRUE(done);
-  EXPECT_EQ(err_code, pp::amp::PeerLinkManager::Err::EndpointNotRegistered);
+  EXPECT_EQ(err_code, pp::amp::LinkErr::EndpointNotRegistered);
   EXPECT_FALSE(h.mgr_a().IsConnected("b"));
 }
 
@@ -584,8 +583,8 @@ TEST_F(AmpIntegrationTest, AdversarialDialTimeoutAdv04) {
 
   bool done = false;
   bool ok = true;
-  pp::amp::PeerLinkManager::Err err_code = pp::amp::PeerLinkManager::Err::Ok;
-  h.mgr_a().EnsureAssociation("b", [&](pp::amp::PeerLinkManager::LinkRoe result) {
+  pp::amp::LinkErr err_code = pp::amp::LinkErr::Ok;
+  h.mgr_a().EnsureAssociation("b", [&](pp::amp::LinkRoe result) {
     ok = result.isOk();
     if (!result) {
       err_code = result.error().GetCode();
@@ -595,7 +594,7 @@ TEST_F(AmpIntegrationTest, AdversarialDialTimeoutAdv04) {
   h.AdvanceMs(250);
   EXPECT_TRUE(done);
   EXPECT_FALSE(ok);
-  EXPECT_EQ(err_code, pp::amp::PeerLinkManager::Err::DialTimeout);
+  EXPECT_EQ(err_code, pp::amp::LinkErr::DialTimeout);
   EXPECT_FALSE(h.mgr_a().IsConnected("b"));
 }
 
@@ -614,8 +613,8 @@ TEST_F(AmpIntegrationTest, AdversarialMaxLinksAdv02) {
 
   bool dial_done = false;
   bool dial_ok = true;
-  pp::amp::PeerLinkManager::Err dial_err = pp::amp::PeerLinkManager::Err::Ok;
-  h.mgr_a().EnsureAssociation("b2", [&](pp::amp::PeerLinkManager::LinkRoe result) {
+  pp::amp::LinkErr dial_err = pp::amp::LinkErr::Ok;
+  h.mgr_a().EnsureAssociation("b2", [&](pp::amp::LinkRoe result) {
     dial_ok = result.isOk();
     if (!result) {
       dial_err = result.error().GetCode();
@@ -624,7 +623,7 @@ TEST_F(AmpIntegrationTest, AdversarialMaxLinksAdv02) {
   });
   EXPECT_TRUE(dial_done);
   EXPECT_FALSE(dial_ok);
-  EXPECT_EQ(dial_err, pp::amp::PeerLinkManager::Err::MaxLinksReached);
+  EXPECT_EQ(dial_err, pp::amp::LinkErr::MaxLinksReached);
   EXPECT_EQ(h.CountLinks(HarnessSide::A), 1);
 
   h.ep_b->SetAcceptEnabled(true);
@@ -679,7 +678,7 @@ TEST_F(AmpIntegrationTest, AdversarialPendingInboundQuotaAdv10) {
   bool associated = false;
   bool done = false;
   std::string err;
-  h.mgr_a().EnsureAssociation("b", [&](pp::amp::PeerLinkManager::LinkRoe result) {
+  h.mgr_a().EnsureAssociation("b", [&](pp::amp::LinkRoe result) {
     associated = result.isOk();
     if (!result) {
       err = result.error().message;
@@ -728,7 +727,7 @@ TEST_F(AmpIntegrationTest, AdversarialGarbageMshMidHandshakeAdv03) {
 
   bool done = false;
   bool ok = false;
-  h.mgr_a().EnsureAssociation("b", [&](pp::amp::PeerLinkManager::LinkRoe result) {
+  h.mgr_a().EnsureAssociation("b", [&](pp::amp::LinkRoe result) {
     ok = result.isOk();
     done = true;
   });
@@ -754,8 +753,8 @@ TEST_F(AmpIntegrationTest, AnUnknownMshMessageTypeFailsTheDialCleanlyAdv03b) {
   h.ep_b->SetAcceptEnabled(true);
   ASSERT_TRUE(static_cast<bool>(h.mgr_a().RegisterEndpoint("b", h.ma_b)));
 
-  std::optional<pp::amp::PeerLinkManager::LinkRoe> result;
-  h.mgr_a().EnsureAssociation("b", [&](pp::amp::PeerLinkManager::LinkRoe r) { result = std::move(r); });
+  std::optional<pp::amp::LinkRoe> result;
+  h.mgr_a().EnsureAssociation("b", [&](pp::amp::LinkRoe r) { result = std::move(r); });
   int64_t took_ms = 0;
   for (size_t i = 0; i < 500 && !result; ++i) {
     if (h.mgr_a().FindLink("b") != nullptr) {
@@ -768,7 +767,7 @@ TEST_F(AmpIntegrationTest, AnUnknownMshMessageTypeFailsTheDialCleanlyAdv03b) {
   ASSERT_TRUE(result.has_value());
   EXPECT_LT(took_ms, 1000) << "at once, not at the dial timeout";
   ASSERT_FALSE(result->isOk());
-  EXPECT_EQ(result->error().GetCode(), pp::amp::PeerLinkManager::Err::HandshakeFailed) << result->error().message;
+  EXPECT_EQ(result->error().GetCode(), pp::amp::LinkErr::HandshakeFailed) << result->error().message;
   EXPECT_NE(result->error().message.find("the peer failed the handshake"), std::string::npos)
       << result->error().message;
 }
@@ -886,12 +885,11 @@ TEST_F(AmpIntegrationTest, AdversarialOpenFloodAdv05) {
 
   auto ids = std::make_shared<std::vector<uint32_t>>();
   for (int i = 0; i < 10; ++i) {
-    h.mgr_a().OpenChannel("b", "/test/flood/1.0.0", pp::amp::ControlJsonChannelPolicy(),
-                          [ids](pp::amp::PeerLinkManager::ChannelRoe r) {
-                            if (r) {
-                              ids->push_back(r.value());
-                            }
-                          });
+    h.mgr_a().OpenChannel("b", "/test/flood/1.0.0", pp::amp::ControlJsonChannelPolicy(), [ids](pp::amp::ChannelRoe r) {
+      if (r) {
+        ids->push_back(r.value());
+      }
+    });
   }
   h.PumpUntil([&] { return ids->size() == 10; });
   ASSERT_EQ(ids->size(), 10u);
@@ -1013,8 +1011,8 @@ TEST_F(AmpIntegrationTest, AdversarialDialIdentityMismatchAdv09) {
 
   bool done = false;
   bool ok = true;
-  pp::amp::PeerLinkManager::Err err_code = pp::amp::PeerLinkManager::Err::Ok;
-  h.mgr_a().EnsureAssociation("b", [&](pp::amp::PeerLinkManager::LinkRoe result) {
+  pp::amp::LinkErr err_code = pp::amp::LinkErr::Ok;
+  h.mgr_a().EnsureAssociation("b", [&](pp::amp::LinkRoe result) {
     ok = result.isOk();
     if (!result) {
       err_code = result.error().GetCode();
@@ -1024,7 +1022,7 @@ TEST_F(AmpIntegrationTest, AdversarialDialIdentityMismatchAdv09) {
   h.PumpUntil([&] { return done; });
   EXPECT_TRUE(done);
   EXPECT_FALSE(ok);
-  EXPECT_EQ(err_code, pp::amp::PeerLinkManager::Err::HandshakeFailed);
+  EXPECT_EQ(err_code, pp::amp::LinkErr::HandshakeFailed);
   EXPECT_FALSE(h.mgr_a().IsConnected("b"));
   EXPECT_EQ(h.mgr_a().FindLinkByPeerId(h.peer_id_b), nullptr);
 }
