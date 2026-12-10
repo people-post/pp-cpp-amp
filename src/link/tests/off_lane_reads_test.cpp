@@ -1,5 +1,6 @@
 #include "amp/link/AmpGuest.h"
 #include "amp/link/IoLaneMutex.h"
+#include "amp/link/RuntimeAccess.h"
 #include "support/mesh_test_harness.h"
 
 #include <gtest/gtest.h>
@@ -215,7 +216,7 @@ TEST(OffLaneReadsTest, ReadsFromOtherThreadsWhileTheLaneRunsAndLinksComeAndGo) {
     // The lane is idle now: what a reader off it sees is what the lane sees.
     const Reads off_lane = std::async(std::launch::async, [&] { return ReadAll(rt, guest, peer_b); }).get();
     EXPECT_FALSE(off_lane.connected);
-    EXPECT_EQ(off_lane.count, rt.Links().CountLinks());
+    EXPECT_EQ(off_lane.count, pp::amp::RuntimeAccess::Links(rt).CountLinks());
     EXPECT_EQ(off_lane.guest_count, off_lane.count);
   }
 }
@@ -232,8 +233,8 @@ TEST(OffLaneReadsTest, PublishedAReadOffTheLaneNeverWaitsForTheTurn) {
     Turn(*h, 20);
   }
   const AmpGuest guest = rt.Guest();
-  const auto live_link = rt.Links().ConnectedLinkFor("b");
-  const auto live_preferred = rt.Links().PreferredMultiaddr("b");
+  const auto live_link = pp::amp::RuntimeAccess::Links(rt).ConnectedLinkFor("b");
+  const auto live_preferred = pp::amp::RuntimeAccess::Links(rt).PreferredMultiaddr("b");
   ASSERT_TRUE(live_link.has_value());
 
   std::future<Reads> reads;

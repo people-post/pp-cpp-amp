@@ -1,5 +1,6 @@
 #include "amp/L1/LossyDatagramIo.h"
 #include "amp/link/AdpMultiaddr.h"
+#include "amp/link/RuntimeAccess.h"
 #include "support/mesh_test_harness.h"
 
 #include <gtest/gtest.h>
@@ -310,7 +311,7 @@ TEST(DriveDueTest, AReliableSendFromAnotherThreadWakesTheDriver) {
   const int before = wakes.load();
   std::thread sender([&] {
     rt.WithIoLock([&] {
-      auto* link = rt.Links().FindLink("b");
+      auto* link = pp::amp::RuntimeAccess::Links(rt).FindLink("b");
       if (link && link->ConnectionOrNull()) {
         const std::vector<uint8_t> payload{1, 2, 3};
         (void)link->ConnectionOrNull()->Send(pp::adp::QosClass::Reliable, payload);

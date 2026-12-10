@@ -9,8 +9,10 @@
 #include "amp/link/AdpMultiaddr.h"
 #include "amp/link/AmpRuntime.h"
 #include "amp/link/Types.h"
+#include "amp/L3/ChannelSessionAccess.h"
 #include "crypto/MlDsa.h"
 #include "perf_report.h"
+#include "perf_stack.h"
 #include "support/amp_integration_harness.h"
 #include "support/mesh_harness_support.h"
 
@@ -274,8 +276,8 @@ bool RunE4(const int warmup, const int iters) {
       return false;
     }
     auto carrier = std::make_shared<pp::amp::ChannelSession>();
-    carrier->Bind(*outer->Mux(), *carrier_ch, pp::amp::CircuitCarrierChannelPolicy(),
-                  [](pp::Roe<std::vector<uint8_t>>) { return true; });
+    pp::amp::ChannelSessionAccess::Bind(*carrier, *outer->Mux(), *carrier_ch, pp::amp::CircuitCarrierChannelPolicy(),
+                                        [](pp::Roe<std::vector<uint8_t>>) { return true; });
 
     bool nested_done = false;
     bool nested_ok = false;
@@ -394,9 +396,6 @@ bool RunOsUdpAmp(const int warmup, const int iters) {
     std::shared_ptr<pp::adp::DatagramIo> io_a(std::move(*bound_a));
     std::shared_ptr<pp::adp::DatagramIo> io_b(std::move(*bound_b));
     auto clock = std::make_shared<pp::adp::WallClock>();
-    auto ep_a = std::make_unique<pp::adp::Endpoint>(io_a, clock);
-    auto ep_b = std::make_unique<pp::adp::Endpoint>(io_b, clock);
-    ep_b->SetAcceptEnabled(true);
 
     auto alice_keys = crypto::MlDsa::GenerateKeyPair();
     auto bob_keys = crypto::MlDsa::GenerateKeyPair();
@@ -417,13 +416,19 @@ bool RunOsUdpAmp(const int warmup, const int iters) {
       return false;
     }
     auto cfg = pbr::test::AmpMeshTestLinkConfig();
-    auto rt_a = std::make_unique<pp::amp::AmpRuntime>(*ep_a, alice, *peer_a, cfg);
-    auto rt_b = std::make_unique<pp::amp::AmpRuntime>(*ep_b, bob, *peer_b, cfg);
+    auto stack_a = pp::amp::perf::MakePerfStack(io_a, clock, alice, *peer_a, cfg);
+    auto stack_b = pp::amp::perf::MakePerfStack(io_b, clock, bob, *peer_b, cfg);
+    if (!stack_a || !stack_b) {
+      return false;
+    }
+    pp::amp::AmpRuntime* rt_a = &stack_a->Runtime();
+    pp::amp::AmpRuntime* rt_b = &stack_b->Runtime();
+    rt_b->SetAcceptInbound(true);
     rt_a->Start();
     rt_b->Start();
 
-    auto ma_b = pp::amp::FormatAdpMultiaddr(ep_b->Io().LocalEndpoint(), *peer_b);
-    if (!ma_b || !static_cast<bool>(rt_a->Links().RegisterEndpoint("b", *ma_b))) {
+    auto ma_b = pp::amp::FormatAdpMultiaddr(stack_b->LocalEndpoint(), *peer_b);
+    if (!ma_b || !static_cast<bool>(pp::amp::RuntimeAccess::Links(*rt_a).RegisterEndpoint("b", *ma_b))) {
       std::fprintf(stderr, "OsUdpAmp RegisterEndpoint failed\n");
       return false;
     }
@@ -435,12 +440,12 @@ bool RunOsUdpAmp(const int warmup, const int iters) {
 
     bool done = false;
     bool ok = false;
-    rt_a->Links().EnsureAssociation("b", [&](pp::amp::LinkRoe r) {
+    pp::amp::RuntimeAccess::Links(*rt_a).EnsureAssociation("b", [&](pp::amp::LinkRoe r) {
       ok = r.isOk();
       done = true;
     });
-    PumpUntilWall(pump, [&] { return done && rt_a->Links().IsConnected("b"); }, kSetupLimit);
-    if (!ok || !rt_a->Links().IsConnected("b")) {
+    PumpUntilWall(pump, [&] { return done && pp::amp::RuntimeAccess::Links(*rt_a).IsConnected("b"); }, kSetupLimit);
+    if (!ok || !pp::amp::RuntimeAccess::Links(*rt_a).IsConnected("b")) {
       std::fprintf(stderr, "OsUdpAmp Associate failed\n");
       return false;
     }
@@ -449,7 +454,7 @@ bool RunOsUdpAmp(const int warmup, const int iters) {
     PumpUntilWall(
         pump,
         [&] {
-          auto* link = rt_a->Links().FindLink("b");
+          auto* link = pp::amp::RuntimeAccess::Links(*rt_a).FindLink("b");
           return link && link->Mux() &&
                  link->Mux()->State(pp::amp::kCapabilityChannelId) == pp::amp::ChannelState::Open &&
                  link->RemoteCapability();
@@ -458,12 +463,13 @@ bool RunOsUdpAmp(const int warmup, const int iters) {
 
     bool ch_done = false;
     std::optional<uint32_t> ch;
-    rt_a->Links().OpenChannel("b", "/test/chat-blob/1.0.0", pp::amp::BulkChannelPolicy(), [&](pp::amp::ChannelRoe r) {
-      if (r.isOk()) {
-        ch = r.value();
-      }
-      ch_done = true;
-    });
+    pp::amp::RuntimeAccess::Links(*rt_a).OpenChannel("b", "/test/chat-blob/1.0.0", pp::amp::BulkChannelPolicy(),
+                                                     [&](pp::amp::ChannelRoe r) {
+                                                       if (r.isOk()) {
+                                                         ch = r.value();
+                                                       }
+                                                       ch_done = true;
+                                                     });
     PumpUntilWall(pump, [&] { return ch_done; }, kSetupLimit);
     if (!ch) {
       std::fprintf(stderr, "OsUdpAmp OpenChannel failed\n");
@@ -471,7 +477,7 @@ bool RunOsUdpAmp(const int warmup, const int iters) {
     }
 
     size_t received = 0;
-    auto* inbound = rt_b->Links().FindLinkByPeerId(*peer_a);
+    auto* inbound = pp::amp::RuntimeAccess::Links(*rt_b).FindLinkByPeerId(*peer_a);
     if (!inbound || !inbound->Mux()) {
       std::fprintf(stderr, "OsUdpAmp inbound missing\n");
       return false;
@@ -486,7 +492,7 @@ bool RunOsUdpAmp(const int warmup, const int iters) {
       while (sent < kTotal) {
         const size_t n = std::min(kChunk, kTotal - sent);
         std::vector<uint8_t> chunk(n, 0x5A);
-        auto* link = rt_a->Links().FindLink("b");
+        auto* link = pp::amp::RuntimeAccess::Links(*rt_a).FindLink("b");
         if (!link || !link->Mux()) {
           link_lost = true;
           return;

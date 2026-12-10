@@ -146,8 +146,7 @@ using CapabilityHandler =
 /**
  * Which remote peers are told this node's listen addresses in the capability offer
  * (AmpRuntime::SetListenAddrDisclosure): asked on the io lane with the remote PeerId (empty when not known); must be
- * cheap and thread-safe. Empty: every peer. One definition since v7.8 (AmpRuntime's and PeerLinkManager's are aliases
- * of it).
+ * cheap and thread-safe. Empty: every peer.
  */
 using ListenAddrDisclosure = std::function<bool(const std::string& remote_peer_id)>;
 /** Told the PeerId of a link that became Connected (AmpRuntime::AddPeerConnectedListener). */
@@ -201,7 +200,7 @@ struct PeerLinkConfig {
 /**
  * Check a config's tunables for values that cannot work together (e.g. a replay
  * window smaller than the send window stalls delivery after a loss). AmpStack::Create
- * refuses an invalid config; call it directly when building PeerLinkManager by hand.
+ * refuses an invalid config; a host may call it first to say why.
  */
 Roe<void> ValidatePeerLinkConfig(const PeerLinkConfig& config);
 

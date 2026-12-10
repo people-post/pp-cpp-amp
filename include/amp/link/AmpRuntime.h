@@ -1,42 +1,40 @@
 #pragma once
 
-#include "amp/L1/Endpoint.h"
+#include "amp/L1/Types.h"
+#include "amp/L3/Capability.h"
+#include "amp/L3/ChannelPolicy.h"
+#include "amp/L3/ChannelSession.h"
+#include "amp/L3/Types.h"
 #include "amp/link/AmpGuest.h"
-#include "amp/link/EndpointPump.h"
-#include "amp/link/HostResolver.h"
 #include "amp/link/IoLaneMutex.h"
+#include "amp/link/LinkEvents.h"
+#include "amp/link/LinkIdentity.h"
 #include "amp/link/LinkStateView.h"
 #include "amp/link/LinkStatsView.h"
 #include "amp/link/NamedTask.h"
-#include "amp/link/PeerLinkManager.h"
 #include "amp/link/ProtocolPort.h"
-#include "amp/L2/Types.h"
-#include "amp/L3/ChannelPolicy.h"
-#include "amp/L3/ChannelSession.h"
-#include "amp/link/LinkIdentity.h"
-#include "crypto/Types.h"
-#include "common/Lifetime.h"
+#include "amp/link/Types.h"
+#include "common/Error.h"
 #include "common/SerialExecutor.h"
+#include "crypto/Types.h"
 
-#include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
-#include <deque>
-#include <limits>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <source_location>
 #include <string>
-#include <thread>
-#include <typeinfo>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
 namespace pp::amp {
+
+class RuntimeCore;
+struct RuntimeAccess;
 
 /** Result of AmpRuntime::BurstDial (parallel ephemeral ADP dials). */
 struct BurstDialResult {
@@ -45,15 +43,11 @@ struct BurstDialResult {
   std::string error;
   /**
    * Why it failed, as a dial's code (none when ok): no address to dial is EndpointNotRegistered, the window running out
-   * with no answer is DialTimeout, else the last dial's own code. `error` stays its text. LinkErr (link/Types.h) since
-   * v7.8: LinkErr is the same enum (an alias), so a switch on either keeps compiling.
+   * with no answer is DialTimeout, else the last dial's own code. `error` stays its text.
    */
   std::optional<LinkErr> code;
 };
 
-/**
- * How a burst opens the way through NATs (v7.3; pp-cpp-mesh's lab, L2). Default: neither — the burst starts at once.
- */
 /** Why the UDP socket was checked (AmpRuntime::CheckSocket). */
 enum class SocketCheckReason : uint8_t {
   /** The host's network changed (online). */
@@ -77,6 +71,9 @@ struct SocketCheck {
   std::string error;
 };
 
+/**
+ * How a burst opens the way through NATs (v7.3; pp-cpp-mesh's lab, L2). Default: neither — the burst starts at once.
+ */
 struct BurstDialOptions {
   /**
    * A NAT primer per address and TTL (SendPrimer), sent at once: this side's NAT maps the path before the peer's first
@@ -92,11 +89,13 @@ struct BurstDialOptions {
 };
 
 /**
- * Io-thread composer for Endpoint + PeerLinkManager + EndpointPump.
- * Sole product entry for link ops (ADR_LINK_PLANE). Prefer these APIs over bare Links().
+ * One Amp node's link plane, as a host drives and uses it: the product entry for link ops (ADR_LINK_PLANE;
+ * docs/HOST_API.md). Made by AmpStack::Create (the socket, the identity, the peer table); a host names peers, links
+ * (LinkHandle) and channels, and never holds Amp's internal objects. The implementation is behind a pointer (v8): this
+ * header includes no internal one.
  *
  * Drive model (exclusive):
- * - Exactly one driver calls Pump/Tick/Drive (EndpointPump thread, or the test harness
+ * - Exactly one driver calls Pump/Tick/Drive (an AmpDriver thread, or the test harness
  *   acting as Amp). Nested Pump/Tick/Drive is refused. A driver thread that claims the
  *   runtime (ClaimDriver) is its only driver: a drive from any other thread is refused
  *   too (counted: RefusedDrives) — a second driver is a bug, not a race to serialize.
@@ -106,7 +105,7 @@ struct BurstDialOptions {
  * - PostAfter — Amp-clock timers (sync windows, deadlines). Fired each Drive turn.
  *
  * Idle driver: each Drive says how soon the next turn has something to do (DriveResult::next_due — timers, resends,
- * the walks' deadlines, io ticks), and the driver waits until then or a datagram (Endpoint::WaitReadable). A change
+ * the walks' deadlines, io ticks), and the driver waits until then or a datagram on the socket. A change
  * another thread makes on the lane that is due sooner wakes it (SetWakeHandler): a post, an earlier timer, a
  * reliable send, anything at all while it waits longer than the housekeeping interval.
  */
@@ -115,7 +114,7 @@ struct BurstDialOptions {
  * timers, other threads' calls), and once after it; idle, a walk waits for the earliest deadline the last one found
  * and a tick for the time it asked for. Their deadlines are seconds long
  * (handshake and liveness timeouts, keepalives, FRAG sweeps, nested-carrier resends from 500 ms). What must be
- * prompt is not on it: resends of ADP reliable packets (Endpoint::Tick, every round, only connections with packets
+ * prompt is not on it: resends of ADP reliable packets (every round, only connections with packets
  * in flight) and queued sends (flushed when an ack frees window). Walked every 5 ms, a node with 6k idle parked
  * clients spent ~85 % of its CPU walking (pp-browser STRESS_LAB, 2026-11-07).
  */
@@ -145,34 +144,24 @@ public:
   using TimerId = uint64_t;
   using BurstDialCb = std::function<void(BurstDialResult)>;
 
-  AmpRuntime(adp::Endpoint& endpoint, MshIdentity local_identity, std::string local_peer_id,
-             PeerLinkConfig config = {});
   /** Its IoExecutor's calls stop here: they are no-ops from now on (one running elsewhere is waited for). */
   ~AmpRuntime();
   AmpRuntime(const AmpRuntime&) = delete;
   AmpRuntime& operator=(const AmpRuntime&) = delete;
 
-  adp::Endpoint& GetEndpoint() { return endpoint_; }
-  const std::string& LocalPeerId() const { return links_.LocalPeerId(); }
-
-  /**
-   * Amp-internal / tests. Product L4 should use AmpRuntime helpers below.
-   * Prefer not to grow new product call sites on Links().
-   */
-  PeerLinkManager& Links() { return links_; }
-  const PeerLinkManager& Links() const { return links_; }
+  const std::string& LocalPeerId() const;
 
   void Start();
   void Stop();
-  bool IsStarted() const { return started_; }
+  bool IsStarted() const;
 
   /** True while Pump/Tick/Drive is on the stack (exclusive-driver guard). Any thread. */
-  bool IsDriving() const { return driving_.load(std::memory_order_acquire); }
+  bool IsDriving() const;
 
   /**
    * The calling thread becomes this runtime's only driver until ReleaseDriver or Stop: Pump,
    * Tick and Drive from any other thread return at once, doing nothing. The thread that owns
-   * the drive loop calls it as the loop starts (a EndpointPump thread, a pump of one's own).
+   * the drive loop calls it as the loop starts (an AmpDriver, a pump of one's own).
    * Unclaimed, any thread may drive, one at a time (test harnesses driving by hand).
    */
   void ClaimDriver();
@@ -184,7 +173,7 @@ public:
    */
   bool OnDriverThread() const;
   /** Drives refused because another thread claimed the runtime (a second driver). Any thread. */
-  uint64_t RefusedDrives() const { return refused_drives_.load(std::memory_order_relaxed); }
+  uint64_t RefusedDrives() const;
 
   void Pump();
   void Tick();
@@ -197,7 +186,7 @@ public:
   /** How soon a Drive has something to do now (as Drive's next_due). Any thread. */
   std::chrono::milliseconds NextDueIn() const;
   /**
-   * Any thread: how to end the driver's idle wait (EndpointPumpThread::Wake). Called by a thread other than the one
+   * Any thread: how to end the driver's idle wait (AmpDriver sets it). Called by a thread other than the one
    * driving, at most once per wait: with the io lock held when its change on the lane is due before the wake the last
    * Drive planned (next_due) — a timer sooner, a resend sooner — or when the driver waits longer than the housekeeping
    * interval (whatever it changed is then looked at within that interval, as before); without it, by PostToIo /
@@ -237,7 +226,7 @@ public:
    */
   void SetTurnBudget(std::chrono::microseconds budget);
   /** Turns that stopped at the budget with work left (SetTurnBudget). */
-  uint64_t TurnsOverBudget() const { return turns_over_budget_.load(std::memory_order_relaxed); }
+  uint64_t TurnsOverBudget() const;
 
   /**
    * Work lane — drained during Drive (after io ticks / before or with pump). Any thread, and it never waits for a drive
@@ -259,7 +248,7 @@ public:
    * Any thread. It may outlive the runtime: then posts and timers are dropped and RunAndWait runs
    * the task on the caller.
    */
-  std::shared_ptr<SerialExecutor> IoExecutor() const { return io_executor_; }
+  std::shared_ptr<SerialExecutor> IoExecutor() const;
 
   /**
    * Teardown lane — AbortInflightDial, ChannelSession::Close, DropLink, completion
@@ -268,7 +257,7 @@ public:
   void PostDeferred(IoTask task);
 
   /**
-   * Amp-clock delayed task (`Endpoint::GetClock().NowMs()`). Prefer over steady_clock
+   * Amp-clock delayed task (NowMs()). Prefer over steady_clock
    * polls so VirtualClock harnesses stay deterministic. Any thread, and it never waits for a drive turn: off the lane
    * the timer is armed by the next turn, as a post is (pp-browser #816); its id is valid at once (CancelTimer it).
    */
@@ -288,13 +277,13 @@ public:
   template <typename Fn>
   auto WithIoLock(Fn&& fn, const std::source_location where = std::source_location::current()) -> decltype(fn()) {
     IoLaneMutex::CallSiteScope site({where.file_name(), static_cast<uint32_t>(where.line())});
-    std::lock_guard lock(io_mu_);
+    std::lock_guard lock(IoMutex());
     return std::forward<Fn>(fn)();
   }
   template <typename Fn>
   auto WithIoLock(Fn&& fn, const std::source_location where = std::source_location::current()) const -> decltype(fn()) {
     IoLaneMutex::CallSiteScope site({where.file_name(), static_cast<uint32_t>(where.line())});
-    std::lock_guard lock(io_mu_);
+    std::lock_guard lock(IoMutex());
     return std::forward<Fn>(fn)();
   }
 
@@ -317,7 +306,7 @@ public:
   void SetHousekeepingInterval(std::chrono::milliseconds interval);
   void RemoveIoTick(IoTickId id);
 
-  // --- Product-facing link plane (forwards to PeerLinkManager under strand) ---
+  // --- The link plane ---
   /** Link lifecycle events; delivered on the PostToIo lane. */
   LinkEventListenerId AddLinkEventListener(LinkEventListener listener);
   /**
@@ -357,13 +346,14 @@ public:
    */
   std::shared_ptr<const LinkStatsView> LinkStats() const;
   /**
-   * PeerLinkManager::LinkConnectionStats(handle) for a reader off the lane: the published stats (no io lock). On the
-   * lane's own thread, or while nothing is published, the live call (on the lane it does not wait).
+   * The connection stats of the link `handle` names (for a nested link, the one carrying it), for a reader off the
+   * lane: the published stats (no io lock). On the lane's own thread, or while nothing is published, the live read (on
+   * the lane it does not wait). nullopt when that link is gone.
    */
   std::optional<adp::ConnectionStats> PublishedConnectionStats(LinkHandle handle);
-  /** The link WithLiveLinkByDialKey would find for `key`, by the same rule (published off the lane). */
+  /** The link `key` names now — its own, or the one it is an alias of (published off the lane). */
   std::optional<LinkHandle> PublishedLinkByDialKey(const DialKey& key);
-  /** PeerLinkManager::RequestDropLink under the strand. */
+  /** Drop the links `peer_key` (a dial key or PeerId) names, telling each peer: how many. Any thread. */
   size_t RequestDropLink(const DialKey& peer_key);
   void EnsureAssociation(const DialKey& peer_key, LinkCb on_complete);
   void OpenChannel(const DialKey& peer_key, const std::string& protocol_id, ChannelPolicy policy,
@@ -397,7 +387,7 @@ public:
   /** The ML-DSA public key the peer on `link` proved in its handshake; empty when that link is gone. */
   pp::crypto::ByteVector RemoteIdentity(LinkHandle link);
 
-  // What hosts used to reach through Links() and GetEndpoint() (docs/HOST_API.md, step 3b).
+  // Admission, counts, disclosure, the socket (docs/HOST_API.md, step 3b).
 
   /**
    * A gate on new inbound associations, asked on the io lane before any handshake work; false refuses the newcomer at
@@ -455,7 +445,7 @@ public:
   /** Each round-trip sample (ms), on the io lane (a host's histogram). Set before traffic starts. */
   void SetRttObserver(std::function<void(int64_t rtt_ms)> observer);
   /**
-   * A NAT primer toward `peer` with IP TTL `ttl` (Endpoint::SendPrimer, v7.3): a punch sends them before its burst, so
+   * A NAT primer toward `peer` with IP TTL `ttl` (v7.3): a punch sends them before its burst, so
    * this side's NAT maps the path before the peer's first datagram arrives (a NAT that sees the peer's first has
    * already given our port away). An error when the socket cannot set a datagram's TTL (nothing sent). Any thread.
    */
@@ -476,7 +466,7 @@ public:
    * The guest view of this node (AmpGuest, v7.6): what a library hosted on it uses — ports, the lane, the clock, dial
    * registration, counts — and not the host's controls. Any thread. This runtime must outlive it and its ports.
    */
-  AmpGuest Guest() { return AmpGuest(*this); }
+  AmpGuest Guest();
   /**
    * The Connected link an open by `peer_key` (a dial key or a PeerId) would use now (OpenChannel's rule), or none. Any
    * thread, as the other link-state reads (SnapshotByDialKey).
@@ -489,22 +479,25 @@ public:
   bool IsReachable(const std::string& peer_id) const;
   Roe<void> RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr);
   Roe<void> RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs);
-  /** See PeerLinkManager::UnregisterEndpoint. */
+  /** Forget the key's addresses (a link it has stays). */
   void UnregisterEndpoint(const DialKey& peer_key);
   std::optional<std::string> PreferredMultiaddr(const std::string& peer_id) const;
 
   void SetProtocolHandler(const std::string& protocol_id, ProtocolHandler handler);
-  /** See PeerLinkManager::SetRefuseUnhandledOpens — product hosts whose handlers are the whole surface. */
+  /**
+   * Refuse a peer's open of a protocol with no handler at once (RefusedNoHandler), rather than leave it for a handler set
+   * later — product hosts whose handlers are the whole surface.
+   */
   void SetRefuseUnhandledOpens(bool refuse);
   void RemoveProtocolHandler(const std::string& protocol_id);
   void SetCapabilityHandler(CapabilityHandler handler);
   void SetLocalListenMultiaddrs(std::vector<std::string> multiaddrs);
   void SetAdvertisedProtocols(std::vector<std::string> protocols);
-  /** See PeerLinkManager::SetAdvertisedNodeInfo (N032). */
+  /** The node version and features this node's capability offer carries (N032). */
   void SetAdvertisedNodeInfo(std::string node_version, std::vector<std::string> features);
-  /** See PeerLinkManager::RemoteCapability (N032). */
+  /** The last capability offer `peer_id` made (N032); nullopt before one arrived. */
   std::optional<CapabilityPayload> RemoteCapability(const std::string& peer_id) const;
-  /** See PeerLinkManager::UnreadableCapability (U6). */
+  /** A capability offer from `peer_id` this release could not read (U6), if one came. */
   std::optional<UnreadableCapabilityOffer> UnreadableCapability(const std::string& peer_id) const;
   /**
    * A copy of the capability offer this node makes (v7.8): its PeerId, listen addresses (all of them: the disclosure
@@ -517,7 +510,7 @@ public:
   void MarkHot(const DialKey& peer_key);
   void ClearWarm(const DialKey& peer_key);
   void ClearDialBackoff(const DialKey& peer_key);
-  /** Local network changed: probe every ADP link, evict the silent ones fast (PeerLinkManager::OnNetworkChanged). Any thread. */
+  /** Local network changed: probe every ADP link, evict the silent ones fast. Any thread. */
   void NotifyNetworkChanged();
   /**
    * Is the UDP socket alive (v7.4; pp-dude CR031 — was the host's job, through the endpoint)? iOS can leave an app's
@@ -550,195 +543,18 @@ public:
                                   LinkCb on_complete);
   void EnableNestedCarrierAccept(bool enable, std::string protocol_id = kAmpCircuitCarrierProtocolId);
 
-  template <typename Fn>
-  bool WithLiveLink(LinkHandle handle, Fn&& fn) {
-    return links_.WithLiveLink(handle, std::forward<Fn>(fn));
-  }
-  template <typename Fn>
-  bool WithLiveLinkByDialKey(const DialKey& key, Fn&& fn) {
-    return links_.WithLiveLinkByDialKey(key, std::forward<Fn>(fn));
-  }
-
 private:
-  /** On the lane: one probe (and, unless `second`, one more): `done(ok, why not)`. */
-  void ProbeSocket(bool second, std::function<void(bool ok, std::string error)> done);
-  void ReportSocketCheck(SocketCheck check);
-  /** The endpoint's receive error observer (on the lane): a check, at most every kReceiveErrorCheckGap. */
-  void OnReceiveError(const Error& error);
-  std::atomic<bool> socket_check_running_{false};
-  std::mutex socket_check_mu_;
-  std::function<void(const SocketCheck&)> socket_check_observer_;
-  int64_t last_receive_error_check_ms_ = std::numeric_limits<int64_t>::min();
-  /** BurstDial's burst itself (after its primers and hold). */
-  void StartBurstDial(const std::vector<std::string>& multiaddrs, std::chrono::milliseconds window,
-                      BurstDialCb on_done);
+  friend class AmpStack;
   friend class ProtocolPort;
+  friend struct RuntimeAccess;
+
+  explicit AmpRuntime(std::unique_ptr<RuntimeCore> core);
+  IoLaneMutex& IoMutex() const;
   /** One port serves a protocol id at a time: false when another does. Any thread. */
   bool ClaimPortProtocol(const std::string& protocol_id);
   void ReleasePortProtocol(const std::string& protocol_id);
-  std::mutex port_protocols_mu_;
-  std::unordered_set<std::string> port_protocols_;
 
-  bool BeginDriveLocked();
-  void EndDriveLocked();
-  /** Runs the io ticks that are due, then drains posted work and the socket: datagrams handled; `ran` += tasks. */
-  size_t PumpLocked(size_t& ran);
-  void TickLocked();
-  size_t RunDueIoTicksLocked(int64_t now);
-  size_t DrainPostedIoLocked();
-  size_t DrainDeferredLocked();
-  size_t FireTimersLocked();
-  /** Off the lane: a timer armed for `deadline_ms` ends the driver's wait, by OnLaneReleaseLocked's rule. */
-  bool ClaimWakeForTimer(int64_t deadline_ms);
-  /** A timer id, any thread: never 0. */
-  TimerId NextTimerId();
-  void ArmTimerLocked(TimerId id, int64_t deadline_ms_abs, IoTask task);
-  /** The lane was active: walk and tick again within the housekeeping interval (not later than their due). */
-  void PullHousekeepingLocked();
-  /** Before a posted task or a timer: true when the turn is past its budget (and has run one); counts the turn once. */
-  bool OverTurnBudgetLocked();
-  /**
-   * A link-state read any thread may make (IsConnected, the snapshots, ConnectedLinkFor …). On the lane (the io lock
-   * held, or the driver thread) `live()`, as always. Off it, it does not wait for the lane's turn where it can help it:
-   * the last published `View` (`published(view)`) while PublishLinkState is on and one is published; else `live()`
-   * under the io lock when the lane is between turns (taken without a wait); only with nothing published while a turn
-   * runs does `live()` wait for it.
-   */
-  template <typename View, typename Live, typename Published>
-  auto ReadAnyThread(Live&& live, Published&& published) const -> decltype(live());
-  /** Builds the view, and stores and tells it when it differs from the last (PublishLinkState). */
-  void PublishLinkStateLocked();
-  /** At each walk while publishing: the stats view, stored under a new generation. */
-  void PublishLinkStatsLocked();
-  /** At the end of every turn (Drive, Pump, Tick): publish when the dial book changed or a link event went out. */
-  void PublishIfChangedLocked();
-  /** What a post, a timer, a resend or a link's queued work makes due (cheap: no walk). */
-  int64_t FastDueMsLocked(int64_t now) const;
-  /** FastDueMsLocked, the walk's due and the io ticks'. */
-  int64_t NextDueMsLocked(int64_t now) const;
-  static std::chrono::milliseconds DueIn(int64_t due_ms, int64_t now);
-  /** IoLaneMutex hook: a thread let go of the lane. */
-  static void OnLaneRelease(void* self);
-  void OnLaneReleaseLocked();
-  /** Runs `task`, timing it as `part` of this turn while a slow-turn reporter is set. */
-  void RunTimedLocked(const char* part, const IoTask& task);
-  void NoteTurnPartLocked(const char* part, std::chrono::steady_clock::duration took, const std::type_info* what,
-                          const char* name = nullptr);
-  DriveResult DriveLocked();
-  /** Under the io lock: the tasks posted from off the lane join io_queue_ / deferred_queue_, in their order. */
-  void MergeOffLanePostsLocked();
-  /** Off the lane: ends the driver's wait once, if a Drive armed it (wake_armed_). */
-  void WakeForOffLanePost();
-
-  struct IoTickEntry {
-    IoTickId id = 0;
-    IoTask tick;
-    IoDueTick due_tick;
-    /** When it runs next (Amp clock); INT64_MIN: at the next turn. */
-    int64_t due_ms = std::numeric_limits<int64_t>::min();
-    /** When it last ran; INT64_MIN: never. */
-    int64_t last_ms = std::numeric_limits<int64_t>::min();
-  };
-  static constexpr int64_t kNotDue = std::numeric_limits<int64_t>::max();
-  /** pump_idle_until_ms_ when no Drive has planned a wake. */
-  static constexpr int64_t kNotWaiting = std::numeric_limits<int64_t>::min();
-
-  struct TimerEntry {
-    TimerId id = 0;
-    int64_t deadline_ms = 0;
-    IoTask task;
-  };
-
-  adp::Endpoint& endpoint_;
-  mutable IoLaneMutex io_mu_;
-  PeerLinkManager links_;
-  EndpointPump pump_;
-  std::deque<IoTask> io_queue_;
-  std::deque<IoTask> deferred_queue_;
-  /**
-   * PostToIo / PostDeferred from a thread not holding the io lock: queued here under post_mu_ alone, merged into
-   * io_queue_ / deferred_queue_ (MergeOffLanePostsLocked) at every drain and before every post made on the lane, so
-   * posts keep their order. post_wake_ is wake_'s copy for those posters.
-   */
-  std::mutex post_mu_;
-  std::deque<IoTask> off_lane_posts_;
-  std::deque<IoTask> off_lane_deferred_;
-  /** Timers armed off the lane (PostAfter / PostAt), in order: armed by the next merge. */
-  struct OffLaneTimer {
-    TimerId id = 0;
-    int64_t deadline_ms = 0;
-    IoTask task;
-  };
-  std::deque<OffLaneTimer> off_lane_timers_;
-  std::function<void()> post_wake_;
-  std::atomic<size_t> off_lane_count_{0};
-  /**
-   * Set when a Drive plans its wait; the first wake of that wait takes it (a post off the lane, or OnLaneReleaseLocked),
-   * so a wait is ended once whoever ends it.
-   */
-  std::atomic<bool> wake_armed_{false};
-  /** SetSlowTurnReporter's (slow_watch_: one is set) and this turn's slowest part. */
-  bool slow_watch_ = false;
-
-  /** SetTurnBudget's, in microseconds (0: none); the turn's start and whether it ran a budgeted task yet. */
-  int64_t turn_budget_us_ = 0;
-  std::chrono::steady_clock::time_point turn_started_{};
-  bool turn_ran_budgeted_ = false;
-  bool turn_over_budget_ = false;
-  std::atomic<uint64_t> turns_over_budget_{0};
-
-  std::atomic<bool> publish_links_{false};
-  /** Held only to copy or swap `link_state_`: never across anything else. */
-  mutable std::mutex link_state_mu_;
-  std::shared_ptr<const LinkStateView> link_state_;
-  /** Held only to copy or swap `link_stats_`. */
-  mutable std::mutex link_stats_mu_;
-  std::shared_ptr<const LinkStatsView> link_stats_;
-  std::mutex link_state_listeners_mu_;
-  std::vector<std::pair<LinkStateListenerId, LinkStateListener>> link_state_listeners_;
-  LinkStateListenerId next_link_state_listener_ = 0;
-  std::chrono::milliseconds slow_threshold_{0};
-  std::function<void(const SlowTurn&)> slow_report_;
-  struct TurnPart {
-    std::chrono::steady_clock::duration took{};
-    const char* part = "";
-    const std::type_info* what = nullptr;
-    /** A NamedTask's name: shown rather than `what`. */
-    const char* name = nullptr;
-  };
-  TurnPart turn_slowest_;
-  std::vector<TimerEntry> timers_;
-  std::vector<IoTickEntry> io_ticks_;
-  int64_t housekeeping_interval_ms_ = kDefaultHousekeepingInterval.count();
-  /** When the link walk last ran (endpoint clock; INT64_MIN: never) and when it runs next. */
-  int64_t last_sweep_ms_ = std::numeric_limits<int64_t>::min();
-  int64_t sweep_due_ms_ = std::numeric_limits<int64_t>::min();
-  /** The earliest timer deadline (may be early after a cancel: the next fire looks again). */
-  int64_t timers_due_ms_ = kNotDue;
-  /** A thread other than the driver changed the lane since the last turn. */
-  bool touched_ = false;
-  /** EndDriveLocked to the lock's release: that release is the drive's own. */
-  bool ending_drive_ = false;
-  /** When the last Drive's next_due ends (Amp clock), until a wake; kNotWaiting: none. */
-  std::atomic<int64_t> pump_idle_until_ms_{kNotWaiting};
-  /** housekeeping_interval_ms_ for a timer armed off the lane (it decides the wake without the io lock). */
-  std::atomic<int64_t> housekeeping_interval_mirror_ms_{kDefaultHousekeepingInterval.count()};
-  std::function<void()> wake_;
-  IoTickId next_io_tick_id_ = 1;
-  std::atomic<TimerId> next_timer_id_{1};
-  bool started_ = false;
-  std::atomic<bool> driving_{false};
-  /** The thread inside Pump/Tick/Drive now (none outside a drive). */
-  std::atomic<std::thread::id> driving_thread_{};
-  /** ClaimDriver's thread (none: unclaimed). */
-  std::atomic<std::thread::id> claimed_driver_{};
-  std::atomic<uint64_t> refused_drives_{0};
-  /** Resolves `/dns*` candidates off the strand. Last: destroyed first, so no lookup posts into a
-   *  runtime that is going. */
-  HostResolver resolver_;
-  /** Gates IoExecutor's calls into this runtime (invalidated first thing in the destructor). */
-  Lifetime io_lifetime_;
-  std::shared_ptr<SerialExecutor> io_executor_;
+  std::unique_ptr<RuntimeCore> core_;
 };
 
 } // namespace pp::amp

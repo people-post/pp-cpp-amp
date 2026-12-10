@@ -1,5 +1,7 @@
 #include "amp/L3/ChannelSession.h"
 
+#include "amp/L3/ChannelMux.h"
+
 #include <string_view>
 
 namespace pp::amp {

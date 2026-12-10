@@ -1,15 +1,8 @@
 # The supported headers stand alone (docs/HOST_API.md § The headers; v7.8), two ways:
 # - each compiles alone: one translation unit per supported header that includes only it (built with the tests);
 # - none reaches an internal header (ctest amp_supported_headers_stand_alone; check_stand_alone.cmake says how).
-# The supported headers that hold internal members until v8's pimpl (HOST_API lists what each still needs):
-set(PP_AMP_HEADERS_UNTIL_V8
-  amp/L3/ChannelBridge.h
-  amp/L3/ChannelSession.h
-  amp/link/AmpDriver.h
-  amp/link/AmpGuest.h
-  amp/link/AmpRuntime.h
-  amp/link/AmpStack.h
-  amp/link/ProtocolPort.h)
+# Every supported header stands alone since v8 (the pimpl): none is held back.
+set(PP_AMP_HEADERS_UNTIL_V8)
 
 set(_include_dir ${PP_AMP_SOURCE_ROOT}/include)
 file(GLOB_RECURSE _headers RELATIVE ${_include_dir} CONFIGURE_DEPENDS ${_include_dir}/amp/*.h)

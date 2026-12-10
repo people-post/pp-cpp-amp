@@ -4,6 +4,7 @@
 #include "amp/link/AmpAdpCarrier.h"
 #include "amp/link/AmpRuntime.h"
 #include "amp/link/ProtocolPort.h"
+#include "amp/L3/ChannelSessionAccess.h"
 #include "support/mesh_test_harness.h"
 
 #include <gtest/gtest.h>
@@ -363,8 +364,8 @@ TEST(ProtocolPortTest, APortWithAPolicyPerClassBindsEachChannelWithItsOwn) {
 
   ASSERT_EQ(got->size(), 2u);
   for (const PortChannel& ch : *got) {
-    ASSERT_NE(ch.session->Mux(), nullptr);
-    EXPECT_EQ(ch.session->Mux()->Class(ch.session->ChannelId()), ch.cls)
+    ASSERT_NE(pp::amp::ChannelSessionAccess::Mux(*ch.session), nullptr);
+    EXPECT_EQ(pp::amp::ChannelSessionAccess::Mux(*ch.session)->Class(ch.session->ChannelId()), ch.cls)
         << "B bound the channel with its own class's policy";
   }
   EXPECT_EQ((*got)[0].cls, pp::amp::ChannelClass::Control);

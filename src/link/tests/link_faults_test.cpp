@@ -127,7 +127,7 @@ TEST(LinkFaultsTest, AChannelClosedFromBelowEndsThePeersSession) {
   auto h = Harness();
   auto served = std::make_shared<std::shared_ptr<pp::amp::ChannelSession>>();
   auto ended = std::make_shared<std::optional<pp::amp::ChannelEnd>>();
-  pp::amp::AmpRuntime* b = h->runtime_b.get();
+  pp::amp::AmpRuntime* b = h->runtime_b;
   h->runtime_b->SetProtocolHandler(kProto, [b, served, ended](LinkHandle on, const std::string&, uint32_t channel) {
     *served = b->BindChannel(
         on, channel, pp::amp::ControlJsonChannelPolicy(), [](pp::Roe<std::vector<uint8_t>>) { return true; },

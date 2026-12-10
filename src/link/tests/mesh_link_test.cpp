@@ -17,6 +17,7 @@
 #include "support/mesh_harness_support.h"
 
 #include "amp/link/DualDialElector.h"
+#include "amp/L3/ChannelSessionAccess.h"
 
 #include <gtest/gtest.h>
 #include <sodium.h>
@@ -303,8 +304,8 @@ TEST(MeshLinkTest, ANestedLinksTierKeepsTheLinkCarryingItAlive) {
   });
   ASSERT_TRUE(channel_id.has_value());
   auto carrier = std::make_shared<ChannelSession>();
-  carrier->Bind(*fixture->mgr_a->FindLink("bob")->Mux(), *channel_id, CircuitCarrierChannelPolicy(),
-                [](Roe<std::vector<uint8_t>>) { return true; });
+  pp::amp::ChannelSessionAccess::Bind(*carrier, *fixture->mgr_a->FindLink("bob")->Mux(), *channel_id,
+                                      CircuitCarrierChannelPolicy(), [](Roe<std::vector<uint8_t>>) { return true; });
   bool nested_ok = false;
   fixture->mgr_a->EstablishNestedOverCarrier("nested:bob", carrier, true,
                                              [&](LinkRoe result) { nested_ok = static_cast<bool>(result); });
@@ -858,8 +859,8 @@ TEST(MeshLinkTest, NestedCarrierResetDuringHandshakeDefersDrop) {
   auto* outbound = fixture->mgr_a->FindLink("bob");
   ASSERT_NE(outbound, nullptr);
   auto carrier = std::make_shared<ChannelSession>();
-  carrier->Bind(*outbound->Mux(), *channel_id, CircuitCarrierChannelPolicy(),
-                [](Roe<std::vector<uint8_t>>) { return true; });
+  pp::amp::ChannelSessionAccess::Bind(*carrier, *outbound->Mux(), *channel_id, CircuitCarrierChannelPolicy(),
+                                      [](Roe<std::vector<uint8_t>>) { return true; });
 
   std::vector<LinkEvent> events;
   fixture->mgr_a->AddLinkEventListener([&](const LinkEvent& event) { events.push_back(event); });
@@ -929,8 +930,8 @@ TEST(MeshLinkTest, LinkConnectionStatsFollowACarrierDownToItsAssociation) {
   ASSERT_TRUE(channel_id.has_value());
   outbound = fixture->mgr_a->FindLink("bob");
   auto carrier = std::make_shared<ChannelSession>();
-  carrier->Bind(*outbound->Mux(), *channel_id, CircuitCarrierChannelPolicy(),
-                [](Roe<std::vector<uint8_t>>) { return true; });
+  pp::amp::ChannelSessionAccess::Bind(*carrier, *outbound->Mux(), *channel_id, CircuitCarrierChannelPolicy(),
+                                      [](Roe<std::vector<uint8_t>>) { return true; });
   fixture->mgr_a->EstablishNestedOverCarrier("nested:bob", carrier, true, [](LinkRoe) {});
   auto* nested = fixture->mgr_a->FindLink("nested:bob");
   ASSERT_NE(nested, nullptr);
@@ -977,8 +978,8 @@ TEST(MeshLinkTest, NestedHandshakeTimesOutWhenPeerNeverAnswers) {
   auto* outbound = fixture->mgr_a->FindLink("bob");
   ASSERT_NE(outbound, nullptr);
   auto carrier = std::make_shared<ChannelSession>();
-  carrier->Bind(*outbound->Mux(), *channel_id, CircuitCarrierChannelPolicy(),
-                [](Roe<std::vector<uint8_t>>) { return true; });
+  pp::amp::ChannelSessionAccess::Bind(*carrier, *outbound->Mux(), *channel_id, CircuitCarrierChannelPolicy(),
+                                      [](Roe<std::vector<uint8_t>>) { return true; });
 
   // Bob never answers the nested handshake: it stays Handshaking indefinitely on its own.
   std::optional<LinkRoe> nested;
@@ -1026,8 +1027,8 @@ TEST(MeshLinkTest, NestedHandshakeKeepsTheFullDialBudgetWhenThePeerHasUntriedAdd
   auto* outbound = fixture->mgr_a->FindLink("bob");
   ASSERT_NE(outbound, nullptr);
   auto carrier = std::make_shared<ChannelSession>();
-  carrier->Bind(*outbound->Mux(), *channel_id, CircuitCarrierChannelPolicy(),
-                [](Roe<std::vector<uint8_t>>) { return true; });
+  pp::amp::ChannelSessionAccess::Bind(*carrier, *outbound->Mux(), *channel_id, CircuitCarrierChannelPolicy(),
+                                      [](Roe<std::vector<uint8_t>>) { return true; });
 
   // The peer's id has two direct addresses on record, neither tried: the short budget would apply to an ADP dial.
   const std::string key = "QmTarget";
@@ -1083,8 +1084,8 @@ TEST(MeshLinkTest, ScheduledDropHitsTheFailedLinkNotItsReplacement) {
       return nullptr;
     }
     auto carrier = std::make_shared<ChannelSession>();
-    carrier->Bind(*fixture->mgr_a->FindLink("bob")->Mux(), *channel_id, CircuitCarrierChannelPolicy(),
-                  [](Roe<std::vector<uint8_t>>) { return true; });
+    pp::amp::ChannelSessionAccess::Bind(*carrier, *fixture->mgr_a->FindLink("bob")->Mux(), *channel_id,
+                                        CircuitCarrierChannelPolicy(), [](Roe<std::vector<uint8_t>>) { return true; });
     return carrier;
   };
 
@@ -1166,8 +1167,8 @@ TEST(MeshLinkTest, FailedAdpDialUnderASharedKeyLeavesTheNestedLinkAlone) {
   ASSERT_TRUE(carrier_open());
   ASSERT_TRUE(channel_id.has_value());
   auto carrier = std::make_shared<ChannelSession>();
-  carrier->Bind(*fixture->mgr_a->FindLink("bob")->Mux(), *channel_id, CircuitCarrierChannelPolicy(),
-                [](Roe<std::vector<uint8_t>>) { return true; });
+  pp::amp::ChannelSessionAccess::Bind(*carrier, *fixture->mgr_a->FindLink("bob")->Mux(), *channel_id,
+                                      CircuitCarrierChannelPolicy(), [](Roe<std::vector<uint8_t>>) { return true; });
   bool nested_ok = false;
   fixture->mgr_a->EstablishNestedOverCarrier(key, carrier, true,
                                              [&](LinkRoe result) { nested_ok = static_cast<bool>(result); });
@@ -1227,8 +1228,8 @@ TEST(MeshLinkTest, NestedEstablishDoesNotWaitOnAnAdpDialUnderTheSameKey) {
   });
   ASSERT_TRUE(channel_id.has_value());
   auto carrier = std::make_shared<ChannelSession>();
-  carrier->Bind(*fixture->mgr_a->FindLink("bob")->Mux(), *channel_id, CircuitCarrierChannelPolicy(),
-                [](Roe<std::vector<uint8_t>>) { return true; });
+  pp::amp::ChannelSessionAccess::Bind(*carrier, *fixture->mgr_a->FindLink("bob")->Mux(), *channel_id,
+                                      CircuitCarrierChannelPolicy(), [](Roe<std::vector<uint8_t>>) { return true; });
   std::optional<bool> nested_ok;
   fixture->mgr_a->EstablishNestedOverCarrier(key, carrier, true,
                                              [&](LinkRoe result) { nested_ok = static_cast<bool>(result); });
@@ -1277,8 +1278,8 @@ std::optional<ConnectedNested> BringUpConnectedNested(MeshLinkFixture& f,
     return std::nullopt;
   }
   auto carrier = std::make_shared<ChannelSession>();
-  carrier->Bind(*f.mgr_a->FindLink("bob")->Mux(), *channel_id, CircuitCarrierChannelPolicy(),
-                [](Roe<std::vector<uint8_t>>) { return true; });
+  pp::amp::ChannelSessionAccess::Bind(*carrier, *f.mgr_a->FindLink("bob")->Mux(), *channel_id,
+                                      CircuitCarrierChannelPolicy(), [](Roe<std::vector<uint8_t>>) { return true; });
   ConnectedNested out;
   out.carrier_channel = *channel_id;
   out.outer_b = outer_b;
@@ -1532,8 +1533,8 @@ TEST(MeshLinkTest, NestedHandshakeOverALossyCarrierResendsUntilItComesUp) {
     fixture->PumpBoth();
   }
   auto carrier = std::make_shared<ChannelSession>();
-  carrier->Bind(*fixture->mgr_a->FindLink("bob")->Mux(), *channel_id, CircuitCarrierChannelPolicy(),
-                [](Roe<std::vector<uint8_t>>) { return true; });
+  pp::amp::ChannelSessionAccess::Bind(*carrier, *fixture->mgr_a->FindLink("bob")->Mux(), *channel_id,
+                                      CircuitCarrierChannelPolicy(), [](Roe<std::vector<uint8_t>>) { return true; });
   for (auto* lossy : {fixture->lossy_a.get(), fixture->lossy_b.get()}) {
     lossy->SetRngSeed(11);
     lossy->SetDropRate(0.1);
@@ -1995,7 +1996,7 @@ TEST(MeshLinkTest, DroppedLinkClosesItsChannelSessions) {
   EXPECT_EQ(closed_reason, ChannelMux::kLinkDroppedReason);
   EXPECT_TRUE(session->IsClosed());
   EXPECT_FALSE(session->Send({1, 2, 3}).isOk()) << "no write through the destroyed mux";
-  EXPECT_EQ(session->Mux(), nullptr) << "the session forgot the destroyed mux";
+  EXPECT_EQ(pp::amp::ChannelSessionAccess::Mux(*session), nullptr) << "the session forgot the destroyed mux";
   session.reset(); // destruction must not unbind through the destroyed mux either
 }
 
@@ -2756,14 +2757,14 @@ TEST(AmpStackTest, CreateAndAssociateViaStacks) {
   ASSERT_TRUE(static_cast<bool>(stack_b));
   (*stack_a)->Start();
   (*stack_b)->Start();
-  (*stack_b)->GetEndpoint().SetAcceptEnabled(true);
+  (*stack_b)->Runtime().SetAcceptInbound(true);
 
   auto ma_b = FormatAdpMultiaddr(addr_b, *peer_b);
   ASSERT_TRUE(static_cast<bool>(ma_b));
-  ASSERT_TRUE(static_cast<bool>((*stack_a)->Links().RegisterEndpoint("b", *ma_b)));
+  ASSERT_TRUE(static_cast<bool>((*stack_a)->Runtime().RegisterEndpoint("b", *ma_b)));
 
   bool associated = false;
-  (*stack_a)->Links().EnsureAssociation("b", [&](LinkRoe result) { associated = static_cast<bool>(result); });
+  (*stack_a)->Runtime().EnsureAssociation("b", [&](LinkRoe result) { associated = static_cast<bool>(result); });
   for (size_t i = 0; i < 500 && !associated; ++i) {
     (*stack_a)->Pump();
     (*stack_b)->Pump();
@@ -2771,7 +2772,7 @@ TEST(AmpStackTest, CreateAndAssociateViaStacks) {
     (*stack_b)->Tick();
   }
   EXPECT_TRUE(associated);
-  EXPECT_TRUE((*stack_a)->Links().IsConnected("b"));
+  EXPECT_TRUE((*stack_a)->Runtime().IsConnected("b"));
 }
 
 TEST(MeshLinkTest, EnsureAssociationOverMemoryIoIpv6) {
@@ -3053,8 +3054,8 @@ TEST(MeshLinkTest, CandidateRetryDoesNotDialOverAConnectedCarrierUnderTheKey) {
   }
   ASSERT_TRUE(carrier_open());
   auto carrier = std::make_shared<ChannelSession>();
-  carrier->Bind(*fixture->mgr_a->FindLink("bob")->Mux(), *channel_id, CircuitCarrierChannelPolicy(),
-                [](Roe<std::vector<uint8_t>>) { return true; });
+  pp::amp::ChannelSessionAccess::Bind(*carrier, *fixture->mgr_a->FindLink("bob")->Mux(), *channel_id,
+                                      CircuitCarrierChannelPolicy(), [](Roe<std::vector<uint8_t>>) { return true; });
   bool nested_ok = false;
   fixture->mgr_a->EstablishNestedOverCarrier(key, carrier, true, [&](LinkRoe result) { nested_ok = result.isOk(); });
   for (int i = 0; i < 200 && !nested_ok; ++i) {

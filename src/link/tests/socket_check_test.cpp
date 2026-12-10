@@ -1,7 +1,7 @@
 #include "amp/L1/Clock.h"
-#include "amp/L1/Endpoint.h"
 #include "amp/L1/MemoryDatagramIo.h"
 #include "amp/link/AmpRuntime.h"
+#include "amp/link/AmpStack.h"
 #include "crypto/MlDsa.h"
 #include "support/mesh_harness_support.h"
 
@@ -67,8 +67,8 @@ struct Node {
   std::shared_ptr<pp::adp::MemoryDatagramHub> hub = pp::adp::MemoryDatagramIo::MakeHub();
   std::shared_ptr<FlakyIo> io =
       std::make_shared<FlakyIo>(std::make_shared<pp::adp::MemoryDatagramIo>(hub, IpEndpoint::V4(10, 0, 0, 1, 1000)));
-  std::unique_ptr<pp::adp::Endpoint> endpoint = std::make_unique<pp::adp::Endpoint>(io, clock);
-  std::unique_ptr<pp::amp::AmpRuntime> runtime;
+  std::unique_ptr<pp::amp::AmpStack> stack;
+  pp::amp::AmpRuntime* runtime = nullptr;
   std::shared_ptr<std::vector<SocketCheck>> checks = std::make_shared<std::vector<SocketCheck>>();
 
   Node() {
@@ -80,8 +80,11 @@ struct Node {
     identity.ml_dsa_public_key = std::move(keys->public_key);
     auto peer_id = DeriveTestPeerId(identity.ml_dsa_public_key);
     EXPECT_TRUE(peer_id);
-    runtime = std::make_unique<pp::amp::AmpRuntime>(*endpoint, std::move(identity), peer_id.valueOr("QmLab"),
-                                                    AmpMeshTestLinkConfig());
+    auto made =
+        pp::amp::AmpStack::Create(io, clock, {std::move(identity), peer_id.valueOr("QmLab"), AmpMeshTestLinkConfig()});
+    EXPECT_TRUE(made);
+    stack = std::move(*made);
+    runtime = &stack->Runtime();
     runtime->Start();
     runtime->SetSocketCheckObserver([checks = checks](const SocketCheck& check) { checks->push_back(check); });
   }

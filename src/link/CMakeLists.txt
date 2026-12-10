@@ -13,6 +13,7 @@
   LinkTable.cpp
   EndpointPump.cpp
   AmpRuntime.cpp
+  RuntimeCore.cpp
   AmpStack.cpp
   MshAdpHandshake.cpp
   PeerId.cpp

@@ -1,5 +1,6 @@
 #include "amp/link/PeerLinkManager.h"
 
+#include "amp/L3/ChannelSessionAccess.h"
 #include "amp/link/CodedFailure.h"
 #include "amp/L3/ChannelPolicy.h"
 #include "amp/L3/ChannelSession.h"
@@ -404,8 +405,8 @@ void PeerLinkManager::DropLinkNow(PeerLink& live, const LinkDropReason reason) {
       if (&other == link) {
         return;
       }
-      if (other.Carrier() && other.Carrier()->Mux() == dying_mux) {
-        other.Carrier()->OrphanFromMux();
+      if (other.Carrier() && ChannelSessionAccess::Mux(*other.Carrier()) == dying_mux) {
+        ChannelSessionAccess::OrphanFromMux(*other.Carrier());
       }
     });
     dying_mux->ClearProtocolHandlers();
@@ -1625,7 +1626,7 @@ void PeerLinkManager::UpdateCarriedKeepaliveTiersLocked() {
       return;
     }
     const auto tier = link.GetKeepaliveTier();
-    if (const ChannelMux* below = link.Carrier()->Mux(); below && tier != KeepaliveTier::None) {
+    if (const ChannelMux* below = ChannelSessionAccess::Mux(*link.Carrier()); below && tier != KeepaliveTier::None) {
       auto& slot = carried[below];
       slot = std::max(slot, tier);
     }
@@ -2124,8 +2125,8 @@ void PeerLinkManager::HandleInboundCarrierChannel(PeerLink& via_link, const uint
     return;
   }
   auto carrier = std::make_shared<ChannelSession>();
-  carrier->Bind(*via_link.Mux(), channel_id, CircuitCarrierChannelPolicy(),
-                [](Roe<std::vector<uint8_t>>) { return true; });
+  ChannelSessionAccess::Bind(*carrier, *via_link.Mux(), channel_id, CircuitCarrierChannelPolicy(),
+                             [](Roe<std::vector<uint8_t>>) { return true; });
 
   // Provisional key until nested MSH authenticates the far peer.
   std::string provisional = "carrier:";
@@ -2170,7 +2171,7 @@ std::optional<adp::ConnectionStats> PeerLinkManager::LinkConnectionStats(const L
       return connection->Stats();
     }
     ChannelSession* carrier = link->Carrier();
-    const ChannelMux* carrier_mux = carrier ? carrier->Mux() : nullptr;
+    const ChannelMux* carrier_mux = carrier ? ChannelSessionAccess::Mux(*carrier) : nullptr;
     PeerLink* below = nullptr;
     if (carrier_mux) {
       table_.ForEach([&](PeerLink& candidate) {
@@ -2663,7 +2664,8 @@ std::shared_ptr<ChannelSession> PeerLinkManager::BindChannel(const DialKey& peer
     return {};
   }
   auto session = std::make_shared<ChannelSession>();
-  session->Bind(*link->Mux(), channel_id, std::move(policy), std::move(on_frame), std::move(on_closed));
+  ChannelSessionAccess::Bind(*session, *link->Mux(), channel_id, std::move(policy), std::move(on_frame),
+                             std::move(on_closed));
   return session;
 }
 
@@ -2678,7 +2680,8 @@ std::shared_ptr<ChannelSession> PeerLinkManager::BindChannelOnLink(LinkHandle li
     return {};
   }
   auto session = std::make_shared<ChannelSession>();
-  session->Bind(*link->Mux(), channel_id, std::move(policy), std::move(on_frame), std::move(on_closed));
+  ChannelSessionAccess::Bind(*session, *link->Mux(), channel_id, std::move(policy), std::move(on_frame),
+                             std::move(on_closed));
   return session;
 }
 

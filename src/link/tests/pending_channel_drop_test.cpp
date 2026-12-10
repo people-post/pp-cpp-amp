@@ -1,5 +1,6 @@
 #include "amp/L3/ChannelMux.h"
 #include "amp/L3/ChannelPolicy.h"
+#include "amp/L3/ChannelSessionAccess.h"
 #include "support/mesh_test_harness.h"
 
 #include <gtest/gtest.h>
@@ -89,7 +90,7 @@ TEST(PendingChannelDropTest, ALinkDropEndsSessionsOnOpeningAndNotYetOpenedChanne
       << "a session bound before its channel's OPEN hears the link drop";
   for (const auto& session : {on_opening, unopened}) {
     EXPECT_TRUE(session->IsClosed());
-    EXPECT_EQ(session->Mux(), nullptr) << "it forgot the freed mux";
+    EXPECT_EQ(pp::amp::ChannelSessionAccess::Mux(*session), nullptr) << "it forgot the freed mux";
     EXPECT_FALSE(session->Send(std::vector<uint8_t>{'x'})) << "a write reaches no freed mux";
   }
   for (int i = 0; i < 10; ++i) {

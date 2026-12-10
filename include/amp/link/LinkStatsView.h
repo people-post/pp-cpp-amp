@@ -21,7 +21,7 @@ namespace pp::amp {
 struct LinkStatsView {
   struct Link {
     LinkHandle handle;
-    /** PeerLinkManager::LinkConnectionStats: the link's own connection, or for a nested link the one carrying it. */
+    /** The link's own connection's stats, or for a nested link the one carrying it. */
     std::optional<adp::ConnectionStats> stats;
     /** The link's snapshot (AmpRuntime::SnapshotOf, v7.8). */
     LinkSnapshotEx snapshot;
@@ -90,7 +90,7 @@ struct LinkStatsView {
     }
     return {};
   }
-  /** The link bound to `key`, as WithLiveLinkByDialKey finds it. */
+  /** The link bound to `key` (its own dial key, an alias, or the peer's PeerId). */
   std::optional<LinkHandle> LinkByDialKey(const DialKey& key) const {
     const auto it = by_dial_key.find(key);
     if (it == by_dial_key.end()) {

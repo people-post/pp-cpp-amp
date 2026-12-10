@@ -1,7 +1,9 @@
 #include "amp/link/ProtocolPort.h"
 
+#include "amp/L3/ChannelMux.h"
 #include "amp/link/AmpRuntime.h"
 #include "amp/link/PeerLink.h"
+#include "amp/link/RuntimeAccess.h"
 
 #include <algorithm>
 #include <string>
@@ -159,7 +161,7 @@ bool ProtocolPort::Serve(Inbound on_inbound) {
         }
         // The class the open named (on the wire): a port with a policy per class binds with that class's.
         auto cls = self->Policy().cls;
-        (void)self->runtime_.WithLiveLink(link, [&](PeerLink& live) {
+        (void)RuntimeAccess::Core(self->runtime_).WithLiveLink(link, [&](PeerLink& live) {
           if (const auto* mux = live.Mux()) {
             cls = mux->Class(channel_id);
           }
@@ -338,7 +340,9 @@ void ProtocolPort::BindAndAwait(const LinkHandle link, const uint32_t channel_id
     return;
   }
   std::string peer_id;
-  (void)runtime_.WithLiveLink(link, [&](PeerLink& live) { peer_id = live.RemotePeerId(); });
+  if (const auto snapshot = runtime_.SnapshotOf(link)) {
+    peer_id = snapshot->peer_id;
+  }
   const int64_t remaining = std::max<int64_t>(deadline_ms - runtime_.NowMs(), 0);
   runtime_.AwaitChannelOpen(
       link, channel_id, std::chrono::milliseconds(remaining),

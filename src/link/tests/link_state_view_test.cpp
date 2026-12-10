@@ -92,7 +92,7 @@ void ExpectSameAnswers(const AmpRuntime& rt, const LinkStateView& view, const st
               carrier.transport == pp::amp::TransportClass::Carrier && carrier.base.phase == PeerLinkPhase::Connected)
         << peer;
   }
-  EXPECT_EQ(view.link_count, rt.Links().CountLinks());
+  EXPECT_EQ(view.link_count, rt.CountLinks());
 }
 
 TEST(LinkStateViewTest, NothingIsPublishedUntilAHostAsks) {

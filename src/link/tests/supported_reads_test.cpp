@@ -1,6 +1,7 @@
 #include "amp/L3/ChannelPolicy.h"
 #include "amp/link/AmpGuest.h"
 #include "amp/link/AmpRuntime.h"
+#include "amp/link/RuntimeAccess.h"
 #include "support/mesh_test_harness.h"
 
 #include <gtest/gtest.h>
@@ -114,7 +115,7 @@ TEST(SupportedReadsTest, ASnapshotSaysTheLinksKeepaliveTier) {
   auto tier = [&] {
     const auto snap = rt.SnapshotOf(*link);
     EXPECT_TRUE(snap.has_value());
-    const auto* live = rt.Links().FindLink("b");
+    const auto* live = pp::amp::RuntimeAccess::Links(rt).FindLink("b");
     EXPECT_NE(live, nullptr);
     if (snap && live) {
       EXPECT_EQ(snap->keepalive_tier, live->GetKeepaliveTier()) << "the snapshot reads the link";

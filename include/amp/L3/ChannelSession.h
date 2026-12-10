@@ -1,11 +1,13 @@
 #pragma once
 
 #include "common/CodedFailure.h"
+#include "common/Error.h"
 
-#include "amp/L3/ChannelMux.h"
 #include "amp/L3/ChannelPolicy.h"
+#include "amp/L3/Types.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -14,11 +16,17 @@
 
 namespace pp::amp {
 
+class ChannelMux;
+struct ChannelSessionAccess;
+
 /**
  * Single-channel L3 pipe (io-thread affine) — AMP counterpart to DuplexFrameSession.
  *
+ * A host gets one bound: from AmpRuntime::BindChannel, or from a port (ProtocolPort's Serve and Open). Binding it to a
+ * mux is Amp's own plumbing (v8: private).
+ *
  * Ownership (repo OWNERSHIP.md; mesh A027): durable owner is the L4 parent slot;
- * prefer `std::shared_ptr` so Bind can pin across mux dispatch. Callbacks request
+ * prefer `std::shared_ptr` so a bound session is pinned across mux dispatch. Callbacks request
  * close; parent destroys / unbinds.
  */
 class ChannelSession : public std::enable_shared_from_this<ChannelSession> {
@@ -32,9 +40,6 @@ public:
 
   ChannelSession(const ChannelSession&) = delete;
   ChannelSession& operator=(const ChannelSession&) = delete;
-
-  void Bind(ChannelMux& mux, uint32_t channel_id, ChannelPolicy policy, FrameHandler on_frame,
-            ClosedCallback on_closed = {});
 
   /** Replace the DATA handler after Bind (e.g. circuit tunnel: JSON handshake → forward). */
   void SetFrameHandler(FrameHandler on_frame);
@@ -61,7 +66,7 @@ public:
   /**
    * Once a session is closed — Close, CloseQuiet, Reset, the peer's CLOSE / RESET, a read
    * timeout, the link dropping, a failed write — it drops its frame handler and closed callback
-   * (after delivering the closed notice) and forgets its mux (`Mux()` is null). Handlers commonly
+   * (after delivering the closed notice) and forgets its mux. Handlers commonly
    * capture the session itself; held past close, every such session stayed alive for the
    * process's lifetime. The mux may be gone by the time the session is destroyed.
    */
@@ -71,23 +76,27 @@ public:
   void Reset(uint32_t code = kChannelResetCodeDefault);
 
   /**
-   * Drop Bind callbacks + mux handlers (parent unbind — [A027]).
+   * Drop the bound callbacks + mux handlers (parent unbind — [A027]).
    * Safe during an on_frame_ callback when Bind holds a dispatch pin.
    * Prefer after CloseQuiet from the owning L4 slot helper.
    */
   void ReleaseHandlers();
 
+  uint32_t ChannelId() const { return channel_id_; }
+  bool IsClosed() const { return closed_; }
+
+private:
+  friend struct ChannelSessionAccess;
+
+  void Bind(ChannelMux& mux, uint32_t channel_id, ChannelPolicy policy, FrameHandler on_frame,
+            ClosedCallback on_closed = {});
   /**
    * Detach from a mux that is already gone or about to be destroyed (PeerLink drop).
    * Does not call into mux_ — only clears local state ([A027] / dangling mux safety).
    */
   void OrphanFromMux();
-
-  uint32_t ChannelId() const { return channel_id_; }
   ChannelMux* Mux() { return mux_; }
-  bool IsClosed() const { return closed_; }
 
-private:
   /** The payloads sent from inside a write, after it. */
   void SendReentrant();
   void FailOutbound(const Error& error);

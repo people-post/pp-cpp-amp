@@ -1,5 +1,6 @@
 #include "amp/link/PeerLink.h"
 
+#include "amp/L3/ChannelSessionAccess.h"
 #include "amp/link/CodedFailure.h"
 #include "amp/L3/Types.h"
 #include "amp/link/AmpAdpCarrier.h"
@@ -84,7 +85,7 @@ PeerLink::~PeerLink() {
   // Carrier is Bound to an outer Mux ([A024]). Orphan without touching mux_ — map destroy
   // order may have already freed that Mux (Windows SEH / SIGFPE on dead unordered_map).
   if (carrier_) {
-    carrier_->OrphanFromMux();
+    ChannelSessionAccess::OrphanFromMux(*carrier_);
     carrier_.reset();
   }
 }
@@ -348,8 +349,9 @@ void PeerLink::DeliverFrame(const std::span<const uint8_t> frame) {
 size_t PeerLink::CarrierMaxFrameBytes() const {
   // An inner packet must ride one DATA frame of the outer link whole (the hop's bridge forwards it as it is): a
   // frame larger than this would be fragmented twice, once by each mux.
-  const size_t outer =
-      carrier_ && carrier_->Mux() ? carrier_->Mux()->MaxFrameBytes() : ChannelMux::kDirectMaxFrameBytes;
+  const size_t outer = carrier_ && ChannelSessionAccess::Mux(*carrier_)
+                           ? ChannelSessionAccess::Mux(*carrier_)->MaxFrameBytes()
+                           : ChannelMux::kDirectMaxFrameBytes;
   const size_t wrapping =
       kChannelHeaderBytes + kCarrierLaneHeaderBytes + kCarrierSealedHeaderBytes + adp::kPacketTagBytes;
   return outer > wrapping ? outer - wrapping : 0; // 0: no budget (SetMaxFrameBytes refuses it)

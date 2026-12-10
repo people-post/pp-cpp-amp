@@ -11,7 +11,7 @@
 
 namespace pp::amp {
 
-/** Why PeerLinkManager removed a PeerLink (DropLink). */
+/** Why Amp dropped a link. */
 enum class LinkDropReason : uint8_t {
   Unknown = 0,
   /** ADP Connection closed (Close received or local close). */
@@ -129,7 +129,7 @@ inline const char* VersionLayerName(const VersionLayer layer) {
   return layer == VersionLayer::Msh ? "msh" : "wire";
 }
 
-/** A version mismatch, as a link found it (LinkEvent::version_mismatch, PeerLink::LastVersionMismatch). */
+/** A version mismatch, as a link found it (LinkEvent::version_mismatch). */
 struct VersionMismatchInfo {
   VersionLayer layer = VersionLayer::Wire;
   /** The version this side speaks. */
