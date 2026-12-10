@@ -217,5 +217,53 @@ TEST(HostApiTest, TrafficByClassCountsEveryLinksSends) {
   EXPECT_FALSE(h->runtime_a->TransferBudget(pp::amp::TrafficClass::Background).paused) << "no call, no live session";
 }
 
+// Ordering per channel (v9; pp-specs traffic-classes TC004): a lost packet of one channel no longer holds another
+// channel's messages back — they arrive while the lost one waits for its resend — and each channel keeps its order.
+TEST(HostApiTest, ALostPacketOnOneChannelDoesNotHoldAnotherBack) {
+  auto h = Harness();
+  std::vector<std::string> received;
+  std::vector<std::shared_ptr<pp::amp::ChannelSession>> served;
+  h->runtime_b->SetProtocolHandler(kProtocol, [&](LinkHandle link, const std::string&, uint32_t channel) {
+    auto reads_on = ControlJsonChannelPolicy();
+    reads_on.read_once = false; // a stream of messages, not one request
+    served.push_back(
+        h->runtime_b->BindChannel(link, channel, reads_on, [&, channel](pp::Roe<std::vector<uint8_t>> body) {
+          if (body) {
+            received.push_back(std::to_string(channel) + ":" + std::string(body->begin(), body->end()));
+          }
+          return true;
+        }));
+  });
+  ASSERT_EQ(Dial(*h).ok, std::optional<bool>(true));
+  const auto link = h->runtime_a->PublishedLinkByDialKey("b");
+  ASSERT_TRUE(link.has_value());
+  std::vector<std::shared_ptr<pp::amp::ChannelSession>> ours;
+  std::vector<uint32_t> ids;
+  for (int i = 0; i < 2; ++i) {
+    std::optional<uint32_t> channel;
+    h->runtime_a->OpenChannel("b", kProtocol, ControlJsonChannelPolicy(), [&](ChannelRoe r) { channel = r.value(); });
+    h->PumpUntil([&] { return channel && h->runtime_a->GetChannelState(*link, *channel) == ChannelState::Open; });
+    ASSERT_TRUE(channel.has_value());
+    ids.push_back(*channel);
+    ours.push_back(h->runtime_a->BindChannel(*link, *channel, ControlJsonChannelPolicy(),
+                                             [](pp::Roe<std::vector<uint8_t>>) { return true; }));
+  }
+  h->PumpUntil([&] { return served.size() == 2; });
+  const std::string first = std::to_string(ids[0]);
+  const std::string second = std::to_string(ids[1]);
+  h->io_a->DropNext(1); // the first channel's message is lost on the way
+  ASSERT_TRUE(ours[0]->Send(std::vector<uint8_t>{'1'}).isOk());
+  ASSERT_TRUE(ours[0]->Send(std::vector<uint8_t>{'2'}).isOk());
+  ASSERT_TRUE(ours[1]->Send(std::vector<uint8_t>{'x'}).isOk());
+  h->runtime_b->Drive(); // before any resend
+  EXPECT_EQ(received, (std::vector<std::string>{second + ":x"}))
+      << "the second channel's message did not wait for the first's lost one; its 2 waits for its 1";
+  for (int i = 0; i < 100 && received.size() < 3; ++i) {
+    h->clock->Advance(10); // the resend timer's turn
+    h->PumpBoth();
+  }
+  EXPECT_EQ(received, (std::vector<std::string>{second + ":x", first + ":1", first + ":2"}));
+}
+
 } // namespace
 } // namespace amp_test

@@ -90,6 +90,23 @@ After the link opens the packet, the parser dispatches on `frame_type` and enfor
 | **CLOSE** | Graceful; Reliable may drain |
 | **Session fail** | All channels on peer |
 
+### Order (v9)
+
+**Each channel keeps its own order; channels do not wait for each other** (pp-specs [traffic-classes](https://github.com/people-post/pp-specs/tree/main/programs/traffic-classes)
+TC004). A link hands its reliable packets up as they arrive (the handshake's plain packets excepted), so:
+
+- a reliable channel's DATA, FRAG and CLOSE are read in its `channel_seq` order — one that arrives early waits for the
+  ones before it; one already read is dropped;
+- a frame of a channel whose OPEN has not been read yet (or, on the opener's side, whose OPEN_ACK has not come back)
+  waits until it opens, and is dropped if the open is refused;
+- OPEN, OPEN_ACK and RESET are read at once; a RESET drops what its channel held;
+- what waits is bounded (1024 frames a channel, 8192 a link: more and the channel is reset as a bad message) and goes
+  after the reassembly timeout when its channel never opened.
+
+Messages on **different** channels of one link may arrive in another order than sent: a lost packet of one channel no
+longer holds the others back. Nothing changes on the wire: a sender of any version is read the same way, and a reader
+before v9 (in order across the link) is a case of the rule above.
+
 ### Failure propagation
 
 Matches [STACK.md § Failure propagation](../STACK.md#failure-propagation).

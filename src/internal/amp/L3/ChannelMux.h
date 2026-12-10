@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -280,6 +281,19 @@ private:
   void FlushQueued();
   void DropQueued(uint32_t channel_id);
   Roe<void> DispatchFrame(ChannelFrame frame);
+  /**
+   * Ordering per channel (v9; pp-specs traffic-classes TC004): the link hands reliable frames up as they arrive, so a
+   * channel's own (DATA, FRAG, CLOSE: its seq) are dispatched in its order and one that comes early is held; one for a
+   * channel not open yet (its OPEN not read, its OPEN-ACK not back) is held until it opens. OPEN, OPEN-ACK and RESET go
+   * at once (a RESET drops what is held).
+   */
+  Roe<void> AcceptFrame(ChannelFrame frame);
+  Roe<void> HoldFrame(ChannelFrame frame);
+  /** Dispatch what `channel_id` holds that is now in order. */
+  void DrainHeld(uint32_t channel_id);
+  void DropHeld(uint32_t channel_id);
+  /** Tick: what is held for a channel that never opened goes after the reassembly timeout. */
+  void ExpireHeld(int64_t now_ms);
   /** A frame type this release does not know: RESET its channel (code kResetCodeUnknownFrameType); channel 0's is dropped. */
   Roe<void> AnswerUnknownFrame(const ChannelFrame& frame);
   Roe<void> DeliverPayload(ChannelRecord& channel, std::vector<uint8_t> payload);
@@ -319,6 +333,20 @@ private:
   std::unordered_map<uint32_t, DataHandler> pending_handlers_;
   std::unordered_map<uint32_t, TerminalHandler> pending_terminal_handlers_;
   std::unordered_map<uint32_t, std::vector<uint8_t>> pending_open_data_;
+  /** Frames held for their channel's order or its opening, by channel and seq; since when the first waits. */
+  struct Held {
+    std::map<uint32_t, ChannelFrame> by_seq;
+    int64_t since_ms = 0;
+  };
+  std::unordered_map<uint32_t, Held> held_;
+  size_t held_total_ = 0;
+  /** A peer that makes us hold more is misbehaving (its window is 128 packets): the channel is reset. */
+  static constexpr size_t kMaxHeldPerChannel = 1024;
+  static constexpr size_t kMaxHeldTotal = 8192;
+  /** Channels that ended here lately: a frame of theirs that comes late is dropped, not held. */
+  std::deque<uint32_t> ended_recently_;
+  static constexpr size_t kEndedKept = 256;
+  void NoteEnded(uint32_t channel_id);
   std::unordered_map<std::string, InboundOpenHandler> protocol_handlers_;
   // Dual-open: initiator uses odd ids, responder even (see ChannelMux ctor).
   uint32_t next_dynamic_id_ = 1;

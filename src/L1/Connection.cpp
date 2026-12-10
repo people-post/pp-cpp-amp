@@ -679,8 +679,37 @@ void Connection::HandleAuthenticated(const WirePacket& pkt, const IpEndpoint& fr
       if (!fresh_data) {
         break;
       }
-      // The hold is capped to the reliable window (checked above): a forged
-      // out-of-order seq per packet cannot grow it without bound.
+      if (on_message_ && sealed) {
+        // The session's packets go up as they arrive (v9; pp-specs traffic-classes TC004): each channel keeps its own
+        // order above, so a lost packet of one channel no longer holds every other one back. Plain (handshake) packets
+        // still held go first, in order, and the in-order count moves past this one: none is left behind a gap.
+        if (!rx_rel_hold_.empty()) {
+          std::vector<std::pair<uint32_t, HeldReliable>> early(std::make_move_iterator(rx_rel_hold_.begin()),
+                                                               std::make_move_iterator(rx_rel_hold_.end()));
+          rx_rel_hold_.clear();
+          std::sort(early.begin(), early.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+          for (auto& [held_seq, held] : early) {
+            Message m;
+            m.assoc = id_;
+            m.seq = held_seq;
+            m.qos = QosClass::Reliable;
+            m.sealed = held.sealed;
+            m.payload = std::move(held.payload);
+            on_message_(m);
+          }
+        }
+        rx_rel_next_deliver_ = std::max(rx_rel_next_deliver_, pkt.seq + 1);
+        Message m;
+        m.assoc = id_;
+        m.seq = pkt.seq;
+        m.qos = QosClass::Reliable;
+        m.sealed = true;
+        m.payload = pkt.payload;
+        on_message_(m);
+        break;
+      }
+      // The handshake's plain packets keep their order (MSH reads its chunks in order). The hold is capped to the
+      // reliable window (checked above): a forged out-of-order seq per packet cannot grow it without bound.
       if (on_message_) {
         rx_rel_hold_[pkt.seq] = HeldReliable{sealed, pkt.payload};
         DeliverReliableInOrder();
