@@ -21,7 +21,7 @@
 // and the guest's — are safe off the lane and do not wait for its turn (pp-browser #816): published, they read the views; between
 // turns, the table, under a lock taken without a wait. Run under TSan, the first test is the race check.
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 using pp::amp::AmpGuest;
@@ -306,4 +306,4 @@ TEST(OffLaneReadsTest, NotPublishedAReadBetweenTurnsTakesNoWaitAndOneDuringATurn
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test

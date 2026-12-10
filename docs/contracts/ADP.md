@@ -1,12 +1,12 @@
 # ADP — Association Datagram Protocol
 
-> Moved from pp-browser `docs/contracts/ADP.md` at [3e407e3](https://github.com/people-post/pp-dude/blob/3e407e342320719794edd3025c0c7a632bb5f13a/docs/contracts/ADP.md) (pp-browser [CR025](https://github.com/people-post/pp-dude/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)). Links back into pp-browser point at its `main`.
+> Moved from pp-dude `docs/contracts/ADP.md` at [3e407e3](https://github.com/people-post/pp-dude/blob/3e407e342320719794edd3025c0c7a632bb5f13a/docs/contracts/ADP.md) (pp-dude [CR025](https://github.com/people-post/pp-dude/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)). Links back into pp-dude point at its `main`.
 
 **Status:** Wire v2 (pp-cpp-amp v4.0.0, [A029](../DECISIONS.md#a029--a-smaller-packet-one-sealed-header-derived-nonces-no-second-tag) H1). Normative wire for amp L1. A peer on wire v1 is refused (version byte); there is no bridge.
 
 **AMP stack (L2–L4):** [AMP-SESSION.md](AMP-SESSION.md), [AMP-CHANNEL.md](AMP-CHANNEL.md), [STACK.md](../STACK.md).
 
-**Design and history:** [DESIGN.md](../DESIGN.md) (L1), [DECISIONS.md](../DECISIONS.md); the app's adoption: pp-browser [projects/adp/](https://github.com/people-post/pp-dude/tree/main/projects/adp/)
+**Design and history:** [DESIGN.md](../DESIGN.md) (L1), [DECISIONS.md](../DECISIONS.md); the app's adoption: pp-dude [projects/adp/](https://github.com/people-post/pp-dude/tree/main/projects/adp/)
 
 ## Role
 
@@ -73,4 +73,4 @@ An mDNS announcement says its version too (TXT `wire=<N>` beside `peer=`); a bro
 
 ## I/O
 
-`DatagramIo` + `MemoryDatagramIo` (tests) + `OsUdpDatagramIo` (UDP sockets). No Asio dependency on `pp_amp_l1` (`pp_base_adp` in pp-browser before the extraction).
+`DatagramIo` + `MemoryDatagramIo` (tests) + `OsUdpDatagramIo` (UDP sockets). No Asio dependency on `pp_amp_l1` (`pp_base_adp` in pp-dude before the extraction).

@@ -13,7 +13,7 @@
 // Each link's connection stats as the lane publishes them (pp-browser #816, step 5b): a call's counters and hop health
 // are read after every task of its owner, with no io lock.
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 using pp::amp::kDefaultHousekeepingInterval;
@@ -127,4 +127,4 @@ TEST(LinkStatsViewTest, ReadingNeverWaitsForTheLaneAndFallsBackWhileNothingIsPub
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test

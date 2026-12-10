@@ -16,7 +16,7 @@
 // to the peer, or silently: a NAT rebind), and a channel closed by its mux with no session asked — what pp-cpp-mesh's
 // tests did through FindLink(...)->ConnectionOrNull()->Close() and Mux()->CloseChannel.
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 using pp::amp::ChannelEndReason;
@@ -162,4 +162,4 @@ TEST(LinkFaultsTest, AChannelClosedFromBelowEndsThePeersSession) {
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test

@@ -15,7 +15,7 @@
 // The runtime checks its own UDP socket (AmpRuntime::CheckSocket, v7.4): a probe to its own port, a reopen on that
 // port when nothing arrives, the links probed; a receive error starts a check by itself, now and then.
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 using pp::adp::IpEndpoint;
@@ -164,4 +164,4 @@ TEST(SocketCheckTest, ReceiveErrorsStartACheckByThemselvesNowAndThen) {
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test

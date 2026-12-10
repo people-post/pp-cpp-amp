@@ -1119,7 +1119,7 @@ TEST(MeshLinkTest, ScheduledDropHitsTheFailedLinkNotItsReplacement) {
   EXPECT_EQ(now->Id(), second.id);
 }
 
-// pp-browser COLD dual-NAT: circuit reach aborts the direct ADP dial to the target's PeerId and
+// pp-dude COLD dual-NAT: circuit reach aborts the direct ADP dial to the target's PeerId and
 // establishes the nested link under that same key (A024: both may exist). The aborted ADP link's
 // drop is still pending when the nested link takes the key: at Tick it must hit the ADP link — not
 // "whatever holds the key" — and must not take the key's index with it.
@@ -1800,7 +1800,7 @@ TEST(MeshLinkTest, LinkIsDroppedAtOnceWhenTheOsReportsThePeerUnreachable) {
 
 // A dial whose hello, queued in a corked round (AmpRuntime::Drive corks each), finds no route at the flush fails
 // its dial at the next walk: its waiter is told and its slot freed. Evicted without finishing, the dial leaked its
-// slot and its waiters; a few network changes later every dial was "too many concurrent dials" (pp-browser app lab
+// slot and its waiters; a few network changes later every dial was "too many concurrent dials" (pp-dude app lab
 // group_call_on_the_road, 2026-11-11).
 TEST(MeshLinkTest, ADialWhoseCorkedHelloFindsNoRouteFails) {
   ASSERT_GE(sodium_init(), 0);
@@ -1822,7 +1822,7 @@ TEST(MeshLinkTest, ADialWhoseCorkedHelloFindsNoRouteFails) {
 }
 
 // Product warms a peer before dialing it (chat foreground); the tier must not be lost.
-// pp-browser B39: product drops a link it knows is stale; both ends evict it, reason "requested".
+// pp-dude B39: product drops a link it knows is stale; both ends evict it, reason "requested".
 TEST(MeshLinkTest, RequestDropLinkEvictsBothEnds) {
   ASSERT_GE(sodium_init(), 0);
   auto fixture = MeshLinkFixture::Create();
@@ -2062,7 +2062,7 @@ TEST(MeshLinkTest, InboundHandlerBindsOnTheLinkItsChannelCameIn) {
 }
 
 // BurstDial leaves amp:burst:* records in the DialBook; inbound adopt must not take them as the new
-// link's alias (pp-browser dogfood 2026-09-24: an aborted punch key named a relay carrier link).
+// link's alias (pp-dude dogfood 2026-09-24: an aborted punch key named a relay carrier link).
 TEST(MeshLinkTest, InboundAdoptSkipsEphemeralBurstAlias) {
   ASSERT_GE(sodium_init(), 0);
   auto fixture = MeshLinkFixture::Create();
@@ -2327,7 +2327,7 @@ TEST(MeshLinkTest, VerifyLinkKeepsALinkThatAnswers) {
 
 TEST(AmpRuntimeTest, PumpDrivesAssociationRoundTrip) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = pbr::test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created));
   auto harness = std::move(*created);
 
@@ -2350,10 +2350,10 @@ TEST(AmpRuntimeTest, PumpDrivesAssociationRoundTrip) {
 
 // Stopping a runtime is a goodbye, not a silence: the peer drops our link without waiting it out.
 // The walks (io ticks, the link and connection sweeps) run on the housekeeping cadence, not every round: a walk
-// per round cost a busy node its links times its datagram rate (pp-browser STRESS_LAB, 2026-11-07). 0: every round.
+// per round cost a busy node its links times its datagram rate (pp-dude STRESS_LAB, 2026-11-07). 0: every round.
 TEST(AmpRuntimeTest, HousekeepingRunsOnItsCadenceNotEveryRound) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = pbr::test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created));
   auto harness = std::move(*created);
   int ticks = 0;
@@ -2374,11 +2374,11 @@ TEST(AmpRuntimeTest, HousekeepingRunsOnItsCadenceNotEveryRound) {
 }
 
 // A Connected link whose connection closed is gone after one round, not at the next housekeeping walk (50 ms): a dial
-// in between took the dead link and failed with "send on closed connection" (pp-browser
+// in between took the dead link and failed with "send on closed connection" (pp-dude
 // CallMediaLegCoordinatorTest.RedialAfterPeerSilentlyDroppedLink).
 TEST(AmpRuntimeTest, AClosedConnectionsLinkGoesAtOnce) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = pbr::test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created));
   auto harness = std::move(*created);
   ASSERT_TRUE(static_cast<bool>(harness->mgr_a().RegisterEndpoint("b", harness->ma_b)));
@@ -2399,7 +2399,7 @@ TEST(AmpRuntimeTest, AClosedConnectionsLinkGoesAtOnce) {
 
 TEST(AmpRuntimeTest, StopClosesEveryLinkAndThePeerEvicts) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = pbr::test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created));
   auto harness = std::move(*created);
   ASSERT_TRUE(static_cast<bool>(harness->mgr_a().RegisterEndpoint("b", harness->ma_b)));
@@ -2421,11 +2421,11 @@ TEST(AmpRuntimeTest, StopClosesEveryLinkAndThePeerEvicts) {
 
 TEST(MeshLinkTest, InboundLinkRekeysToRegisteredAlias) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = pbr::test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created));
   auto harness = std::move(*created);
 
-  pbr::test::AmpMeshHarness& h = *harness;
+  amp_test::AmpMeshHarness& h = *harness;
 
   ASSERT_TRUE(static_cast<bool>(h.mgr_a().RegisterEndpoint("b", h.ma_b)));
   ASSERT_TRUE(static_cast<bool>(h.mgr_b().RegisterEndpoint("a", h.ma_a)));
@@ -2450,10 +2450,10 @@ TEST(MeshLinkTest, InboundLinkRekeysToRegisteredAlias) {
 
 TEST(MeshLinkTest, CapabilityExchangeAfterAssociation) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = pbr::test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created));
   auto harness = std::move(*created);
-  pbr::test::AmpMeshHarness& h = *harness;
+  amp_test::AmpMeshHarness& h = *harness;
 
   h.mgr_a().SetLocalListenMultiaddrs({h.ma_a});
   h.mgr_a().SetAdvertisedProtocols({"/test/chat/1.0.0", "/test/circuit-relay/1.0.0"});
@@ -2512,10 +2512,10 @@ TEST(MeshLinkTest, CapabilityExchangeAfterAssociation) {
 // reads it by PeerId while the link is up.
 TEST(MeshLinkTest, EachSideLearnsTheOthersVersionAndFeaturesOverChannelZero) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = pbr::test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created));
   auto harness = std::move(*created);
-  pbr::test::AmpMeshHarness& h = *harness;
+  amp_test::AmpMeshHarness& h = *harness;
   h.mgr_a().SetAdvertisedNodeInfo("4.1.0", {"hop_data_lane"});
   h.mgr_b().SetAdvertisedNodeInfo("4.2.0", {});
 
@@ -2542,9 +2542,9 @@ TEST(MeshLinkTest, EachSideLearnsTheOthersVersionAndFeaturesOverChannelZero) {
 // allows; the rest of the capability (PeerId, protocols) goes to everyone.
 TEST(MeshLinkTest, CapabilityOmitsListenAddrsForPeersTheDisclosurePolicyRefuses) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = pbr::test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created));
-  pbr::test::AmpMeshHarness& h = **created;
+  amp_test::AmpMeshHarness& h = **created;
   h.mgr_a().SetLocalListenMultiaddrs({h.ma_a});
   h.mgr_b().SetLocalListenMultiaddrs({h.ma_b});
   h.mgr_a().SetAdvertisedProtocols({"/test/chat/1.0.0"});
@@ -2580,10 +2580,10 @@ TEST(MeshLinkTest, CapabilityOmitsListenAddrsForPeersTheDisclosurePolicyRefuses)
 
 TEST(MeshLinkTest, CapabilityIngestEnablesPeerIdDial) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = pbr::test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created));
   auto harness = std::move(*created);
-  pbr::test::AmpMeshHarness& h = *harness;
+  amp_test::AmpMeshHarness& h = *harness;
 
   // Only A knows how to dial B initially; B learns A's listen addr from ch0.
   h.mgr_a().SetLocalListenMultiaddrs({h.ma_a});
@@ -2627,7 +2627,7 @@ TEST(MeshLinkTest, CapabilityIngestEnablesPeerIdDial) {
 // A026's glare rule (the higher PeerId keeps its outbound link) settles two links set up at once, both alive. A
 // silent existing link is no glare: the peer that dialed again lost it (restarted, a new socket), and its new session
 // wins. The stale outbound link once kept a restarted caller's every redial out until its liveness window ended, so
-// the call could not connect (pp-browser app lab caller_restarts_mid_call, 2026-11-11).
+// the call could not connect (pp-dude app lab caller_restarts_mid_call, 2026-11-11).
 TEST(DualDialElectorTest, GlareKeepsTheHigherPeersOutboundLinkButASilentLinkLoses) {
   using Facts = DualDialElector::Facts;
   const auto wins = [](const bool existing_out, const bool candidate_out, const bool above, const bool silent) {
@@ -2658,10 +2658,10 @@ TEST(DualDialElectorTest, GlareKeepsTheHigherPeersOutboundLinkButASilentLinkLose
 
 TEST(MeshLinkTest, DualDialElectsOneConnectedLinkPerPeerId) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = pbr::test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created));
   auto harness = std::move(*created);
-  pbr::test::AmpMeshHarness& h = *harness;
+  amp_test::AmpMeshHarness& h = *harness;
 
   // Both peers accept so simultaneous A↔B dials can complete.
   h.ep_a->SetAcceptEnabled(true);
@@ -2745,19 +2745,19 @@ TEST(AmpStackTest, CreateAndAssociateViaStacks) {
   bob.ml_dsa_secret_key = std::move(bob_keys->secret_key);
   bob.ml_dsa_public_key = std::move(bob_keys->public_key);
 
-  auto peer_a = pbr::test::DeriveTestPeerId(alice.ml_dsa_public_key);
-  auto peer_b = pbr::test::DeriveTestPeerId(bob.ml_dsa_public_key);
+  auto peer_a = amp_test::DeriveTestPeerId(alice.ml_dsa_public_key);
+  auto peer_b = amp_test::DeriveTestPeerId(bob.ml_dsa_public_key);
   ASSERT_TRUE(static_cast<bool>(peer_a));
   ASSERT_TRUE(static_cast<bool>(peer_b));
 
   AmpStack::Config cfg_a;
   cfg_a.identity = alice;
   cfg_a.local_peer_id = *peer_a;
-  cfg_a.link_config = pbr::test::AmpMeshTestLinkConfig();
+  cfg_a.link_config = amp_test::AmpMeshTestLinkConfig();
   AmpStack::Config cfg_b;
   cfg_b.identity = bob;
   cfg_b.local_peer_id = *peer_b;
-  cfg_b.link_config = pbr::test::AmpMeshTestLinkConfig();
+  cfg_b.link_config = amp_test::AmpMeshTestLinkConfig();
 
   auto stack_a = AmpStack::Create(io_a, clock, cfg_a);
   auto stack_b = AmpStack::Create(io_b, clock, cfg_b);
@@ -3165,7 +3165,7 @@ TEST(MeshLinkTest, ACandidateThatAnswersKeepsTheFullDialBudget) {
 
 TEST(AmpRuntimeDriveTest, PostDeferredRunsAfterWorkLane) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = pbr::test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
   auto harness = std::move(*created);
 
@@ -3184,7 +3184,7 @@ TEST(AmpRuntimeDriveTest, PostDeferredRunsAfterWorkLane) {
 
 TEST(AmpRuntimeDriveTest, NestedDriveIsRefused) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = pbr::test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
   auto harness = std::move(*created);
 
@@ -3205,7 +3205,7 @@ TEST(AmpRuntimeDriveTest, NestedDriveIsRefused) {
 
 TEST(AmpRuntimeDriveTest, PostAfterFiresOnAmpClock) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = pbr::test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
   auto harness = std::move(*created);
 
@@ -3223,7 +3223,7 @@ TEST(AmpRuntimeDriveTest, PostAfterFiresOnAmpClock) {
 
 TEST(AmpRuntimeDriveTest, BurstDialBlackholeExpiresOnAmpClock) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = pbr::test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
   auto harness = std::move(*created);
 
@@ -3248,7 +3248,7 @@ TEST(AmpRuntimeDriveTest, BurstDialBlackholeExpiresOnAmpClock) {
 // registered (dial-back probes, punch targets, bridge targets — one per distinct peer).
 TEST(AmpRuntimeDriveTest, UnregisterEndpointForgetsTheKey) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = pbr::test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
   auto harness = std::move(*created);
   ASSERT_TRUE(static_cast<bool>(harness->runtime_a->RegisterEndpoint("probe:1", harness->ma_b)));
@@ -3260,7 +3260,7 @@ TEST(AmpRuntimeDriveTest, UnregisterEndpointForgetsTheKey) {
 
 TEST(AmpRuntimeDriveTest, BurstDialConnectsPeer) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = pbr::test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
   auto harness = std::move(*created);
 
@@ -3287,7 +3287,7 @@ TEST(AmpRuntimeDriveTest, BurstDialConnectsPeer) {
 
 TEST(AmpRuntimeDriveTest, IsConnectedToPeerIdIgnoresCarrierOnly) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = pbr::test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpMeshHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
   auto harness = std::move(*created);
 
@@ -3475,7 +3475,7 @@ TEST(MeshLinkTest, ADialThatMissesEveryCandidateReportsDialFailedOnce) {
 
 } // namespace pp::amp
 
-// Release compatibility (pp-browser projects/release-compatibility, T9 / U4 / U5 / U6): readers tolerate what a
+// Release compatibility (pp-dude projects/release-compatibility, T9 / U4 / U5 / U6): readers tolerate what a
 // later release sends, refusals say why, and a version mismatch says who must update. Every change is additive on
 // the wire: each test below also runs against what a v6.0.0 node sends or reads.
 namespace pp::amp {

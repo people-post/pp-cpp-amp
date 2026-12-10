@@ -1,6 +1,6 @@
 #include "support/amp_integration_harness.h"
 
-namespace pbr::test {
+namespace amp_test {
 
 pp::Roe<std::unique_ptr<AmpIntegrationHarness>> MakeAmpIntegrationHarness(
     std::optional<pp::amp::PeerLinkConfig> link_config) {
@@ -11,4 +11,4 @@ pp::Roe<std::unique_ptr<AmpIntegrationHarness>> MakeAmpIntegrationHarness(
   return harness;
 }
 
-} // namespace pbr::test
+} // namespace amp_test

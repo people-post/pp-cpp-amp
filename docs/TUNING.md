@@ -24,7 +24,7 @@ SRTT + 4 × RTTVAR, `kRtoGranularityMs` at least), never sooner than `rtx_interv
 resend of the same packet waits twice as long as the one before, up to `kMaxRtoMs` (2 s).
 `ConnectionStats` carries `srtt_ms` and `rttvar_ms`. A fixed 50 ms on a 200 ms phone path resent
 every packet about four times; the copies filled the uplink and real traffic stopped getting
-through (pp-browser app lab `group_call_on_the_road`).
+through (pp-dude app lab `group_call_on_the_road`).
 
 A new packet starts from the most any resend has backed off since the last clean round trip (RFC
 6298 §5.7), and a packet acked without a resend clears it. Before that, each new packet started

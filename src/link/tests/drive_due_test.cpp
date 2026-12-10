@@ -19,7 +19,7 @@
 // another thread makes on the lane wakes it when it is due sooner (STACK.md § Drive; pp-browser #596: an idle phone's
 // pump woke 200 times a second for nothing).
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 using pp::amp::AmpRuntime;
@@ -452,4 +452,4 @@ TEST(DriveDueTest, StopDropsOffLanePostsAndADestructorThatPostsIsSafe) {
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test

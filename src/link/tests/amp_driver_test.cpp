@@ -12,7 +12,7 @@
 
 // AmpDriver (docs/HOST_API.md, "One driver"): a runtime's one driver as a thread, as pp-cpp-mesh's pump was.
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 using namespace std::chrono_literals;
@@ -80,4 +80,4 @@ TEST(AmpDriverTest, StartAndStopAreIdempotent) {
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test

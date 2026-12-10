@@ -61,7 +61,7 @@ public:
   void WakeIdleWait() { io_->WakeWaiter(); }
   /**
    * Resends: ticks the connections with reliable packets in flight (NoteResendPending), not every connection — a
-   * walk over every association each round was a busy node's largest cost (pp-browser STRESS_LAB, 2026-11-07).
+   * walk over every association each round was a busy node's largest cost (pp-dude STRESS_LAB, 2026-11-07).
    */
   void Tick();
   /** `id` has a reliable packet in flight, to resend at `due_ms` (Amp clock): Tick looks at it until none is left. */

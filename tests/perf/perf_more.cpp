@@ -28,7 +28,7 @@
 namespace pp::amp::perf {
 namespace {
 
-using HarnessSide = pbr::test::HarnessSide;
+using HarnessSide = amp_test::HarnessSide;
 
 pp::adp::PeerKey L1Key(const uint8_t fill = 0x55) {
   pp::adp::PeerKey k;
@@ -292,7 +292,7 @@ bool RunE1(const int warmup, const int iters) {
   samples.reserve(static_cast<size_t>(case_iters));
 
   for (int i = 0; i < case_warmup + case_iters; ++i) {
-    auto created = pbr::test::MakeAmpIntegrationHarness();
+    auto created = amp_test::MakeAmpIntegrationHarness();
     if (!created || !(*created)->Associate()) {
       std::fprintf(stderr, "E1 Associate failed\n");
       return false;
@@ -369,7 +369,7 @@ bool RunE2(const int warmup, const int iters) {
   samples.reserve(static_cast<size_t>(case_iters));
 
   for (int i = 0; i < case_warmup + case_iters; ++i) {
-    auto created = pbr::test::MakeAmpIntegrationHarness();
+    auto created = amp_test::MakeAmpIntegrationHarness();
     if (!created || !(*created)->Associate()) {
       std::fprintf(stderr, "E2 Associate failed\n");
       return false;
@@ -446,7 +446,7 @@ bool RunE3(const int warmup, const int iters) {
   samples.reserve(static_cast<size_t>(case_iters));
 
   for (int i = 0; i < case_warmup + case_iters; ++i) {
-    auto created = pbr::test::MakeAmpIntegrationHarness();
+    auto created = amp_test::MakeAmpIntegrationHarness();
     if (!created || !(*created)->Associate()) {
       std::fprintf(stderr, "E3 Associate failed\n");
       return false;
@@ -545,11 +545,11 @@ bool RunD1Multi(const int warmup, const int drive_iters) {
     pp::amp::MshIdentity hub_id;
     hub_id.ml_dsa_secret_key = std::move(hub_keys->secret_key);
     hub_id.ml_dsa_public_key = std::move(hub_keys->public_key);
-    auto hub_peer = pbr::test::DeriveTestPeerId(hub_id.ml_dsa_public_key);
+    auto hub_peer = amp_test::DeriveTestPeerId(hub_id.ml_dsa_public_key);
     if (!hub_peer) {
       return false;
     }
-    auto cfg = pbr::test::AmpMeshTestLinkConfig();
+    auto cfg = amp_test::AmpMeshTestLinkConfig();
     cfg.max_links = 48;
     auto hub_stack = pp::amp::perf::MakePerfStack(hub_io, clock, hub_id, *hub_peer, cfg);
     if (!hub_stack) {
@@ -584,7 +584,7 @@ bool RunD1Multi(const int warmup, const int drive_iters) {
       pp::amp::MshIdentity id;
       id.ml_dsa_secret_key = std::move(keys->secret_key);
       id.ml_dsa_public_key = std::move(keys->public_key);
-      auto peer = pbr::test::DeriveTestPeerId(id.ml_dsa_public_key);
+      auto peer = amp_test::DeriveTestPeerId(id.ml_dsa_public_key);
       if (!peer) {
         return false;
       }
@@ -832,11 +832,11 @@ bool RunD2(const int warmup, const int iters) {
     pp::amp::MshIdentity hub_id;
     hub_id.ml_dsa_secret_key = std::move(hub_keys->secret_key);
     hub_id.ml_dsa_public_key = std::move(hub_keys->public_key);
-    auto hub_peer = pbr::test::DeriveTestPeerId(hub_id.ml_dsa_public_key);
+    auto hub_peer = amp_test::DeriveTestPeerId(hub_id.ml_dsa_public_key);
     if (!hub_peer) {
       return false;
     }
-    auto cfg = pbr::test::AmpMeshTestLinkConfig();
+    auto cfg = amp_test::AmpMeshTestLinkConfig();
     cfg.max_links = 48;
     auto hub_stack = pp::amp::perf::MakePerfStack(hub_io, clock, hub_id, *hub_peer, cfg);
     if (!hub_stack) {
@@ -879,7 +879,7 @@ bool RunD2(const int warmup, const int iters) {
       pp::amp::MshIdentity id;
       id.ml_dsa_secret_key = std::move(keys->secret_key);
       id.ml_dsa_public_key = std::move(keys->public_key);
-      auto peer = pbr::test::DeriveTestPeerId(id.ml_dsa_public_key);
+      auto peer = amp_test::DeriveTestPeerId(id.ml_dsa_public_key);
       if (!peer) {
         return false;
       }
@@ -998,21 +998,21 @@ bool RunF(const int warmup, const int iters) {
   std::vector<double> samples;
 
   for (int i = 0; i < case_warmup + case_iters; ++i) {
-    auto created = pbr::test::MakeAmpIntegrationHarness();
+    auto created = amp_test::MakeAmpIntegrationHarness();
     if (!created || !(*created)->Associate()) {
       std::fprintf(stderr, "F Associate failed\n");
       return false;
     }
     auto& h = **created;
     const auto ch =
-        h.OpenChannel(pbr::test::HarnessSide::A, "b", "/test/chat/1.0.0", pp::amp::ControlJsonChannelPolicy());
+        h.OpenChannel(amp_test::HarnessSide::A, "b", "/test/chat/1.0.0", pp::amp::ControlJsonChannelPolicy());
     if (!ch) {
       return false;
     }
     const auto t0 = std::chrono::steady_clock::now();
     size_t injected = 0;
     for (uint32_t n = 0; n < kFlood; ++n) {
-      if (h.InjectSealedGarbage(pbr::test::HarnessSide::A, "b", *ch, n + 1000)) {
+      if (h.InjectSealedGarbage(amp_test::HarnessSide::A, "b", *ch, n + 1000)) {
         ++injected;
       }
       // Reliable window is 16 — pump so ACKs drain outstanding garbage frames.

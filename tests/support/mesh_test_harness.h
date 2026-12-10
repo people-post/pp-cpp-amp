@@ -14,7 +14,7 @@
 #include <memory>
 #include <string>
 
-namespace pbr::test {
+namespace amp_test {
 
 /**
  * Two-peer MemoryDatagramIo harness for AMP L4 protocol tests: two nodes made as a host makes them (AmpStack::Create on
@@ -55,4 +55,4 @@ struct AmpMeshHarness {
   void PumpUntil(const std::function<bool()>& done, size_t max_rounds = 500);
 };
 
-} // namespace pbr::test
+} // namespace amp_test

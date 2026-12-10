@@ -19,7 +19,7 @@
 // Amp's port (docs/HOST_API.md § Step 3e): a protocol on a link — serve it, open it, warm a peer — from AmpRuntime
 // alone. The mesh's port is the same shape for a protocol to a peer.
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 using namespace std::chrono_literals;
@@ -397,9 +397,9 @@ TEST(ProtocolPortTest, EveryDialReasonHasAPortCode) {
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 // A port with a policy per class (v7.7; pp-dude CR031 step 8): a call's control and media on one protocol id. B binds
@@ -484,4 +484,4 @@ TEST(ProtocolPortTest, APortNamesEachClassOnce) {
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test

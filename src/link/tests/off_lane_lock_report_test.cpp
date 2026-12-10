@@ -14,7 +14,7 @@
 // The off-lane report (pp-browser #816, step 5): a host is told each time a thread that drives no lane takes the io
 // lock outside a setup call, with WithIoLock's caller, so it can see what still waits for the lane's turn.
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 using pp::amp::IoLaneMutex;
@@ -113,4 +113,4 @@ TEST(OffLaneLockReportTest, NoReporterNothingIsTold) {
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test

@@ -329,7 +329,7 @@ TEST(ChannelSessionTest, ReadOnceClosesAfterFirstFrame) {
 
 // A session's handlers often capture the session itself (a holder the handler reads). Once it
 // closes, by whatever route, it drops them — otherwise session -> handler -> session kept every
-// such session alive for the process's lifetime (pp-browser servers leaked one per request).
+// such session alive for the process's lifetime (pp-dude servers leaked one per request).
 TEST(ChannelSessionTest, ClosedSessionDropsHandlersThatOwnIt) {
   enum class Route { LocalClose, CloseQuiet, LocalReset, PeerClose, PeerReset, ReadOnce };
   for (const Route route :

@@ -20,7 +20,7 @@ namespace pp::amp {
 class AmpRuntime;
 } // namespace pp::amp
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 using namespace std::chrono_literals;
@@ -257,4 +257,4 @@ TEST(HostApiVerbsTest, ABoundChannelsPolicyChanges) {
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test

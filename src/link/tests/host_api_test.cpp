@@ -14,7 +14,7 @@
 // The host API's return values (docs/HOST_API.md, step 3b): what a host used to reach through Links(), WithLiveLink,
 // FindLink, Mux() and GetEndpoint(), asked of AmpRuntime alone. Every test here uses AmpRuntime and nothing below it.
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 using pp::amp::ChannelRoe;
@@ -202,4 +202,4 @@ TEST(HostApiTest, DatagramStatsAreTheSocketsOwnCounters) {
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test

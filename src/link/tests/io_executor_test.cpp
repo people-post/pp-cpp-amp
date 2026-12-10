@@ -14,8 +14,8 @@ using namespace std::chrono_literals;
 
 namespace {
 
-std::unique_ptr<pbr::test::AmpMeshHarness> harness() {
-  auto created = pbr::test::AmpMeshHarness::Create();
+std::unique_ptr<amp_test::AmpMeshHarness> harness() {
+  auto created = amp_test::AmpMeshHarness::Create();
   EXPECT_TRUE(created.isOk());
   return std::move(created.value());
 }

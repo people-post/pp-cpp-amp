@@ -20,7 +20,7 @@
 // The host API's coded results (docs/HOST_API.md, step 3c): a host switches on a code for a channel's open, a send and
 // a burst dial, instead of reading a bool or matching text. Asked of AmpRuntime and ChannelSession alone.
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 using namespace std::chrono_literals;
@@ -213,4 +213,4 @@ TEST(HostApiResultsTest, ABurstDialNobodyAnswersSaysDialTimeoutWhenTheWindowEnds
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test

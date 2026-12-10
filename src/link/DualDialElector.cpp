@@ -4,7 +4,7 @@ namespace pp::amp {
 
 bool DualDialElector::CandidateWins(const Facts& facts) {
   // A silent existing link lost its peer: a stale outbound link kept every redial of a restarted peer out until its
-  // liveness window ended (pp-browser app lab caller_restarts_mid_call, 2026-11-11).
+  // liveness window ended (pp-dude app lab caller_restarts_mid_call, 2026-11-11).
   if (facts.existing_silent) {
     return true;
   }

@@ -2,11 +2,11 @@
 
 Amp's big picture and layer map: the four layers and the objects they hold, how failures travel, one association per peer, QoS, security, the capability channel, fragmentation, circuits, addressing; then the entry points an embedder uses and the lifetimes it can rely on. Normative detail: [ADP](contracts/ADP.md) (L1), [AMP-SESSION](contracts/AMP-SESSION.md) (L2), [AMP-CHANNEL](contracts/AMP-CHANNEL.md) (L3); why: [DECISIONS.md](DECISIONS.md).
 
-> The big picture (§ Names to § Non-goals, and § Related docs) moved from pp-browser `projects/adp/STACK.md` at [3e407e3](https://github.com/people-post/pp-dude/blob/3e407e342320719794edd3025c0c7a632bb5f13a/projects/adp/STACK.md) (pp-browser [CR025](https://github.com/people-post/pp-dude/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)) and is merged here with this file's layer map and product entry. It is the stack as designed in D0 (2026-08-30); *Since D0* / *Now* notes say where it has changed since. Links back into pp-browser point at its `main`.
+> The big picture (§ Names to § Non-goals, and § Related docs) moved from pp-dude `projects/adp/STACK.md` at [3e407e3](https://github.com/people-post/pp-dude/blob/3e407e342320719794edd3025c0c7a632bb5f13a/projects/adp/STACK.md) (pp-dude [CR025](https://github.com/people-post/pp-dude/blob/main/projects/capability-repos/DECISIONS.md#cr025--documentation-lives-with-what-it-describes-pp-specs-public-holds-shared-contracts-vectors-and-cross-repo-programs)) and is merged here with this file's layer map and product entry. It is the stack as designed in D0 (2026-08-30); *Since D0* / *Now* notes say where it has changed since. Links back into pp-dude point at its `main`.
 
 **Status:** Foundation spec (2026-08-30)  
 **Owner:** Hongwei + agents  
-**Related:** [ADP.md](contracts/ADP.md) (L1), [AMP-SESSION.md](contracts/AMP-SESSION.md) (L2), [AMP-CHANNEL.md](contracts/AMP-CHANNEL.md) (L3), [L4_PROTOCOL_KINDS.md](https://github.com/people-post/pp-dude/blob/main/docs/contracts/L4_PROTOCOL_KINDS.md) (L4 kinds / [A028](https://github.com/people-post/pp-dude/blob/main/projects/adp/DECISIONS.md#a028--l4-protocol-kinds--seven-conversation-shapes)), [DECISIONS.md](DECISIONS.md) (the transport's; the app's stay in pp-browser)
+**Related:** [ADP.md](contracts/ADP.md) (L1), [AMP-SESSION.md](contracts/AMP-SESSION.md) (L2), [AMP-CHANNEL.md](contracts/AMP-CHANNEL.md) (L3), [L4_PROTOCOL_KINDS.md](https://github.com/people-post/pp-dude/blob/main/docs/contracts/L4_PROTOCOL_KINDS.md) (L4 kinds / [A028](https://github.com/people-post/pp-dude/blob/main/projects/adp/DECISIONS.md#a028--l4-protocol-kinds--seven-conversation-shapes)), [DECISIONS.md](DECISIONS.md) (the transport's; the app's stay in pp-dude)
 
 ## Names
 
@@ -81,7 +81,7 @@ wire v1 are refused. Design: [A029](DECISIONS.md#a029--a-smaller-packet-one-seal
 
 ### Release compatibility: readers tolerate, refusals say why
 
-Additive on the wire in both directions with v6.0.0 (pp-browser `projects/release-compatibility/INVENTORY.md`
+Additive on the wire in both directions with v6.0.0 (pp-dude `projects/release-compatibility/INVENTORY.md`
 T9, U4, U5, U6); no version byte changed.
 
 - **L3 frames (T9).** OPEN, OpenAck, CLOSE and RESET ignore bytes past the fields they know (new fields append). A
@@ -275,7 +275,7 @@ supported, internal or testing: [HOST_API](HOST_API.md). Its entry points:
   keeps the name with `KeepTaskName`), else its type as C++ names it (a lambda's names the function
   it was written in). Unset, nothing is timed. *Nobody waits for the
   lane where the host forbids it*: `IoLaneMutex::SetLockProbe(forbidden, report)` (process-wide) asks
-  `forbidden()` at every lock and calls `report()` first when it says yes; pp-browser forbids the
+  `forbidden()` at every lock and calls `report()` first when it says yes; pp-dude forbids the
   lock inside SDL's event watches, where waiting for it deadlocks against the lane posting to the UI. And
   `IoLaneMutex::SetOffLaneReporter(report)` (process-wide, off by default) tells a host each lock a
   thread that drives no lane takes outside a setup call: the waits for the lane's turn that are
@@ -414,7 +414,7 @@ L3 channel objects are **pump/control affine** (same rule as former io-thread af
 
 ## Code layout (planned)
 
-*History:* the layout planned in pp-browser before the extraction. This repo's: [README § Layout](../README.md#layout).
+*History:* the layout planned in pp-dude before the extraction. This repo's: [README § Layout](../README.md#layout).
 
 ```text
 src/lib/amp/L1/          → L1 (exists; no libp2p)
@@ -427,7 +427,7 @@ Acyclic: `crypto` → `adp` → `mesh` → `p2p` → `people`. `mesh` must not l
 
 ## Transition
 
-*History:* pp-browser's move onto Amp, done (its D9 and D10, [PHASES](https://github.com/people-post/pp-dude/blob/main/projects/adp/PHASES.md)).
+*History:* pp-dude's move onto Amp, done (its D9 and D10, [PHASES](https://github.com/people-post/pp-dude/blob/main/projects/adp/PHASES.md)).
 
 | Phase | Milestone |
 |-------|-----------|
@@ -455,7 +455,7 @@ See [OWNERSHIP.md](OWNERSHIP.md). Keepalive: [KEEPALIVE.md](KEEPALIVE.md). Fault
 | [DESIGN.md](DESIGN.md) | L1 detail |
 | [AMP-SESSION.md](contracts/AMP-SESSION.md) | L2 normative |
 | [AMP-CHANNEL.md](contracts/AMP-CHANNEL.md) | L3 normative |
-| [PHASES.md](https://github.com/people-post/pp-dude/blob/main/projects/adp/PHASES.md) | Implementation checklist (pp-browser's D0–D10, done) |
+| [PHASES.md](https://github.com/people-post/pp-dude/blob/main/projects/adp/PHASES.md) | Implementation checklist (pp-dude's D0–D10, done) |
 | [LIBP2P_STREAMS.md](https://github.com/people-post/pp-dude/blob/main/docs/architecture/LIBP2P_STREAMS.md) | **Legacy** stream stack (until Phase C) |
 | [OWNERSHIP.md](OWNERSHIP.md) | What Amp owns, and what is the embedder's L4 |
 | [DECISIONS.md](DECISIONS.md) | Why the stack is as it is |

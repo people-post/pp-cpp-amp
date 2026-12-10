@@ -19,7 +19,7 @@ namespace pp::amp {
  *
  * A tick that says more is waiting (its drain used the whole budget) is followed by the next at once; only an idle
  * one waits. A fixed wait after every tick capped what a node could take in — the kernel dropped the rest of a busy
- * socket's datagrams while the pump slept (pp-browser stress lab, 2026-11-06). An idle pump waits until the tick's
+ * socket's datagrams while the pump slept (pp-dude stress lab, 2026-11-06). An idle pump waits until the tick's
  * next deadline (Turn::next_due — timers, resends, the walks; at most `max_wait`), a datagram (SetIdleWait: the
  * socket's readiness) or a Wake (work another thread put on the lane). It waited 5 ms at a time before: an idle
  * phone woke 200 times a second for nothing (pp-browser #596).

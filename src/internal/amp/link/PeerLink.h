@@ -31,7 +31,7 @@ class PeerLink;
 /**
  * Host ports PeerLink needs — owned by the consumer (PeerLink), installed by the
  * composition root (PeerLinkManager). Speaks link needs, not manager types.
- * Same idea as pp-browser COMPOSITION_VOCABULARY: lower peer must not `#include` higher.
+ * Same idea as pp-dude COMPOSITION_VOCABULARY: lower peer must not `#include` higher.
  */
 struct PeerLinkHostPorts {
   /** Wall/clock for handshake start and mux timers. */

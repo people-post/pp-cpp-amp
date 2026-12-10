@@ -305,7 +305,7 @@ public:
    * A gate on new inbound associations, asked before any handshake work (the MSH signature and its checks): when it
    * says no, the newcomer is refused at once (a Close its dialer takes as a refusal, like a TCP reset). A host whose
    * pump is saturated keeps its CPU for the links it has — parked phones' keepalives and renewals — instead of
-   * spending it on newcomers it would refuse anyway (pp-browser STRESS_LAB: clients that ignore "full"). Empty: every
+   * spending it on newcomers it would refuse anyway (pp-dude STRESS_LAB: clients that ignore "full"). Empty: every
    * newcomer goes on to the handshake. Any thread; the gate runs on the io lane.
    */
   void SetInboundAdmission(std::function<bool()> admit);

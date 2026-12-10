@@ -16,7 +16,7 @@
 // v7.8's small reads (docs/HOST_API.md § v7.8): a link's snapshot by its handle, a link's keepalive tier, the local
 // capability offer — what a relay and the tests read of a PeerLink today — and the guest's link-state reads.
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 using pp::amp::KeepaliveTier;
@@ -199,4 +199,4 @@ TEST(SupportedReadsTest, TheGuestReadsTheLinkStateAsTheRuntime) {
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test

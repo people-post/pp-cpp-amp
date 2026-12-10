@@ -15,7 +15,7 @@
 // The two rules that keep the io lane safe (pp-browser #816), as hooks a host can turn on: a lock probe that tells the
 // host when a thread takes the io lock where the host forbids it, and a report of any drive turn that ran long.
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 using pp::amp::AmpRuntime;
@@ -164,4 +164,4 @@ TEST(LaneGuardsTest, ANamedTaskIsReportedByItsNameAndAPortThatWrapsItKeepsIt) {
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test

@@ -103,7 +103,7 @@ TLS is a wrapper for middleboxes only:
 - **Never trusted for identity.** The client accepts any certificate — MSH
   authenticates the peer inside. A TLS-inspecting proxy that substitutes its own
   certificate therefore does not weaken anything.
-- TLS library: BoringSSL (pp-browser already vendors it) or the platform stack,
+- TLS library: BoringSSL (pp-dude already vendors it) or the platform stack,
   behind a small interface so Amp keeps `pp-cpp-common` + `pp-cpp-crypto` as its
   only required dependencies; the stream transport builds without TLS.
 
@@ -167,7 +167,7 @@ Nodes listen on both UDP and TCP 443; only the dialer decides.
 `PeerLinkManager` dial / accept / presence / drop reasons, link events with
 `path=stream`, multiaddr) ~2–3 weeks with tests; TLS ~1 week; WebSocket ~1 week.
 
-**Product (pp-browser, ~1 week):** `MeshHost` opens a TCP listener; nodes advertise
+**Product (pp-dude, ~1 week):** `MeshHost` opens a TCP listener; nodes advertise
 stream multiaddrs (listen-address ranking, address disclosure); fallback policy
 wiring; metrics labels. L4 protocols and UI unchanged.
 

@@ -116,7 +116,7 @@ struct BurstDialOptions {
  * (handshake and liveness timeouts, keepalives, FRAG sweeps, nested-carrier resends from 500 ms). What must be
  * prompt is not on it: resends of ADP reliable packets (every round, only connections with packets
  * in flight) and queued sends (flushed when an ack frees window). Walked every 5 ms, a node with 6k idle parked
- * clients spent ~85 % of its CPU walking (pp-browser STRESS_LAB, 2026-11-07).
+ * clients spent ~85 % of its CPU walking (pp-dude STRESS_LAB, 2026-11-07).
  */
 inline constexpr std::chrono::milliseconds kDefaultHousekeepingInterval{50};
 

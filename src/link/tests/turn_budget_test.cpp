@@ -11,7 +11,7 @@
 // A time budget per drive turn (AmpRuntime::SetTurnBudget): past it, the turn's remaining posted tasks and timers wait
 // for the next turn, which is due at once, in their order. Deferred work always runs to the end.
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 using pp::amp::AmpRuntime;
@@ -127,4 +127,4 @@ TEST(TurnBudgetTest, NoBudgetRunsThemAllAsBefore) {
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test

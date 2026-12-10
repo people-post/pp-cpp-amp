@@ -16,7 +16,7 @@
 // The link plane's state as the lane publishes it (AmpRuntime::PublishLinkState): read on any thread with no io lock
 // (pp-browser #816), the same answers a direct read gives, and a listener told only when something changed.
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 using pp::amp::AmpRuntime;
@@ -254,4 +254,4 @@ TEST(LinkStateViewTest, TheEndpointChecksRefuseWhatRegistrationRefuses) {
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test

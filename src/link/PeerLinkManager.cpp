@@ -608,7 +608,7 @@ bool PeerLinkManager::AdoptInboundOrDropDuplicate(PeerLink& candidate) {
     if (!candidate.IsOutbound()) {
       for (const auto& [alias, rec] : book_.Endpoints()) {
         // Skip BurstDial leftovers: an aborted punch's amp:burst:* record once named a relay
-        // carrier link (pp-browser dogfood 2026-09-24 16:17).
+        // carrier link (pp-dude dogfood 2026-09-24 16:17).
         if (rec.peer_id == remote && !IsEphemeralDialKey(alias) && !table_.ContainsDialKey(alias)) {
           BindDialAlias(candidate.Id(), alias);
           return true;
@@ -1427,7 +1427,7 @@ void PeerLinkManager::OnInboundConnection(std::shared_ptr<adp::Connection> conne
   // of cheap forged-source connection attempts must not fill the whole table before any of them
   // authenticates, starving outbound dials and already-Connected links of a slot.
   // The inbound links still handshaking, from the short list of those started (a walk over every link here, per
-  // new connection, was a busy node's largest cost: pp-browser STRESS_LAB, 2026-11-07).
+  // new connection, was a busy node's largest cost: pp-dude STRESS_LAB, 2026-11-07).
   std::erase_if(pending_inbound_, [this](const LinkHandle handle) {
     const PeerLink* link = table_.FindLive(handle);
     return !link || link->Phase() != PeerLinkPhase::Handshaking;
@@ -1772,7 +1772,7 @@ void PeerLinkManager::SweepLinksLocked(const int64_t now) {
   // A dialer whose handshake found no route fails now (a send queued in a corked round, Endpoint::FlushSends,
   // reports it on the connection): otherwise the walk below evicted the handshaking link without finishing its dial,
   // its slot leaked and its waiters were never told — after a few network changes every dial was "too many
-  // concurrent dials" (pp-browser app lab group_call_on_the_road, 2026-11-11). Before corking the send failed in
+  // concurrent dials" (pp-dude app lab group_call_on_the_road, 2026-11-11). Before corking the send failed in
   // the handshake's own call.
   std::vector<LinkHandle> unreachable;
   table_.ForEach([&](PeerLink& link) {

@@ -1,6 +1,6 @@
 #include "support/mesh_test_harness.h"
 
-namespace pbr::test {
+namespace amp_test {
 
 pp::Roe<std::unique_ptr<AmpMeshHarness>> AmpMeshHarness::Create() {
   auto harness = std::make_unique<AmpMeshHarness>();
@@ -75,4 +75,4 @@ void AmpMeshHarness::PumpUntil(const std::function<bool()>& done, const size_t m
   }
 }
 
-} // namespace pbr::test
+} // namespace amp_test

@@ -19,7 +19,7 @@
 #include <string>
 #include <vector>
 
-namespace pbr::test {
+namespace amp_test {
 
 enum class HarnessSide { A, B };
 
@@ -288,4 +288,4 @@ struct AmpIntegrationHarness : AmpMeshHarness {
 pp::Roe<std::unique_ptr<AmpIntegrationHarness>> MakeAmpIntegrationHarness(
     std::optional<pp::amp::PeerLinkConfig> link_config = std::nullopt);
 
-} // namespace pbr::test
+} // namespace amp_test

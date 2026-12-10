@@ -15,7 +15,7 @@
 // (v7.7.1): a session bound to a channel still opening (the peer has not acked it) and one bound to a channel not
 // opened yet (bound before the peer's OPEN). ASan finds a session that calls into the mux after the link went.
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 using pp::amp::ChannelMux;
@@ -104,4 +104,4 @@ TEST(PendingChannelDropTest, ALinkDropEndsSessionsOnOpeningAndNotYetOpenedChanne
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test

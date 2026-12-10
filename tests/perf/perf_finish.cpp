@@ -30,7 +30,7 @@
 namespace pp::amp::perf {
 namespace {
 
-using HarnessSide = pbr::test::HarnessSide;
+using HarnessSide = amp_test::HarnessSide;
 
 constexpr size_t kKeepaliveWireBytes = pp::adp::kHeaderBytes + pp::adp::kHmacBytes; // empty Keepalive
 
@@ -110,10 +110,10 @@ bool RunD3(const int warmup, const int iters) {
   std::printf("\n== D3 Keepalive hot budget (simulated 1 hour) ==\n");
   (void)warmup;
   (void)iters;
-  auto cfg = pbr::test::AmpMeshTestLinkConfig();
+  auto cfg = amp_test::AmpMeshTestLinkConfig();
   cfg.keepalive_hot_interval = std::chrono::milliseconds{20'000};
   cfg.keepalive_warm_interval = std::chrono::milliseconds{60'000};
-  auto created = pbr::test::MakeAmpIntegrationHarness(cfg);
+  auto created = amp_test::MakeAmpIntegrationHarness(cfg);
   if (!created || !(*created)->Associate()) {
     std::fprintf(stderr, "D3 Associate failed\n");
     return false;
@@ -157,7 +157,7 @@ bool RunD3(const int warmup, const int iters) {
   PrintCsv("D3", "hot_keepalive_Bph", keepalive_count, s, bytes_per_hour, "B/hour");
 
   // Warm tier check (same wire size, 60 s interval → ~60/hour).
-  auto created_w = pbr::test::MakeAmpIntegrationHarness(cfg);
+  auto created_w = amp_test::MakeAmpIntegrationHarness(cfg);
   if (!created_w || !(*created_w)->Associate()) {
     return false;
   }
@@ -200,7 +200,7 @@ bool RunE4(const int warmup, const int iters) {
   std::vector<double> nested_data_ns;
 
   for (int i = 0; i < case_warmup + case_iters; ++i) {
-    auto created = pbr::test::MakeAmpIntegrationHarness();
+    auto created = amp_test::MakeAmpIntegrationHarness();
     if (!created) {
       return false;
     }
@@ -409,13 +409,13 @@ bool RunOsUdpAmp(const int warmup, const int iters) {
     pp::amp::MshIdentity bob;
     bob.ml_dsa_secret_key = std::move(bob_keys->secret_key);
     bob.ml_dsa_public_key = std::move(bob_keys->public_key);
-    auto peer_a = pbr::test::DeriveTestPeerId(alice.ml_dsa_public_key);
-    auto peer_b = pbr::test::DeriveTestPeerId(bob.ml_dsa_public_key);
+    auto peer_a = amp_test::DeriveTestPeerId(alice.ml_dsa_public_key);
+    auto peer_b = amp_test::DeriveTestPeerId(bob.ml_dsa_public_key);
     if (!peer_a || !peer_b) {
       std::fprintf(stderr, "OsUdpAmp peer id failed\n");
       return false;
     }
-    auto cfg = pbr::test::AmpMeshTestLinkConfig();
+    auto cfg = amp_test::AmpMeshTestLinkConfig();
     auto stack_a = pp::amp::perf::MakePerfStack(io_a, clock, alice, *peer_a, cfg);
     auto stack_b = pp::amp::perf::MakePerfStack(io_b, clock, bob, *peer_b, cfg);
     if (!stack_a || !stack_b) {

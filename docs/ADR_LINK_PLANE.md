@@ -53,7 +53,7 @@ lifetime, sync-callback reentrancy, or PeerId vs dial-alias confusion.
    polling `FindLink`. Every drop site must pass a reason (`ScheduleDropLink(key, reason)`).
    Products drop a link they know is stale with `RequestDropLink(dial key or PeerId)` (reason
    `requested`, scheduled on Tick) — never via `FindLink` + `Connection::Close`.
-10. **Link hygiene** (pp-browser call-path-resilience k1): no link lingers.
+10. **Link hygiene** (pp-dude call-path-resilience k1): no link lingers.
    - A carrier-backed link whose carrier closed is dropped (`CarrierClosed`) in any phase but
      Handshaking / Dialing (those keep their deferred drop); an inbound link whose handshake
      fails is dropped (`HandshakeFailed`).
@@ -76,7 +76,7 @@ lifetime, sync-callback reentrancy, or PeerId vs dial-alias confusion.
    - Snapshots and events carry `LinkPathKind` (Direct / Punched / Carrier — Punched when the
      link came up through `BurstDial`, either side); snapshots also carry the live `remote`
      endpoint and `last_rx_age_ms`.
-11. **Reliable lane on nested links** (A024 follow-on, pp-browser call-path-resilience k1). A relay
+11. **Reliable lane on nested links** (A024 follow-on, pp-dude call-path-resilience k1). A relay
    splices the circuit carrier as best-effort bytes, so ADP's per-hop reliability ends at the relay
    and a nested link's Reliable-class mux frames (call control, chat, the call-media hello) had no
    retransmission: one lost or reordered frame wedged the channel (`out of order seq`) for good.

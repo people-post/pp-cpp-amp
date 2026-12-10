@@ -18,7 +18,7 @@
 #include <optional>
 #include <vector>
 
-namespace pbr::test {
+namespace amp_test {
 namespace {
 
 pp::amp::ChannelPolicy BulkPolicy() {
@@ -1155,4 +1155,4 @@ TEST_F(AmpIntegrationTest, OutboundWarmKeepaliveRefreshesAssociation) {
 }
 
 } // namespace
-} // namespace pbr::test
+} // namespace amp_test

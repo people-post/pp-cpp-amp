@@ -34,7 +34,7 @@ using pp::amp::perf::PrintHuman;
 using pp::amp::perf::SampleStats;
 using pp::amp::perf::Summarize;
 using pp::amp::perf::TimeLoop;
-using HarnessSide = pbr::test::HarnessSide;
+using HarnessSide = amp_test::HarnessSide;
 
 pp::adp::PeerKey AdpKey(const uint8_t fill = 0x42) {
   pp::adp::PeerKey k;
@@ -156,7 +156,7 @@ bool RunC1(const int warmup, const int iters) {
   const int case_warmup = std::min(warmup, 1);
   const int case_iters = std::max(1, iters);
   auto samples = TimeLoop(case_warmup, case_iters, [&] {
-    auto created = pbr::test::MakeAmpIntegrationHarness();
+    auto created = amp_test::MakeAmpIntegrationHarness();
     if (!created) {
       ok = false;
       return;
@@ -183,7 +183,7 @@ bool RunC2(const int warmup, const int iters) {
   open_data_ns.reserve(static_cast<size_t>(case_iters));
 
   for (int i = 0; i < case_warmup + case_iters; ++i) {
-    auto created = pbr::test::MakeAmpIntegrationHarness();
+    auto created = amp_test::MakeAmpIntegrationHarness();
     if (!created || !(*created)->Associate()) {
       std::fprintf(stderr, "C2 setup Associate failed\n");
       return false;
@@ -278,7 +278,7 @@ bool RunC3(const int warmup, const int iters) {
 
 bool RunD1(const int warmup, const int iters) {
   std::printf("\n== D1 AmpRuntime Drive cost (1 link) ==\n");
-  auto created = pbr::test::MakeAmpIntegrationHarness();
+  auto created = amp_test::MakeAmpIntegrationHarness();
   if (!created || !(*created)->Associate()) {
     std::fprintf(stderr, "D1 Associate failed\n");
     return false;
