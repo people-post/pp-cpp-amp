@@ -154,6 +154,10 @@ pp::CodedRoe<void, ChannelSendErr> ChannelSession::Send(const std::span<const ui
   return SendSpan(body, cls, origin);
 }
 
+pp::CodedRoe<void, ChannelSendErr> ChannelSession::Send(std::vector<uint8_t> body, const TrafficOrigin origin) {
+  return SendOwned(std::move(body), std::nullopt, origin);
+}
+
 pp::CodedRoe<void, ChannelSendErr> ChannelSession::SendOwned(std::vector<uint8_t> body,
                                                              const std::optional<TrafficClass> cls,
                                                              const TrafficOrigin origin) {

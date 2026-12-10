@@ -430,6 +430,25 @@ cls, TrafficOrigin::Forwarded)`** (and the mux's `SendData`) marks a message as 
 
 `TrafficClass::Forwarded` stays for a relay that cannot tell what it carries.
 
+## Carriers per tier (v9.2)
+
+Phase 4's circuit step (pp-specs traffic-classes TC008; [A031](DECISIONS.md#a031--carriers-per-tier-on-a-nested-link-joined-with-a-sealed-join-lanes-hand-over-as-frames-arrive)):
+a nested link can ride a carrier per tier, so the hop forwards a relayed call's control and audio first and a relayed
+file last.
+
+- **`AmpRuntime::AddNestedCarrier(peer_key, tier, carrier)`** — the dialing end, once the nested link is Connected: a
+  second bridge to the same peer through the same hop carries `tier` (`Immediate` or `Leftover`) once it joins. The
+  link owns the carrier and closes it when it gives it up or goes itself (ending the hop's bridge). A carrier that
+  ends hands its tier back to the first.
+- **`AmpRuntime::NestedPeerTakesCarrierTiers(peer_key)`** — whether the far end takes them (`amp-carrier-tiers/1`);
+  nullopt until its offer came. Nested links now trade Amp's own features on channel 0 (nothing of the node).
+- **`ChannelBridge::Attach(…, TrafficOrigin::Forwarded)`** — a hop's bridge sends each leg's bytes in that leg's class
+  (set it with `ChannelSession::SetTrafficClass`), as forwarded traffic; `ChannelSession::Send(body, origin)` is the
+  same for one message.
+
+No API changed otherwise. A nested link's lanes now hand frames over as they arrive (each channel still keeps its own
+order).
+
 ## v9: each channel keeps its own order
 
 The one breaking change of v9.0.0 (pp-specs traffic-classes phase 3; AMP-CHANNEL § Order): reliable messages on

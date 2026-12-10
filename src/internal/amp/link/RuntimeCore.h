@@ -241,6 +241,8 @@ public:
   void EstablishNestedOverCarrier(const DialKey& peer_key, std::shared_ptr<ChannelSession> carrier, bool initiator,
                                   LinkCb on_complete);
   void EnableNestedCarrierAccept(bool enable, std::string protocol_id = kAmpCircuitCarrierProtocolId);
+  LinkRoe AddNestedCarrier(const DialKey& peer_key, TrafficTier tier, std::shared_ptr<ChannelSession> carrier);
+  std::optional<bool> NestedPeerTakesCarrierTiers(const DialKey& peer_key);
 
   template <typename Fn>
   bool WithLiveLink(LinkHandle handle, Fn&& fn) {

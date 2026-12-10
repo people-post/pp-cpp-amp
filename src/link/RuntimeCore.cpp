@@ -1627,6 +1627,15 @@ void RuntimeCore::EstablishNestedOverCarrier(const DialKey& peer_key, std::share
   links_.EstablishNestedOverCarrier(peer_key, std::move(carrier), initiator, std::move(on_complete));
 }
 
+LinkRoe RuntimeCore::AddNestedCarrier(const DialKey& peer_key, const TrafficTier tier,
+                                      std::shared_ptr<ChannelSession> carrier) {
+  return links_.AddTierCarrier(peer_key, tier, std::move(carrier));
+}
+
+std::optional<bool> RuntimeCore::NestedPeerTakesCarrierTiers(const DialKey& peer_key) {
+  return links_.NestedPeerTakesCarrierTiers(peer_key);
+}
+
 void RuntimeCore::EnableNestedCarrierAccept(bool enable, std::string protocol_id) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   links_.EnableNestedCarrierAccept(enable, std::move(protocol_id));

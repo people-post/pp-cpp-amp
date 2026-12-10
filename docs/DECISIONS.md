@@ -272,3 +272,27 @@ version reads a sender of any version. It is a major version for hosts only, whi
 channels.  
 **Alternatives rejected:** a new wire version negotiated per link (the plan before; more code and two wire paths for
 the same result); one sequence per traffic class (a stream's loss still held its class's other streams back).
+
+## A031 — Carriers per tier on a nested link, joined with a sealed Join; lanes hand over as frames arrive
+
+**Date:** 2026-12-10  
+**Status:** Accepted (pp-specs traffic-classes TC007, TC008, TC011; how, decided here), built in v9.2.0.  
+**Decision:** A nested link's dialing end may add a carrier for tier 1 and one for tier 3, each another bridge through
+the same hop (`AmpRuntime::AddNestedCarrier`). The first frame on it is a **Join** — `[6][tier]` and an AEAD tag sealing
+nothing with the link's session, in that tier's reliable packet space, number 0 — sent until the other end answers with
+its own; the answering end finds the link by trying the Join on its nested links through that hop, so nothing that
+names a circuit or a link crosses the hop. A joined carrier carries its tier's frames with a **lane of its own** and
+**packet spaces of its own** (`PacketSpace` 4–7; sealed kinds 7–10), so the hop sees each tier on its own channel and a
+loss in one tier holds no other back; the first carrier keeps tier 2 and the handshake. Until a carrier joins, and once
+it ends, its tier rides the first carrier, and what it sent without an ack is sent there (the peer reads a tier's
+spaces on any carrier). It is offered, never assumed: nested links now trade Amp's own features on channel 0
+(`amp_features` only — nothing of the node), and the dialing end adds a carrier only for a peer naming
+`amp-carrier-tiers/1`; an older peer reads no channel 0 on a nested link and gets today's link. Every lane now hands a
+frame over as it arrives (the mux orders each channel since v9.0, A030).  
+**Rationale:** One carrier gave a hop one class for everything it relayed; a relayed call could not go before a relayed
+file, and a lost bulk frame held a call's control back by a resend timeout.  
+**Alternatives rejected:** a tier mark on each packet of one carrier (the class in the clear, TC007; and one lane still
+blocks across tiers); a circuit id in the bridge request or the channel open (a name the hop could link across circuits;
+the Join's tag proves the link without one); joining on capability alone with no answer (a lost Join would leave the
+tier's frames on a carrier the peer never read).
+

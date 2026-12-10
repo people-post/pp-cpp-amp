@@ -512,7 +512,8 @@ struct WindowedTransport {
   size_t sends = 0;
 
   void Attach(test::AmpTestLink& link) {
-    link.initiator.mux.SetTransportCredits([this] { return window > outstanding ? window - outstanding : 0; });
+    link.initiator.mux.SetTransportCredits(
+        [this](TrafficTier) { return window > outstanding ? window - outstanding : 0; });
     link.initiator.mux.SetTransport([this, &link](adp::QosClass qos, std::vector<uint8_t> frame) {
       if (qos == adp::QosClass::Reliable) {
         if (outstanding >= window) {

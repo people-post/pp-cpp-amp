@@ -240,7 +240,7 @@ std::array<uint64_t, kTrafficClassCount> SendScheduler::DrainDropped() {
   return std::exchange(dropped_, {});
 }
 
-std::optional<SendScheduler::Head> SendScheduler::Peek(const int64_t now_ms, const bool credit,
+std::optional<SendScheduler::Head> SendScheduler::Peek(const int64_t now_ms, const TierCredit credit,
                                                        const bool forwarded_ok) {
   if (frames_ == 0) {
     return std::nullopt;
@@ -271,7 +271,7 @@ std::optional<SendScheduler::Head> SendScheduler::Peek(const int64_t now_ms, con
   return std::nullopt;
 }
 
-std::optional<SendScheduler::Taken> SendScheduler::Take(const int64_t now_ms, const bool credit,
+std::optional<SendScheduler::Taken> SendScheduler::Take(const int64_t now_ms, const TierCredit credit,
                                                         const bool forwarded_ok) {
   if (frames_ == 0) {
     return std::nullopt;

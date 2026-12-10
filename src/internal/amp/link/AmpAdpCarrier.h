@@ -3,6 +3,7 @@
 #pragma once
 
 #include "amp/L2/MshMessages.h"
+#include "amp/L3/TrafficClass.h"
 
 #include <array>
 #include <cstdint>
@@ -24,17 +25,44 @@ enum class AmpAdpPayloadKind : uint8_t {
   LaneAck = 4,
   /** Like Sealed, reliable (its own packet space): what the carrier lane carries. */
   SealedReliable = 5,
+  /**
+   * Carriers per tier (v9.2, offered as kCarrierTiersFeature): a carrier joins a nested link for one tier —
+   * [kind][tier][tag], the tag sealing nothing with the session's keys in that tier's reliable space, number 0. The
+   * joining end sends it until the other answers with its own.
+   */
+  Join = 6,
+  /** Sealed and SealedReliable of a tier-1 carrier's packet spaces: the same layout, their own numbers. */
+  SealedTier1 = 7,
+  SealedReliableTier1 = 8,
+  /** The same for tier 3. */
+  SealedTier3 = 9,
+  SealedReliableTier3 = 10,
 };
+
+/** Named in a link's capability offer (amp_features): this side takes carriers per tier (Join). */
+inline constexpr const char* kCarrierTiersFeature = "amp-carrier-tiers/1";
 
 /** A sealed carrier packet's clear header: kind, packet number. Its associated data. */
 inline constexpr size_t kCarrierSealedHeaderBytes = 1 + 4;
 /** The reliable lane's wrapper around an inner packet: kind, lane seq. */
 inline constexpr size_t kCarrierLaneHeaderBytes = 1 + 4;
 
+/** A Join's clear header: kind, tier. Its associated data. */
+inline constexpr size_t kCarrierJoinHeaderBytes = 1 + 1;
+
 /** A sealed carrier packet's clear header, decoded. */
 struct CarrierSealedHeader {
   bool reliable = false;
   uint32_t number = 0;
+  /** Whose packet spaces: a tier carrier's (Immediate, Leftover) or the first carrier's (Shared). */
+  TrafficTier tier = TrafficTier::Shared;
+};
+
+/** A Join, decoded: its tier, its clear header, its tag. */
+struct CarrierJoin {
+  TrafficTier tier = TrafficTier::Shared;
+  std::span<const uint8_t> header;
+  std::span<const uint8_t> tag;
 };
 
 struct LaneAckFields {
@@ -57,7 +85,13 @@ public:
   static Roe<std::vector<uint8_t>> EncodeMsh(MshMessageType type, std::span<const uint8_t> body);
   static Roe<std::vector<std::vector<uint8_t>>> EncodeMshChunked(MshMessageType type, std::span<const uint8_t> body);
   /** The clear header of a sealed carrier packet; the session seals the frame after it. */
-  static std::array<uint8_t, kCarrierSealedHeaderBytes> EncodeSealedHeader(bool reliable, uint32_t number);
+  static std::array<uint8_t, kCarrierSealedHeaderBytes> EncodeSealedHeader(bool reliable, uint32_t number,
+                                                                           TrafficTier tier = TrafficTier::Shared);
+  /** Whether `kind` is a sealed packet's (of any carrier's spaces). */
+  static bool IsSealedKind(AmpAdpPayloadKind kind);
+  /** A Join's clear header for `tier` (Immediate or Leftover); the session seals nothing after it. */
+  static std::array<uint8_t, kCarrierJoinHeaderBytes> EncodeJoinHeader(TrafficTier tier);
+  static Roe<CarrierJoin> DecodeJoin(std::span<const uint8_t> payload);
 
   static Roe<AmpAdpPayloadKind> DecodeKind(std::span<const uint8_t> payload);
   static Roe<MshMessageType> DecodeMshType(std::span<const uint8_t> payload);

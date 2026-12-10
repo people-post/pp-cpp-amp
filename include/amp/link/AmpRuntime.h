@@ -581,6 +581,17 @@ public:
   void EstablishNestedOverCarrier(const DialKey& peer_key, std::shared_ptr<ChannelSession> carrier, bool initiator,
                                   LinkCb on_complete);
   void EnableNestedCarrierAccept(bool enable, std::string protocol_id = kAmpCircuitCarrierProtocolId);
+  /**
+   * Carriers per tier (v9.2; pp-specs traffic-classes TC008): `carrier`, another bridge to the same peer through the
+   * hop of the nested link under `peer_key`, carries that link's `tier` (Immediate or Leftover) once it joins, so the
+   * hop forwards the tier as such. The dialing end, once the nested link is Connected; the peer must name
+   * "amp-carrier-tiers/1" in its offer (NestedPeerTakesCarrierTiers), else the carrier is closed. The link owns the
+   * carrier from here and closes it when it gives it up or goes itself (which ends the hop's bridge). Until it joins,
+   * and once it ends, the tier rides the first carrier. On the io lane.
+   */
+  LinkRoe AddNestedCarrier(const DialKey& peer_key, TrafficTier tier, std::shared_ptr<ChannelSession> carrier);
+  /** Whether the nested link's peer takes carriers per tier; nullopt: no such link, or its offer has not come yet. */
+  std::optional<bool> NestedPeerTakesCarrierTiers(const DialKey& peer_key);
 
 private:
   friend class AmpStack;

@@ -127,6 +127,10 @@ public:
                                   LinkCb on_complete);
 
   void EnableNestedCarrierAccept(bool enable, std::string protocol_id = kAmpCircuitCarrierProtocolId);
+  /** PeerLink::AddTierCarrier on the nested link under `peer_key` (the dialing end). */
+  LinkRoe AddTierCarrier(const std::string& peer_key, TrafficTier tier, std::shared_ptr<ChannelSession> carrier);
+  /** Whether the nested link's peer takes carriers per tier; nullopt: no such link, or its offer has not come yet. */
+  std::optional<bool> NestedPeerTakesCarrierTiers(const std::string& peer_key);
 
   void SetProtocolHandler(const std::string& protocol_id, ProtocolHandler handler);
   /**
@@ -407,6 +411,15 @@ private:
   /** Runs inside the nested link's establish_cb_ — `provisional_key` by value (caller's capture dies with the link). */
   void FinishNestedCarrier(std::string provisional_key, LinkHandle handle, LinkRoe result);
   void HandleInboundCarrierChannel(PeerLink& via_link, uint32_t channel_id);
+  /** A nested link's ch0: the two ends trade Amp's own features (NestedCapability), nothing of the node. */
+  void StartNestedFeatureExchange(PeerLink& link);
+  CapabilityPayload NestedCapability();
+  /** An inbound carrier's first frame: a Join goes to the link it names, anything else starts a nested link. */
+  void OnFirstCarrierFrame(LinkHandle via, uint32_t channel_id, ChannelSession* raw, std::span<const uint8_t> frame);
+  /** The pending carrier `raw`, out of the list (nullptr when it is not there). */
+  std::shared_ptr<ChannelSession> ForgetPendingCarrier(const ChannelSession* raw);
+  /** Close pending carriers that said nothing within kPendingCarrierMs, and forget closed ones. */
+  void SweepPendingCarriersLocked(int64_t now_ms);
   std::string DeriveRemotePeerId(const ByteVector& identity_public_key) const;
   bool AdoptInboundOrDropDuplicate(PeerLink& inbound);
   /** Rebind dial alias for a live LinkId (index-only; replaces map-key RekeyLink). */
@@ -487,6 +500,14 @@ private:
   /** Some link holds a carried tier from the last sweep (UpdateCarriedKeepaliveTiersLocked clears them once). */
   bool carried_tiers_set_ = false;
   bool nested_carrier_accept_ = false;
+  /** Inbound carriers until their first frame (HandleInboundCarrierChannel): a Join or a nested handshake. */
+  struct PendingCarrier {
+    std::shared_ptr<ChannelSession> session;
+    int64_t since_ms = 0;
+  };
+  std::vector<PendingCarrier> pending_carriers_;
+  static constexpr size_t kMaxPendingCarriers = 64;
+  static constexpr int64_t kPendingCarrierMs = 30'000;
   std::string nested_carrier_protocol_id_;
 
   std::unordered_map<std::string, ProtocolHandler> protocol_handlers_;

@@ -83,6 +83,8 @@ public:
    */
   pp::CodedRoe<void, ChannelSendErr> Send(std::vector<uint8_t> body, TrafficClass cls, TrafficOrigin origin);
   pp::CodedRoe<void, ChannelSendErr> Send(std::span<const uint8_t> body, TrafficClass cls, TrafficOrigin origin);
+  /** The same in the channel's own class (a hop's bridge forwards each leg in that leg's class, v9.2). */
+  pp::CodedRoe<void, ChannelSendErr> Send(std::vector<uint8_t> body, TrafficOrigin origin);
 
   /**
    * Once a session is closed — Close, CloseQuiet, Reset, the peer's CLOSE / RESET, a read

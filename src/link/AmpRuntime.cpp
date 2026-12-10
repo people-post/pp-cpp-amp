@@ -475,6 +475,15 @@ void AmpRuntime::EstablishNestedOverCarrier(const DialKey& peer_key, std::shared
   core_->EstablishNestedOverCarrier(peer_key, std::move(carrier), initiator, std::move(on_complete));
 }
 
+LinkRoe AmpRuntime::AddNestedCarrier(const DialKey& peer_key, const TrafficTier tier,
+                                     std::shared_ptr<ChannelSession> carrier) {
+  return core_->AddNestedCarrier(peer_key, tier, std::move(carrier));
+}
+
+std::optional<bool> AmpRuntime::NestedPeerTakesCarrierTiers(const DialKey& peer_key) {
+  return core_->NestedPeerTakesCarrierTiers(peer_key);
+}
+
 void AmpRuntime::EnableNestedCarrierAccept(bool enable, std::string protocol_id) {
   core_->EnableNestedCarrierAccept(enable, std::move(protocol_id));
 }

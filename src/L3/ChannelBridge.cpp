@@ -3,8 +3,9 @@
 namespace pp::amp {
 
 void ChannelBridge::Attach(std::shared_ptr<ChannelSession> left, std::shared_ptr<ChannelSession> right,
-                           CancelCheck is_cancelled, ClosedCallback on_closed) {
+                           CancelCheck is_cancelled, ClosedCallback on_closed, const TrafficOrigin origin) {
   Stop();
+  origin_ = origin;
   left_ = std::move(left);
   right_ = std::move(right);
   on_closed_ = std::move(on_closed);
@@ -54,24 +55,25 @@ void ChannelBridge::ArmOneWay(std::shared_ptr<ChannelSession> from, std::shared_
     return false;
   };
 
-  from->SetFrameHandler([to, cancelled, finish, forwarded = forwarded_bytes_](Roe<std::vector<uint8_t>> body) {
-    if (cancelled()) {
-      return false;
-    }
-    if (!body) {
-      finish();
-      return false;
-    }
-    const size_t bytes = body->size();
-    if (!to || to->IsClosed()) {
-      finish();
-      return false;
-    }
-    // A write that fails closes `to`, whose closed callback finishes the bridge.
-    (void)to->Send(std::move(*body));
-    forwarded->fetch_add(bytes, std::memory_order_relaxed);
-    return true;
-  });
+  from->SetFrameHandler(
+      [to, cancelled, finish, forwarded = forwarded_bytes_, origin = origin_](Roe<std::vector<uint8_t>> body) {
+        if (cancelled()) {
+          return false;
+        }
+        if (!body) {
+          finish();
+          return false;
+        }
+        const size_t bytes = body->size();
+        if (!to || to->IsClosed()) {
+          finish();
+          return false;
+        }
+        // A write that fails closes `to`, whose closed callback finishes the bridge.
+        (void)to->Send(std::move(*body), origin);
+        forwarded->fetch_add(bytes, std::memory_order_relaxed);
+        return true;
+      });
   from->SetClosedCallback([finish](const ChannelEnd&) { finish(); });
 }
 

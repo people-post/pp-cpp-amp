@@ -81,7 +81,8 @@ lifetime, sync-callback reentrancy, or PeerId vs dial-alias confusion.
    and a nested link's Reliable-class mux frames (call control, chat, the call-media hello) had no
    retransmission: one lost or reordered frame wedged the channel (`out of order seq`) for good.
    - `CarrierLane` numbers each Reliable-class frame end to end (`LaneData` = [seq u32][Sealed
-     wire]) and keeps it until acked; the receiver releases frames in order, drops duplicates and
+     wire]) and keeps it until acked; the receiver hands each frame over as it arrives (v9.2; until then
+     it released them in order — the mux orders each channel itself since v9.0), drops duplicates and
      answers every data frame with `LaneAck` (cumulative u32 + 64 selective bits). Resend on an
      adaptive RTO (RFC 6298 estimator, Karn, 200 ms – 3 s, doubling), or at once after three
      selective acks pass a frame. Window 256 frames (mux transport credits; when full, the mux queues
@@ -105,6 +106,11 @@ lifetime, sync-callback reentrancy, or PeerId vs dial-alias confusion.
      2026-11-12 a first send was one frame the outer mux fragmented, for builds that took no
      pieces). Found on a call over two lossy long legs.
      Later (a wire version): the handshake as acked pieces on the lane.
+12. **Carriers per tier** (v9.2, [A031](DECISIONS.md#a031--carriers-per-tier-on-a-nested-link-joined-with-a-sealed-join-lanes-hand-over-as-frames-arrive)).
+   The dialing end may add a tier-1 and a tier-3 carrier through the same hop (`AddNestedCarrier`); each joins with a
+   sealed `Join` (answered by the peer's own) and then carries its tier with its own lane and packet spaces, so the hop
+   forwards each tier as such. The first carrier keeps tier 2 and the handshake, and takes a tier back when its carrier
+   ends (with what that carrier sent unacked). Offered on the nested link's channel 0 (`amp_features` only).
 
 ## Consequences
 
