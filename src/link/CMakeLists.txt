@@ -9,6 +9,7 @@
   DialBook.cpp
   HostResolver.cpp
   DualDialElector.cpp
+  LinkFaults.cpp
   LinkTable.cpp
   EndpointPump.cpp
   AmpRuntime.cpp
