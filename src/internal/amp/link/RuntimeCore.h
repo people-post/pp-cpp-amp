@@ -2,6 +2,7 @@
 // include path (v8). A host uses AmpRuntime.
 #pragma once
 
+#include "amp/L3/TrafficClass.h"
 #include "amp/link/AmpRuntime.h"
 #include "amp/L1/Endpoint.h"
 #include "amp/link/EndpointPump.h"
@@ -121,6 +122,7 @@ public:
   uint64_t TurnsOverBudget() const { return turns_over_budget_.load(std::memory_order_relaxed); }
 
   void PostToIo(IoTask task);
+  void PostToIo(IoTask task, TrafficTier tier);
 
   std::shared_ptr<SerialExecutor> IoExecutor() const { return io_executor_; }
 
@@ -182,6 +184,7 @@ public:
   void SetInboundAdmission(std::function<bool()> admit);
   uint64_t InboundRefusedByAdmission() const;
   PeerLinkBudgetStats BudgetStats() const;
+  TrafficStats TrafficStatsSnapshot() const;
   size_t CountLinks() const;
   void SetListenAddrDisclosure(ListenAddrDisclosure disclosure);
   void SetAcceptInbound(bool accept);
@@ -348,6 +351,8 @@ private:
   PeerLinkManager links_;
   EndpointPump pump_;
   std::deque<IoTask> io_queue_;
+  /** Tier-1 posts (PostToIo with TrafficTier::Immediate): each turn runs them before io_queue_'s. */
+  std::deque<IoTask> first_queue_;
   std::deque<IoTask> deferred_queue_;
   /**
    * PostToIo / PostDeferred from a thread not holding the io lock: queued here under post_mu_ alone, merged into
@@ -356,6 +361,7 @@ private:
    */
   std::mutex post_mu_;
   std::deque<IoTask> off_lane_posts_;
+  std::deque<IoTask> off_lane_first_;
   std::deque<IoTask> off_lane_deferred_;
   /** Timers armed off the lane (PostAfter / PostAt), in order: armed by the next merge. */
   struct OffLaneTimer {

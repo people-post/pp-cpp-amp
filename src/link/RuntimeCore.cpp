@@ -137,12 +137,20 @@ RuntimeCore::~RuntimeCore() {
     io_mu_.SetReleaseHook(nullptr, nullptr); // the members it reads go before the lock does
     wake_ = nullptr;
     dropped_queue.swap(io_queue_);
+    for (IoTask& task : first_queue_) {
+      dropped_queue.push_back(std::move(task));
+    }
+    first_queue_.clear();
     dropped_deferred.swap(deferred_queue_);
     dropped_timers.swap(timers_);
     dropped_ticks.swap(io_ticks_);
     std::lock_guard posts(post_mu_);
     post_wake_ = nullptr;
     dropped_posts.swap(off_lane_posts_);
+    for (IoTask& task : off_lane_first_) {
+      dropped_posts.push_back(std::move(task));
+    }
+    off_lane_first_.clear();
     dropped_off_lane_deferred.swap(off_lane_deferred_);
     dropped_off_lane_timers.swap(off_lane_timers_);
     off_lane_count_.store(0, std::memory_order_release);
@@ -165,6 +173,7 @@ void RuntimeCore::Stop() {
   started_ = false;
   claimed_driver_.store(std::thread::id{}, std::memory_order_release); // a restart claims afresh
   io_queue_.clear();
+  first_queue_.clear();
   deferred_queue_.clear();
   // Taken out under post_mu_, destroyed after it: a task's destructor may post again, and post_mu_ is not recursive.
   std::deque<IoTask> dropped_posts;
@@ -173,6 +182,10 @@ void RuntimeCore::Stop() {
   {
     std::lock_guard posts(post_mu_);
     dropped_posts.swap(off_lane_posts_);
+    for (IoTask& task : off_lane_first_) {
+      dropped_posts.push_back(std::move(task));
+    }
+    off_lane_first_.clear();
     dropped_deferred.swap(off_lane_deferred_);
     dropped_timers.swap(off_lane_timers_);
     off_lane_count_.store(0, std::memory_order_release);
@@ -291,6 +304,9 @@ void RuntimeCore::MergeOffLanePostsLocked() {
   for (IoTask& task : off_lane_posts_) {
     io_queue_.push_back(std::move(task));
   }
+  for (IoTask& task : off_lane_first_) {
+    first_queue_.push_back(std::move(task));
+  }
   for (IoTask& task : off_lane_deferred_) {
     deferred_queue_.push_back(std::move(task));
   }
@@ -301,6 +317,7 @@ void RuntimeCore::MergeOffLanePostsLocked() {
     PullHousekeepingLocked(); // a change another thread made: the walk looks again soon, as one under the lock
   }
   off_lane_posts_.clear();
+  off_lane_first_.clear();
   off_lane_deferred_.clear();
   off_lane_timers_.clear();
   off_lane_count_.store(0, std::memory_order_release);
@@ -332,7 +349,8 @@ void RuntimeCore::PullHousekeepingLocked() {
 }
 
 int64_t RuntimeCore::FastDueMsLocked(const int64_t now) const {
-  if (!io_queue_.empty() || !deferred_queue_.empty() || off_lane_count_.load(std::memory_order_acquire) > 0) {
+  if (!io_queue_.empty() || !first_queue_.empty() || !deferred_queue_.empty() ||
+      off_lane_count_.load(std::memory_order_acquire) > 0) {
     return now;
   }
   return std::min({timers_due_ms_, endpoint_.NextResendDueMs(), links_.EveryTickDueMsLocked(now)});
@@ -436,6 +454,16 @@ void RuntimeCore::TickLocked() {
 
 size_t RuntimeCore::DrainPostedIoLocked() {
   MergeOffLanePostsLocked();
+  // Tier 1 first (pp-specs traffic-classes TC014): an audio frame or a control reply never waits behind a turn's other
+  // posts. Not held by the time budget (tier-1 tasks are short), only by the same count.
+  size_t first = 0;
+  for (; first < 32 && !first_queue_.empty(); ++first) {
+    auto task = std::move(first_queue_.front());
+    first_queue_.pop_front();
+    if (task) {
+      RunTimedLocked("posted task", task);
+    }
+  }
   size_t budget = 0;
   for (; budget < 32 && !io_queue_.empty() && !OverTurnBudgetLocked(); ++budget) {
     auto task = std::move(io_queue_.front());
@@ -444,7 +472,7 @@ size_t RuntimeCore::DrainPostedIoLocked() {
       RunTimedLocked("posted task", task);
     }
   }
-  return budget;
+  return first + budget;
 }
 
 size_t RuntimeCore::DrainDeferredLocked() {
@@ -687,6 +715,28 @@ void RuntimeCore::PostToIo(IoTask task) {
   {
     std::lock_guard posts(post_mu_);
     off_lane_posts_.push_back(std::move(task));
+    off_lane_count_.fetch_add(1, std::memory_order_acq_rel);
+  }
+  WakeForOffLanePost();
+}
+
+void RuntimeCore::PostToIo(IoTask task, const TrafficTier tier) {
+  if (tier != TrafficTier::Immediate) {
+    PostToIo(std::move(task));
+    return;
+  }
+  if (!task || Closing()) {
+    return;
+  }
+  if (io_mu_.HeldByThisThread()) {
+    std::lock_guard lock(io_mu_);
+    MergeOffLanePostsLocked();
+    first_queue_.push_back(std::move(task));
+    return;
+  }
+  {
+    std::lock_guard posts(post_mu_);
+    off_lane_first_.push_back(std::move(task));
     off_lane_count_.fetch_add(1, std::memory_order_acq_rel);
   }
   WakeForOffLanePost();
@@ -1057,6 +1107,10 @@ uint64_t RuntimeCore::InboundRefusedByAdmission() const {
 
 PeerLinkBudgetStats RuntimeCore::BudgetStats() const {
   return links_.BudgetStats();
+}
+
+TrafficStats RuntimeCore::TrafficStatsSnapshot() const {
+  return links_.TrafficStatsSnapshot();
 }
 
 size_t RuntimeCore::CountLinks() const {

@@ -397,6 +397,33 @@ TEST(DriveDueTest, PostsKeepTheirOrderOnAndOffTheLane) {
   EXPECT_EQ(order, (std::vector<std::string>{"a off", "b on", "c off", "d from a task", "deferred off"}));
 }
 
+// Tier-1 posts (pp-specs traffic-classes TC014) run before the turn's other posts, on and off the lane, each kind in
+// its own order; a post of another tier is an ordinary one.
+TEST(DriveDueTest, TierOnePostsRunFirst) {
+  auto h = Harness();
+  auto& rt = *h->runtime_a;
+  std::vector<std::string> order;
+  rt.PostToIo([&] { order.push_back("chat 1"); });
+  rt.PostToIo([&] { order.push_back("video"); }, pp::amp::TrafficTier::Shared);
+  rt.PostToIo([&] { order.push_back("audio 1"); }, pp::amp::TrafficTier::Immediate);
+  rt.WithIoLock([&] { rt.PostToIo([&] { order.push_back("audio 2 on"); }, pp::amp::TrafficTier::Immediate); });
+  rt.PostToIo([&] { order.push_back("chat 2"); });
+  EXPECT_EQ(rt.NextDueIn(), milliseconds(0));
+  EXPECT_TRUE(rt.Drive().worked);
+  EXPECT_EQ(order, (std::vector<std::string>{"audio 1", "audio 2 on", "chat 1", "video", "chat 2"}));
+}
+
+TEST(DriveDueTest, StopDropsTierOnePosts) {
+  auto h = Harness();
+  auto& rt = *h->runtime_a;
+  bool ran = false;
+  rt.PostToIo([&] { ran = true; }, pp::amp::TrafficTier::Immediate);
+  rt.Stop();
+  rt.Start();
+  (void)rt.Drive();
+  EXPECT_FALSE(ran);
+}
+
 TEST(DriveDueTest, AnOffLanePostWakesAWaitingDriverOnceAndSharesTheWakeWithLockedChanges) {
   auto h = Harness();
   auto& rt = *h->runtime_a;

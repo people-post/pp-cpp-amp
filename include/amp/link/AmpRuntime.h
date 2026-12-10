@@ -4,6 +4,7 @@
 #include "amp/L3/Capability.h"
 #include "amp/L3/ChannelPolicy.h"
 #include "amp/L3/ChannelSession.h"
+#include "amp/L3/TrafficClass.h"
 #include "amp/L3/Types.h"
 #include "amp/link/AmpGuest.h"
 #include "amp/link/IoLaneMutex.h"
@@ -236,6 +237,13 @@ public:
    * a callback, inside WithIoLock) still runs in the same turn when the budget allows.
    */
   void PostToIo(IoTask task);
+  /**
+   * The same, by how urgent the task is (pp-specs traffic-classes TC014): a tier-1 task (TrafficTier::Immediate — an
+   * audio frame, a control reply) runs before the turn's other posts, in the order tier-1 tasks were posted, and is not
+   * held by the turn budget, so keep it short. Other tiers are PostToIo(task). Tier-1 and other posts keep their order
+   * within each, not between them. Any thread, never a wait for a turn.
+   */
+  void PostToIo(IoTask task, TrafficTier tier);
 
   /**
    * This runtime's io lane as a SerialExecutor, for code that runs on it without driving it (a
@@ -406,6 +414,11 @@ public:
   uint64_t InboundRefusedByAdmission() const;
   /** What the budgets (PeerLinkConfig::budgets, A-ADV-01/05/07) turned away, since start. Any thread. */
   PeerLinkBudgetStats BudgetStats() const;
+  /**
+   * What this node's links sent, by traffic class, since start (pp-specs traffic-classes TC012): frames, bytes, how
+   * long frames waited to be sent, refusals of a full send queue. Any thread.
+   */
+  TrafficStats TrafficByClass() const;
   /** Links in the link table now. Any thread, without the io lock: never a wait for the lane (v7.7.1). */
   size_t CountLinks() const;
   /**

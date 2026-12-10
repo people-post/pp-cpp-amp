@@ -532,6 +532,7 @@ bool PeerLinkManager::OnLinkEstablished(PeerLink& link) {
   const auto& budgets = book_.Config().budgets;
   if (auto* mux = link.Mux()) {
     mux->SetTuning(book_.Config().mux);
+    mux->SetTrafficCounters(traffic_counters_);
     mux->SetOpenBudget(budgets.opens, [this] { opens_over_budget_.fetch_add(1, std::memory_order_relaxed); });
   }
   link.SetRekeyBudget(

@@ -113,6 +113,17 @@ Roe<void> ChannelSession::SetPolicy(ChannelPolicy policy) {
   return Roe<void>();
 }
 
+Roe<void> ChannelSession::SetTrafficClass(const TrafficClass cls) {
+  if (closed_ || !mux_) {
+    return Error("amp channel session: not bound");
+  }
+  if (auto applied = mux_->SetTrafficClass(channel_id_, cls); !applied) {
+    return applied;
+  }
+  policy_.traffic = cls;
+  return Roe<void>();
+}
+
 void ChannelSession::SetClosedCallback(ClosedCallback on_closed) {
   on_closed_ = std::move(on_closed);
 }

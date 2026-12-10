@@ -123,6 +123,10 @@ void AmpRuntime::PostToIo(IoTask task) {
   core_->PostToIo(std::move(task));
 }
 
+void AmpRuntime::PostToIo(IoTask task, const TrafficTier tier) {
+  core_->PostToIo(std::move(task), tier);
+}
+
 std::shared_ptr<SerialExecutor> AmpRuntime::IoExecutor() const {
   return core_->IoExecutor();
 }
@@ -273,6 +277,10 @@ void AmpRuntime::SetListenAddrDisclosure(ListenAddrDisclosure disclosure) {
 
 void AmpRuntime::SetAcceptInbound(bool accept) {
   core_->SetAcceptInbound(accept);
+}
+
+TrafficStats AmpRuntime::TrafficByClass() const {
+  return core_->TrafficStatsSnapshot();
 }
 
 adp::EndpointStats AmpRuntime::DatagramStats() const {

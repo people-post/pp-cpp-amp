@@ -9,6 +9,8 @@
 #include "amp/L3/ChannelPolicy.h"
 #include "amp/L3/ChannelWire.h"
 #include "amp/L3/MessageReassembly.h"
+#include "amp/L3/SendScheduler.h"
+#include "amp/L3/TrafficCounters.h"
 #include "amp/L3/Types.h"
 
 #include <cstdint>
@@ -50,6 +52,16 @@ public:
   void SetTransportCredits(TransportCredits credits);
   void SetClock(std::function<int64_t()> now_ms);
   void SetTuning(const MuxTuning& tuning) { tuning_ = tuning; }
+  /** Count sends into `counters` (a runtime's, shared by its links); by default the mux keeps its own. */
+  void SetTrafficCounters(std::shared_ptr<TrafficCounters> counters);
+  const TrafficCounters& Counters() const { return *counters_; }
+  /**
+   * Change how urgent a channel's sends are while it lasts (TC002): its waiting frames move with it, in order. Fails
+   * for an unknown channel.
+   */
+  Roe<void> SetTrafficClass(uint32_t channel_id, TrafficClass cls);
+  /** The traffic class `channel_id`'s sends get (Messages for an unknown channel). */
+  TrafficClass TrafficClassOf(uint32_t channel_id) const;
   /** Limit the peer's opens (A-ADV-05); `on_over_budget` is told of each open refused for it. */
   void SetOpenBudget(const OpenBudget& budget, std::function<void()> on_over_budget = {});
   /** Opens refused by the open budget so far. */
@@ -237,22 +249,17 @@ private:
 
   ChannelRecord* ChannelById(uint32_t channel_id);
   const ChannelRecord* ChannelById(uint32_t channel_id) const;
-  /** A reliable frame encoded but not yet sealed/sent (waiting for window space). */
-  struct QueuedFrame {
-    std::vector<uint8_t> wire;
-  };
-
   void AdvanceTxSeq(uint32_t channel_id);
   Roe<void> SendFrame(const ChannelFrame& frame, ChannelRecord& channel);
   /**
-   * Send an encoded frame (the link seals it), or queue it: a reliable frame waits while
-   * the transport window is full or its channel already has frames waiting, so
-   * each channel's frames (and its CLOSE) stay in order.
+   * Send an encoded frame (the link seals it), or queue it: a reliable frame waits while the transport window is full
+   * or its channel already has frames waiting, so each channel's frames (and its CLOSE) stay in order.
    */
   Roe<void> SendWire(uint32_t channel_id, adp::QosClass qos, std::vector<uint8_t> wire);
   Roe<void> Transport(adp::QosClass qos, const std::vector<uint8_t>& wire);
+  int64_t NowMs() const { return now_ms_ ? now_ms_() : 0; }
   bool HasReliableCredit() const;
-  /** Send queued frames round-robin across channels while window space lasts. */
+  /** Send queued frames while window space lasts, in the order the scheduler gives (tiers, deadlines, weights). */
   void FlushQueued();
   void DropQueued(uint32_t channel_id);
   Roe<void> DispatchFrame(ChannelFrame frame);
@@ -271,10 +278,9 @@ private:
   TransportSend transport_;
   size_t max_frame_bytes_ = kDirectMaxFrameBytes;
   TransportCredits transport_credits_;
-  std::unordered_map<uint32_t, std::deque<QueuedFrame>> send_queues_;
-  /** Channels with queued frames, in round-robin order. */
-  std::deque<uint32_t> send_order_;
-  size_t queued_bytes_ = 0;
+  /** Reliable frames waiting for window space (or a rate cap), by channel. */
+  SendScheduler scheduler_;
+  std::shared_ptr<TrafficCounters> counters_ = std::make_shared<TrafficCounters>();
   MuxTuning tuning_{};
   OpenBudget open_budget_{};
   std::function<void()> on_open_over_budget_;

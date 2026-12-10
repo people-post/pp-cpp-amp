@@ -201,5 +201,19 @@ TEST(HostApiTest, DatagramStatsAreTheSocketsOwnCounters) {
   EXPECT_EQ(b.rx_bytes, h->ep_b->Stats().rx_bytes);
 }
 
+// Sends are counted by traffic class across the runtime's links (pp-specs traffic-classes TC012): the capability
+// offer each side sends on a new link is Control.
+TEST(HostApiTest, TrafficByClassCountsEveryLinksSends) {
+  auto h = Harness();
+  EXPECT_EQ(h->runtime_a->TrafficByClass().Of(pp::amp::TrafficClass::Control).frames, 0u);
+  ASSERT_EQ(Dial(*h).ok, std::optional<bool>(true));
+  DriveBoth(*h);
+  const pp::amp::TrafficStats a = h->runtime_a->TrafficByClass();
+  EXPECT_GT(a.Of(pp::amp::TrafficClass::Control).frames, 0u);
+  EXPECT_GT(a.Of(pp::amp::TrafficClass::Control).bytes, 0u);
+  EXPECT_EQ(a.Of(pp::amp::TrafficClass::Background).frames, 0u);
+  EXPECT_GE(a.Of(pp::amp::TrafficClass::Control).DelayQuantileMs(0.5), 0);
+}
+
 } // namespace
 } // namespace amp_test

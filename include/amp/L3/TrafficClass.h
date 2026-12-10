@@ -1,0 +1,103 @@
+#pragma once
+// Supported (docs/HOST_API.md): traffic classes, the presets of a stream's scheduling attributes (pp-specs
+// programs/traffic-classes, TC001–TC003). Local to this side: nothing here goes on the wire.
+
+#include "amp/L3/Types.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+namespace pp::amp {
+
+/**
+ * How urgent a stream's bytes are, named so a product can ask for it (TC001). A class is a preset of
+ * TrafficAttributes; the scheduler sees only the attributes.
+ */
+enum class TrafficClass : uint8_t {
+  /** Handshakes, keepalives, session and call signalling, relay attach and quotes. Tier 1. */
+  Control = 0,
+  /** Voice in a call or any live session. Tier 1. */
+  Audio = 1,
+  /** In-session chat and reactions, captions, remote input, state kept in step. Tier 1. */
+  Interactive = 2,
+  /** Camera and screen sharing. Tier 2. */
+  LiveVideo = 3,
+  /** Chat, receipts, payments and quotes, card exchange. Tier 2. */
+  Messages = 4,
+  /** A file someone is waiting for. Tier 2. */
+  ForegroundTransfer = 5,
+  /** History sync, prefetch, backups, directory and DHT upkeep, metrics. Tier 3. */
+  Background = 6,
+  /** What this side relays for others (circuits, hops, the media relay). */
+  Forwarded = 7,
+};
+
+inline constexpr size_t kTrafficClassCount = 8;
+
+/** 1 never waits (earliest deadline first); 2 shares what tier 1 leaves by weight; 3 takes only what is left. */
+enum class TrafficTier : uint8_t {
+  Immediate = 1,
+  Shared = 2,
+  Leftover = 3,
+};
+
+/** A stream's scheduling attributes (DESIGN § 2). */
+struct TrafficAttributes {
+  TrafficTier tier = TrafficTier::Shared;
+  /**
+   * Tier 1: how urgent a frame is, from the time it was queued (earliest deadline first). For an unreliable stream
+   * also how long a frame is worth sending.
+   */
+  int64_t deadline_ms = 0;
+  /** Its share within tier 2 (and among tier 3's streams). */
+  uint32_t weight = 1;
+  /** The most it may send, bytes per second; 0 is no cap. */
+  uint64_t rate_cap_bytes_per_s = 0;
+};
+
+/** The attributes a class stands for. */
+TrafficAttributes TrafficPreset(TrafficClass cls);
+
+/**
+ * The class a channel gets when its policy names none (TC002, until products choose): Control and RealtimeControl →
+ * Control, Transactional → Messages, Bulk → ForegroundTransfer, Realtime → LiveVideo (a call names Audio for its voice).
+ */
+TrafficClass DefaultTrafficClass(ChannelClass cls);
+
+/** The class's name in logs and metrics ("control", "audio", "interactive", "live_video", …). */
+const char* TrafficClassName(TrafficClass cls);
+
+/** Bounds (ms, inclusive) of the queueing-delay histogram's buckets; the last bucket counts everything above. */
+inline constexpr std::array<int64_t, 12> kTrafficDelayBucketsMs = {0, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 5000};
+inline constexpr size_t kTrafficDelayBucketCount = kTrafficDelayBucketsMs.size() + 1;
+
+/** One class's counts since start (TC012). */
+struct TrafficClassStats {
+  /** Frames handed to the link, and their bytes (frame headers included, before sealing). */
+  uint64_t frames = 0;
+  uint64_t bytes = 0;
+  /** Of those, frames that waited in the send queue (for window space or a rate cap). */
+  uint64_t waited = 0;
+  /** Frames refused because the send queue was full. */
+  uint64_t refused = 0;
+  /** Frames dropped in the queue past their deadline, never sent. */
+  uint64_t deadline_drops = 0;
+  /** Frames by how long they waited in the queue, by kTrafficDelayBucketsMs. */
+  std::array<uint64_t, kTrafficDelayBucketCount> delay_buckets{};
+
+  /**
+   * The queueing delay at quantile `q` (0.5 the median, 0.95 the 95th percentile), as its bucket's upper bound; -1
+   * when nothing was sent, and past the last bound its value plus one.
+   */
+  int64_t DelayQuantileMs(double q) const;
+};
+
+/** Every class's counts (AmpRuntime::TrafficStats), indexed by TrafficClass. */
+struct TrafficStats {
+  std::array<TrafficClassStats, kTrafficClassCount> classes{};
+
+  const TrafficClassStats& Of(TrafficClass cls) const { return classes[static_cast<size_t>(cls)]; }
+};
+
+} // namespace pp::amp

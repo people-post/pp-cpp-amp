@@ -50,6 +50,13 @@ public:
    * through reassembly are dropped. Fails when the session is closed or not bound.
    */
   Roe<void> SetPolicy(ChannelPolicy policy);
+  /**
+   * Raise or lower how urgent this side's sends are while the channel lasts (pp-specs traffic-classes TC002): a
+   * prefetch raised to ForegroundTransfer when its file is opened, a send lowered to Background when its screen is
+   * left. Frames already waiting move with it. Unlike SetPolicy, nothing part-way through reassembly is dropped. Fails
+   * when the session is closed or not bound.
+   */
+  Roe<void> SetTrafficClass(TrafficClass cls);
 
   /**
    * Send an L4 payload: to the mux at once, which sends a best-effort frame to the link and holds a reliable one for
