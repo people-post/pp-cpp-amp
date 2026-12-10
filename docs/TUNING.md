@@ -1,8 +1,8 @@
 # TUNING
 
 Transport policy a deployment may tune, set on `PeerLinkConfig` (passed to
-`AmpStack::Create` / `PeerLinkManager`). Defaults are today's constants, so an
-untouched config behaves exactly as before. The surface is kept small on
+`AmpStack::Create`). Defaults are today's constants, so an untouched config behaves
+exactly as before — but the budgets, on by default since v8 (below). The surface is kept small on
 purpose: every knob is a support cost. Values not listed here are fixed.
 
 ## Tunables
@@ -94,8 +94,8 @@ once).
 
 ## Rules (`ValidatePeerLinkConfig`)
 
-`AmpStack::Create` refuses a config that breaks these; call the validator
-yourself when constructing `PeerLinkManager` directly.
+`AmpStack::Create` refuses a config that breaks these; a host may call the
+validator first to say why.
 
 - `replay_window >= reliable_window` — otherwise a packet the peer may have in
   flight is "too far" after a loss and delivery stalls (fixed in v2.13.2).

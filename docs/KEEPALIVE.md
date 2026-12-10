@@ -37,8 +37,8 @@ On receipt: record the peer cadence; if echo is requested, reply at once with a 
 | Tier | API | Cadence (Amp default) | Eviction |
 |------|-----|-----------------------|----------|
 | Cold | (default) / `ClearWarm` | none | Silent > 5 s (or peer cadence window) |
-| Warm | `PeerLinkManager::MarkWarm` | `keepalive_warm_interval` (60 s) | Silent > window (dead-peer) |
-| Hot | `PeerLinkManager::MarkHot` | `keepalive_hot_interval` (20 s) | Silent > window (dead-peer) |
+| Warm | `AmpRuntime::MarkWarm` | `keepalive_warm_interval` (60 s) | Silent > window (dead-peer) |
+| Hot | `AmpRuntime::MarkHot` | `keepalive_hot_interval` (20 s) | Silent > window (dead-peer) |
 
 A link keeps the **highest** of three sources (the first two since v3.5.0):
 
@@ -83,4 +83,4 @@ Tests: `MeshLinkTest.VerifyLinkEvictsASilentLinkAndSaysSo`, `VerifyLinkKeepsALin
 
 ## Integration
 
-Drive via `AmpRuntime::Tick()` / `EndpointPump::Tick()`; an idle driver wakes for the next keepalive or window end, which the walk reports (`PeerLinkManager::SweepDueMs`, STACK.md § When to drive). Tests: `AdpConnTest.KeepaliveAnnouncesCadenceAndEchoes`, `AmpIntegrationTest.HotDialerKeepsColdInboundAlive`, `AmpIntegrationTest.HotLinkEvictedWhenPeerGoesSilent`.
+Drive via an `AmpDriver` (or `AmpRuntime::Drive()` by hand); an idle driver wakes for the next keepalive or window end, which the walk reports (`PeerLinkManager::SweepDueMs`, STACK.md § When to drive). Tests: `AdpConnTest.KeepaliveAnnouncesCadenceAndEchoes`, `AmpIntegrationTest.HotDialerKeepsColdInboundAlive`, `AmpIntegrationTest.HotLinkEvictedWhenPeerGoesSilent`.

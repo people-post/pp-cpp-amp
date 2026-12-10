@@ -17,7 +17,6 @@ under [testing/](testing/TEST_MATRIX.md) except the rows below.
 | Item | What | From |
 |------|------|------|
 | **A-INT-10** (stretch) | An integration test of the handshake under loss: an MSH chunk lost and resent by ADP's reliable delivery. The fault matrix still starts its faults after the handshake ([FAULT_CASES](FAULT_CASES.md)) | [TEST_MATRIX](testing/TEST_MATRIX.md#failure-propagation-matrix); pp-dude CURRENT_STATE § Next 4 |
-| **Budgets on by default** (v8) | A-ADV-01/05/07 are built ([HOST_API](HOST_API.md) 3d) but off in v7.x; pp-cpp-mesh's role presets turn them on first (CR031 step 4), then v8 makes them the default | [HOST_API](HOST_API.md); pp-dude CR031 |
 
 ## Left open by a decision (not planned)
 

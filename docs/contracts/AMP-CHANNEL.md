@@ -180,7 +180,7 @@ since v2.16.1 it forgets its mux, so it may outlive its link); and dial
 keys registered for one job are dropped with `UnregisterEndpoint` when it ends
 ([pp-cpp-amp STACK § Lifetimes](../STACK.md)).
 The closed callback can run while the component's own lock is held (a write that fails inside
-`EnqueueOutbound`): post the release to the io strand rather than locking inline.
+`Send`): post the release to the io strand rather than locking inline.
 
 ## Protocols on channels
 

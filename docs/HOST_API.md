@@ -1,48 +1,75 @@
 # The host API: what Amp gives a host
 
-**Status:** the supported surface, from v7.1.0; step 3e's additions in v7.2.0 (pp-dude capability-repos
-[CR031](https://github.com/people-post/pp-dude/blob/main/projects/capability-repos/DECISIONS.md), step 3; the design was
-proposed in #63, not merged). Builds on [ADR_LINK_PLANE](ADR_LINK_PLANE.md) (`AmpRuntime` is the product entry) and
+**Status:** v8.0.0 — the supported surface alone (pp-dude capability-repos
+[CR031](https://github.com/people-post/pp-dude/blob/main/projects/capability-repos/DECISIONS.md), step 9: a hard cut,
+no additive v7.8 release). The surface itself is v7.1.0's, with step 3e's additions (v7.2.0) and those since; the design
+was proposed in #63, not merged. Builds on [ADR_LINK_PLANE](ADR_LINK_PLANE.md) (`AmpRuntime` is the product entry) and
 [STACK § Product entry](STACK.md#product-entry).
+
+**Versions:** v7.1 the supported surface; v7.2 step 3e's verbs, the driver, the port; v7.3 the runtime named
+`AmpRuntime`; v7.4 the socket check; v7.5 a port's open goes direct over relayed; v7.6 the guest view; v7.7 a policy
+per class on a port; v7.7.1 lane-safe link-state reads; **v8.0 the hard cut** — the escapes and old forms go (§ v8),
+internal headers leave the include path, the runtime, stack and driver hide their internals, one link rule for a key,
+budgets on by default.
 
 A host embedding Amp gets six things, and nothing else:
 
-1. **A node** — `AmpStack` owns the socket, the identity and the peer table for one local peer.
+1. **A node** — `AmpStack` owns the socket, the identity and the peer table for one local peer: `AmpStack::Create` is
+   the only way to make an `AmpRuntime` (v8).
 2. **One driver** — one thread calls `ClaimDriver` / `Drive`; any other thread queues with `PostToIo`, `PostDeferred`,
    `PostAfter`, which never wait for the turn. `AmpDriver` (v7.2) is that thread: it claims and drives a runtime and
    waits idle on its socket until the next deadline, a datagram or posted work.
 3. **A dial** — an address in, a coded result out (`EnsureAssociation`, `BurstDial`).
-4. **A channel** — open or bind a protocol id with a `ChannelPolicy`; send, receive, be told when it ends.
+4. **A channel** — open or bind a protocol id with a `ChannelPolicy`; send, receive, be told how it ended
+   (`ChannelEnd`).
 5. **A snapshot** — who is up, who dropped and why, from any thread (`LinkEvent`, `LinkStateView`, `LinkStatsView`,
    `LinkSnapshotEx`); the host does not walk Amp's tables.
-6. **Budgets** — limits a host configures in `PeerLinkConfig`.
+6. **Budgets** — limits a host configures in `PeerLinkConfig` (on by default since v8).
 
-A caller names a peer and a channel. It does not receive a `PeerLink`, a `PeerLinkManager`, a `ChannelMux`, a session or
-a connection.
+A caller names a peer, a link (`LinkHandle`) and a channel. It never receives a `PeerLink`, a `PeerLinkManager`, a
+`ChannelMux`, a session or a connection: since v8 it cannot name one.
 
 ## The headers
 
-Supported headers are the host API: a change that breaks a host's build is a major version. **Internal** headers carry a
-first comment saying so; they stay installed until the next major (v8), then leave the public include. **Testing**
-headers are test doubles and faults consumers' tests may use (never their production code).
+Supported headers are the host API: a change that breaks a host's build is a major version. **Testing** headers are
+test doubles and faults consumers' tests may use (never their production code). **Internal** headers are Amp's own:
+since v8 they are not installed and not on a consumer's include path.
 
-| Kind | Headers |
-|---|---|
-| **Supported** (26) | `link/AmpStack.h`, `link/AmpRuntime.h`, `link/AmpDriver.h`, `link/ProtocolPort.h`, `link/AmpGuest.h`, `link/Types.h`, `link/LinkIdentity.h`, `link/LinkEvents.h`, `link/LinkStateView.h`, `link/LinkStatsView.h`, `link/CodedFailure.h`, `link/NamedTask.h`, `link/IoLaneMutex.h`, `link/AdpMultiaddr.h`, `link/PeerId.h`, `L3/ChannelSession.h`, `L3/ChannelPolicy.h`, `L3/ChannelBridge.h`, `L3/Capability.h`, `L3/AmpChannelLimits.h`, `L3/Types.h`, `L1/Clock.h`, `L1/CodedFailure.h`, `L1/Types.h`, `L1/DatagramIo.h`, `L1/OsUdpDatagramIo.h` |
-| **Testing** (3) | `L1/MemoryDatagramIo.h`, `L1/LossyDatagramIo.h`, `testing/LinkFaults.h` (v7.8) |
-| **Old names** (1, v7.3; leave at v8) | `link/MeshRuntime.h` (includes `link/AmpRuntime.h`) |
-| **Internal** (29) | `link/PeerLink.h`, `link/PeerLinkManager.h`, `link/EndpointPump.h`, `link/MeshPump.h` (its old name), `link/DriverThread.h`, `link/DialBook.h`, `link/LinkTable.h`, `link/DualDialElector.h`, `link/CarrierLane.h`, `link/AmpAdpCarrier.h`, `link/HostResolver.h`, `link/MshAdpHandshake.h`, `L3/ChannelMux.h`, `L3/ChannelWire.h`, `L3/MessageReassembly.h`, `L2/Session.h`, `L2/SessionAead.h`, `L2/SessionControl.h`, `L2/SessionCrypto.h`, `L2/SessionKeys.h`, `L2/MshHandshake.h`, `L2/MshMessages.h`, `L2/Types.h`, `L1/Connection.h`, `L1/Endpoint.h`, `L1/HmacBinder.h`, `L1/PacketProtection.h`, `L1/ReplayWindow.h`, `L1/WireCodec.h` |
+| Kind | Where | Headers |
+|---|---|---|
+| **Supported** (26) | `include/` | `link/AmpStack.h`, `link/AmpRuntime.h`, `link/AmpDriver.h`, `link/ProtocolPort.h`, `link/AmpGuest.h`, `link/Types.h`, `link/LinkIdentity.h`, `link/LinkEvents.h`, `link/LinkStateView.h`, `link/LinkStatsView.h`, `link/CodedFailure.h`, `link/NamedTask.h`, `link/IoLaneMutex.h`, `link/AdpMultiaddr.h`, `link/PeerId.h`, `L3/ChannelSession.h`, `L3/ChannelPolicy.h`, `L3/ChannelBridge.h`, `L3/Capability.h`, `L3/AmpChannelLimits.h`, `L3/Types.h`, `L1/Clock.h`, `L1/CodedFailure.h`, `L1/Types.h`, `L1/DatagramIo.h`, `L1/OsUdpDatagramIo.h` |
+| **Testing** (3) | `include/` | `L1/MemoryDatagramIo.h`, `L1/LossyDatagramIo.h`, `testing/LinkFaults.h` |
+| **Internal** (31) | `src/internal/` (not installed) | `link/PeerLink.h`, `link/PeerLinkManager.h`, `link/RuntimeCore.h`, `link/RuntimeAccess.h`, `link/EndpointPump.h`, `link/DriverThread.h`, `link/DialBook.h`, `link/LinkTable.h`, `link/DualDialElector.h`, `link/CarrierLane.h`, `link/AmpAdpCarrier.h`, `link/HostResolver.h`, `link/MshAdpHandshake.h`, `L3/ChannelMux.h`, `L3/ChannelSessionAccess.h`, `L3/ChannelWire.h`, `L3/MessageReassembly.h`, `L2/Session.h`, `L2/SessionAead.h`, `L2/SessionControl.h`, `L2/SessionCrypto.h`, `L2/SessionKeys.h`, `L2/MshHandshake.h`, `L2/MshMessages.h`, `L2/Types.h`, `L1/Connection.h`, `L1/Endpoint.h`, `L1/HmacBinder.h`, `L1/PacketProtection.h`, `L1/ReplayWindow.h`, `L1/WireCodec.h` |
 
 `ChannelBridge` stays supported: it is the splice a relay uses to forward opaque bytes between two sessions.
 
-Since v7.8 a host can be written against supported headers and supported types alone (§ v7.8 below); v8 then takes
-the internal headers out of the install (§ v8 below).
+**How the internals are hidden (v8).**
 
-## What the escapes are for, and their replacements
+- **Two include roots.** `include/` holds the supported and testing headers: it is what installs and what a
+  consumer's include path gets (each Amp library's `PUBLIC` include directory). `src/internal/` holds the internal ones
+  under the same `amp/...` paths: each Amp library takes it as a `PRIVATE` include directory, and Amp's own tests add
+  it for white-box tests of the internal classes. A consumer's `#include "amp/link/PeerLinkManager.h"` finds nothing.
+- **The pimpl.** `AmpRuntime` holds a `std::unique_ptr<RuntimeCore>` (internal; the old class body) and forwards every
+  call; its constructor is private (`AmpStack::Create` makes it). `AmpStack` holds its `adp::Endpoint` behind a
+  forward-declared `std::unique_ptr`, `AmpDriver` its `DriverThread`. `ChannelSession` forward-declares its mux; its
+  plumbing (`Bind`, `Mux`, `OrphanFromMux`) is private. `ChannelBridge`, `ProtocolPort` and `AmpGuest` include only
+  supported headers. `AmpRuntime::WithIoLock` stays a template: it takes the runtime's `IoLaneMutex` (supported).
+- **Amp's own reach behind them.** Two internal friends: `RuntimeAccess` (the core, the link manager, the endpoint —
+  for the driver's idle wait, the testing faults and white-box tests) and `ChannelSessionAccess` (a session's mux
+  plumbing — for the link plane and white-box tests). Anything a host does, Amp's tests do through the supported
+  surface; the lab (`tools/lab`) builds with a consumer's include path.
+- **Checked on every build.** Each supported and testing header compiles alone (a translation unit that includes only
+  it, built with a consumer's include path), and ctest `amp_supported_headers_stand_alone` fails when a header under
+  `include/` is marked internal (each internal header's first line says "Internal to pp-cpp-amp"), when a supported
+  header's `amp/...` includes do not all resolve under `include/` (the compiler's `-MM`, with only `include/` on the
+  path), or when an internal header is reachable from a consumer's include path (every Amp library's interface include
+  directories).
 
-The internal objects are reached today through `AmpRuntime::Links()` / `AmpStack::Links()`, `WithLiveLink`,
-`FindLink`, `ChannelSession::Mux()` and `AmpStack::GetEndpoint()`. Each use gets a `AmpRuntime` method (step 3b) before
-the escapes leave at v8:
+## What the escapes were for, and their replacements
+
+Until v8 the internal objects were reached through `AmpRuntime::Links()` / `AmpStack::Links()`, `WithLiveLink`,
+`FindLink`, `ChannelSession::Mux()` and `AmpStack::GetEndpoint()`. Each use got an `AmpRuntime` method (step 3b); the
+escapes left at v8 (§ v8):
 
 | A host reaches for | Through | Replacement on `AmpRuntime` |
 |---|---|---|
@@ -54,29 +81,30 @@ the escapes leave at v8:
 | Datagram counters | `GetEndpoint().Stats()` (pp-node's metrics, tests) | `DatagramStats` (its `EndpointStats` moves to the supported `L1/Types.h`) |
 | Listen addresses, advertised protocols, nested-carrier accept | `Links()` | Already on `AmpRuntime`: `SetLocalListenMultiaddrs`, `SetAdvertisedProtocols`, `EnableNestedCarrierAccept` |
 
-Callers today, outside this repo: pp-cpp-mesh (`MeshHost`, `DhtServer`, punch, dial-back, circuit, media relay, tests),
-pp-cpp-comms (`LiveLinkCoordinator`, delivery's transports, tests), pp-ledger (`AmpLedgerServer`,
+The callers outside this repo were pp-cpp-mesh (`MeshHost`, `DhtServer`, punch, dial-back, circuit, media relay,
+tests), pp-cpp-comms (`LiveLinkCoordinator`, delivery's transports, tests), pp-ledger (`AmpLedgerServer`,
 `AmpLedgerTransport`, `LedgerAmpRuntime`, its public `AmpHost.h`), pp-node (tools, metrics), pp-dude (the call probe),
-pp-cpp-core (`NodeMeshServices`). Each moves in its own CR031 step, while still on v7.x.
+pp-cpp-core (`NodeMeshServices`); each moves when it takes v8 (CR031 step 9).
 
 ## The rest of step 3
 
-- **3c, one coded result** (built; additions only — the old forms leave at v8):
+- **3c, one coded result** (built; the old forms left at v8):
 
   | What | New | Old form |
   |---|---|---|
   | A channel opening | `AmpRuntime::AwaitChannelOpen` (by dial key or link handle): the channel's id, or `ChannelOpenErr` `Refused` / `LinkGone` / `Timeout` (`link/Types.h`) | `WhenChannelOpen` / `WhenChannelOpenIn` (bool) |
   | A send | `ChannelSession::Send`: `ChannelSendErr` `Closed` / `TooLarge` / `Failed` (`L3/Types.h`); a failed write still closes the session | `EnqueueOutbound` (bool) |
-  | A channel's end | `DescribeChannelEnd(reason)` → `ChannelEnd`: a `ChannelEndReason` and, for a peer's RESET, its code (`L3/Types.h`); the reason strings stay the log names | Matching the strings; the closed callback switches to `ChannelEnd` at v8 |
-  | A burst dial | `BurstDialResult::code`: a dial's `PeerLinkManager::Err` (no address: `EndpointNotRegistered`; the window ran out: `DialTimeout`; else the last dial's) | `BurstDialResult::error` (text, stays) |
+  | A channel's end | The closed callback's `ChannelEnd` (v8): a `ChannelEndReason`, for a peer's RESET its code, and the log name (`L3/Types.h`) | Matching the `const char*` reason's strings |
+  | A burst dial | `BurstDialResult::code`: a dial's `LinkErr` (no address: `EndpointNotRegistered`; the window ran out: `DialTimeout`; else the last dial's) | `BurstDialResult::error` (text, stays) |
   | A coded failure | `pp::adp::CodedFailure` / `pp::amp::CodedFailure` (and `CodedRoe`) are aliases of pp-cpp-common's `pp::CodedFailure`: one type everywhere. pp-cpp-amp now pins pp-cpp-common v1.8.0 | Two copies of the same template |
 
-  `PeerLinkManager::Err` gains no value: pp-cpp-mesh switches on it exhaustively, so a new one would break its build on
-  a minor. The new results have enums of their own. A layer category on `pp::CodedFailure` (so a wrapped error's layer
+  `LinkErr` (then `PeerLinkManager::Err`) gained no value: pp-cpp-mesh switches on it exhaustively, so a new one would
+  break its build on a minor. The new results have enums of their own. A layer category on `pp::CodedFailure` (so a wrapped error's layer
   is not only in its bracketed text) needs a pp-cpp-common change and is left for later.
 - **3d, the budgets:** `PeerLinkConfig::budgets` (`PeerLinkBudgets`, [TUNING](TUNING.md#budgets-peerlinkconfigbudgets)).
-  **Built but off by default** in v7.x (every limit 0): pp-cpp-mesh's role presets (phone, desktop, serving node; CR031
-  step 4) turn them on; on by default at v8. No wire change: an old peer reads each refusal as one it already knew.
+  Off by default in v7.x (every limit 0), when pp-cpp-mesh's role presets (phone, desktop, serving node; CR031 step 4)
+  turned them on; **on by default since v8**, at the desktop preset (§ v8: two behaviour changes). No wire change: an
+  old peer reads each refusal as one it already knew.
 
   | Budget | Threat | What happens past it |
   |--------|--------|----------------------|
@@ -112,7 +140,7 @@ events for peer-connected listeners). What is left, each added to the thing it b
 | `SetRttObserver` | `MeshHost`'s link log | **Snapshot:** `SetRttObserver` on `AmpRuntime`, beside `DatagramStats` |
 | `GetClock().NowMs()` | `MeshHost`, `AmpChannelOpen.h` | **Node:** `AmpRuntime::NowMs()` |
 | `SetMaxAcceptedConnections` | `MeshHost` | **Budgets:** derived by Amp from `max_links` and `max_pending_inbound`; the host stops setting it |
-| `PeerLinkManager::Err` / `Failure` in public headers | `AmpLinkErr.h`, DHT, directory | **Dial:** the enum in the supported `link/Types.h` (`LinkErr`, same values; `PeerLinkManager::Err` an alias until v8) |
+| `PeerLinkManager::Err` / `Failure` in public headers | `AmpLinkErr.h`, DHT, directory | **Dial:** the enum in the supported `link/Types.h` (`LinkErr`, same values; `PeerLinkManager::Err` was an alias until v8) |
 
 **The port, Amp's half** (`link/ProtocolPort.h`, from `AmpRuntime::Port(protocol_id, policy)`): **a protocol on a
 link**. The mesh's port is the same shape for **a protocol to a peer** (it reaches the peer, then opens through
@@ -122,14 +150,14 @@ The port is the hand-off: a mesh does not hand out its Amp node.
 - **Serve:** each channel a peer opens arrives bound (a `PortChannel`: link, PeerId, session); the server sets its
   handlers before returning, or `Reset`s it. One port of a runtime serves a protocol id at a time; destroying the port
   stops serving.
-- **Open** by a dial key or PeerId (on a Connected link to the peer if there is one — `OpenChannel`'s rule, except that
-  a direct link to the peer is taken over a relayed one under the key (v7.5): a channel opened while relayed stays where
-  it is, a new one goes direct once a direct link is up — else after dialing), or on a link handle (a
-  relay's target link). The session is bound with the caller's handlers at once, so no frame the peer sends first is
+- **Open** by a dial key or PeerId (on a Connected link to the peer if there is one — a direct link to the peer over a
+  relayed one under the key (v7.5; `OpenChannel`'s rule too since v8): a channel opened while relayed stays where it
+  is, a new one goes direct once a direct link is up — else after dialing), or on a link handle (a relay's target
+  link). The session is bound with the caller's handlers at once, so no frame the peer sends first is
   missed; the holder hears of the end only once the channel opened. `done` answers once, within the deadline.
 - **Warm** / **ClearWarm** a peer.
 - With it, `AmpRuntime::CountOpenChannelsByProtocol` (an operator's gauge; pp-node's metrics read it through
-  `Links()`).
+  `Links()` before).
 
 | `PortOpenErr` | From | What a caller does |
 |---|---|---|
@@ -142,20 +170,17 @@ The port is the hand-off: a mesh does not hand out its Amp node.
 
 Local only: nothing here changes the wire. The dial's own `LinkErr` stays in the failure's message.
 
-**v7.3: the runtime is Amp's.** `MeshRuntime` is now **`AmpRuntime`** (`link/AmpRuntime.h`; Hongwei, 2026-12-09): a
+**v7.3: the runtime is Amp's.** `MeshRuntime` became **`AmpRuntime`** (`link/AmpRuntime.h`; Hongwei, 2026-12-09): a
 class in Amp is not named for the layer above it — any host drives it, pp-ledger's standalone node with no mesh at all.
-Until v8 the class itself keeps the name `MeshRuntime` and `AmpRuntime` is the alias (`using AmpRuntime =
-MeshRuntime;`): a host's `class MeshRuntime;` forward declaration keeps building (an alias cannot be forward-declared,
-pp-cpp-mesh's `MeshPorts.h` has one), so no build breaks on a minor. Write `AmpRuntime` and include
-`link/AmpRuntime.h` (do not forward-declare it until v8); `link/MeshRuntime.h` only includes it. At v8 the class is
-`AmpRuntime` and the old name and header leave. The
-internal `MeshPump` is `EndpointPump` (its old name an alias too). Each consumer moves at its CR031 step.
+Until v8 the class itself kept the name `MeshRuntime` with `AmpRuntime` its alias, so a host's `class MeshRuntime;`
+forward declaration kept building on a minor. Since v8 the class is `AmpRuntime` (`class AmpRuntime;` forward-declares
+it) and the old name, `link/MeshRuntime.h` and `link/MeshPump.h` are gone.
 
 **Also v7.3** (found at CR031 step 4c-1): `AmpRuntime::AddPeerConnectedListener` / `RemovePeerConnectedListener` (and
 `PeerConnectedListener` in `link/Types.h`), for the mesh's rendezvous park, which waited on the link manager's — told
 at the same point, after the capability exchange started, later than `LinkEvent::Kind::Connected`. Not a new
 `LinkEvent::Kind`: a host switching on the kinds would stop building on a minor. A multiaddr check is
-`ParseAdpMultiaddr` (supported), not `DialBook::CheckEndpoint`. And `AmpRuntime::SendPrimer(peer, ttl)`: a NAT primer (one
+`ParseAdpMultiaddr` (supported), not `DialBook::CheckEndpoint` (internal). And `AmpRuntime::SendPrimer(peer, ttl)`: a NAT primer (one
 byte any endpoint drops, sent with a low IP TTL) that opens this side's NAT mapping before a punch's burst and dies
 before the peer's NAT, so the peer's first datagram finds a mapping instead of taking our port (pp-cpp-mesh's lab, L2:
 two Linux NATs lost the race about half the time). `DatagramIo::SendWithTtl` underneath; an IO without it sends nothing. A punch asks for them through **`BurstDial`'s
@@ -204,55 +229,41 @@ answerer's media went reliable, or its control lost its keepalive. **`Port(id, P
   `Refused` at once for a class the port has none for. The channel it hands over says its class.
 - A port made with one policy (`Port(id, policy)`) behaves as before: every inbound channel is bound with it.
 
-## v7.8: a host on supported headers alone
+## What v8.0 moved (drafted as v7.8)
 
 Decided at CR031 step 9 (Hongwei, 2026-12-09; pp-dude capability-repos NETWORK_LAYERS § *Decided at step 9*, point 1).
-Additive: nothing removed, no behaviour changed, every consumer builds as it did. After it a consumer can be written
-entirely against supported headers and supported types, so v8 can drop the escapes and the internal headers; the
-consumers move in CR031 steps 9.2–9.6, while still on v7.x.
+Drafted as an additive v7.8, which the hard cut folded into v8.0 (it was never tagged): what a host needs from the
+internal headers moved into supported ones, so a host is written against supported headers and supported types alone.
 
-**The supported types out of internal headers.** Each old name still works: the internal header includes the new home
-or aliases it.
+**The supported types out of internal headers.**
 
-| Type | Was in (internal) | Now in (supported) | The old name |
-|---|---|---|---|
-| `MshIdentity`, `ByteVector` | `L2/Types.h` | `link/Types.h` | `L2/Types.h` includes `link/Types.h` |
-| `MuxTuning`, `OpenBudget` | `L3/ChannelMux.h` | `L3/Types.h` | `L3/ChannelMux.h` includes `L3/Types.h` |
-| `kChannelResetCodeDefault` (`ChannelSession::Reset`'s default) | `ChannelMux::kResetCodeDefault` | `L3/Types.h` | `ChannelMux::kResetCodeDefault` is it |
-| `adp::ConnectionStats` | `L1/Connection.h` | `L1/Types.h` (beside `EndpointStats`) | `L1/Connection.h` includes `L1/Types.h` |
-| `ProtocolHandler`, `CapabilityHandler`, `ListenAddrDisclosure` | `PeerLinkManager.h` (and `ListenAddrDisclosure` again in `AmpRuntime.h`) | `link/Types.h`, one definition | `PeerLinkManager::`… and `AmpRuntime::ListenAddrDisclosure` are aliases |
+| Type | Was in (internal) | Now in (supported) |
+|---|---|---|
+| `MshIdentity`, `ByteVector` | `L2/Types.h` | `link/Types.h` |
+| `MuxTuning`, `OpenBudget` | `L3/ChannelMux.h` | `L3/Types.h` |
+| `kChannelResetCodeDefault` (`ChannelSession::Reset`'s default) | `ChannelMux::kResetCodeDefault` | `L3/Types.h` |
+| `adp::ConnectionStats` | `L1/Connection.h` | `L1/Types.h` (beside `EndpointStats`) |
+| `ProtocolHandler`, `CapabilityHandler`, `ListenAddrDisclosure` | `PeerLinkManager.h` (and `ListenAddrDisclosure` again in `AmpRuntime.h`) | `link/Types.h`, one definition |
 
-`MshIdentity` goes to `link/Types.h`, not `link/LinkIdentity.h`: `link/Types.h` already uses `ByteVector` itself
+`MshIdentity` went to `link/Types.h`, not `link/LinkIdentity.h`: `link/Types.h` already uses `ByteVector` itself
 (`PeerLinkConfig::peer_id_from_identity`, `IdentityPublicKeyFingerprint`) and is the base every supported link header
 includes, while `LinkIdentity.h` (link ids and handles) includes `link/Types.h`, so `ByteVector` there would be a cycle.
-A host meets the identity where it meets `PeerLinkConfig`: `AmpStack::Create`.
+A host meets the identity where it meets `PeerLinkConfig`: `AmpStack::Create`. The internal headers that held them
+include the new homes.
 
 **Supported signatures take supported types.** `BurstDialResult::code` is a `LinkErr`; `AmpRuntime`'s
 `EnsureAssociation`, `OpenChannel`, `EstablishNestedOverCarrier`, `SetProtocolHandler`, `SetCapabilityHandler` and
 `SetListenAddrDisclosure` name `LinkCb`, `ChannelCb`, `ProtocolHandler`, `CapabilityHandler` and
-`ListenAddrDisclosure` from `link/Types.h`. Each is the same type as the `PeerLinkManager::` name it replaces (an
-alias), so a caller or a switch that spells the old one compiles.
+`ListenAddrDisclosure` from `link/Types.h` (the `PeerLinkManager::` names were aliases of them, gone at v8).
 
 **Supported headers that stand alone.** `link/Types.h` no longer includes `L3/ChannelMux.h`, `L2/Types.h` or
 `<sodium.h>` (only its .cpp uses libsodium); `L3/Capability.h` no longer includes `L3/ChannelWire.h`;
-`link/LinkStatsView.h` no longer includes `L1/Connection.h`; `link/PeerId.h` no longer includes `L2/Types.h`. So 22
-supported and testing headers reach no internal header: every one but the eight below. `tests/supported_headers`
-checks it on every build: each supported header compiles alone (a translation unit that includes only it), and ctest
-`amp_supported_headers_stand_alone` asks the compiler which headers each includes (`-MM`) and fails when a supported
-one reaches a header marked internal, or when one of the eight no longer does (the list stays what v8 has left).
+`link/LinkStatsView.h` no longer includes `L1/Connection.h`; `link/PeerId.h` no longer includes `L2/Types.h`. The eight
+that held internal members or signatures (`AmpRuntime.h`, `AmpStack.h`, `MeshRuntime.h`, `AmpDriver.h`,
+`ChannelSession.h`, and through it `ChannelBridge.h`, `ProtocolPort.h`, `AmpGuest.h`) stand alone with v8's pimpl
+(§ The headers).
 
-The eight hold internal members or signatures, and stand alone with v8's pimpl:
-
-| Header | Still needs | Because of |
-|---|---|---|
-| `link/AmpRuntime.h` | `PeerLinkManager.h` (with it `PeerLink.h`, `DialBook.h`, `LinkTable.h`, the L2 session and handshake headers, `L3/ChannelMux.h`), `EndpointPump.h`, `HostResolver.h`, `L1/Endpoint.h` | Members `PeerLinkManager links_`, `EndpointPump pump_`, `HostResolver resolver_`, `adp::Endpoint& endpoint_`; `Links()`, `GetEndpoint()`, the `adp::Endpoint&` constructor; `WithLiveLink` / `WithLiveLinkByDialKey`, templates over `PeerLink&` |
-| `link/AmpStack.h` | `link/AmpRuntime.h`, `L1/Endpoint.h` | `std::unique_ptr<adp::Endpoint>`, `GetEndpoint()`, `Links()` |
-| `link/MeshRuntime.h` | `link/AmpRuntime.h` | The old name's header; it leaves at v8 |
-| `link/AmpDriver.h` | `link/DriverThread.h` | Member `DriverThread thread_` (and `kMaxIdleWait` is its) |
-| `L3/ChannelSession.h` | `L3/ChannelMux.h` (with it `ChannelWire.h`, `MessageReassembly.h`, `L1/PacketProtection.h`) | `ChannelMux* mux_`, `Bind(ChannelMux&, …)`, `Mux()`, `OrphanFromMux()`. A forward declaration would do for the class itself, but a host that calls `Mux()->…` gets the mux's definition through this include: dropping it would break that build on a minor |
-| `L3/ChannelBridge.h`, `link/ProtocolPort.h`, `link/AmpGuest.h` | `L3/ChannelSession.h` | Sessions in their signatures; nothing internal of their own. They stand alone when `ChannelSession.h` does |
-
-**Small supported reads** (what a host read of a `PeerLink`):
+**Small supported reads** (what a host read of a `PeerLink` before):
 
 | Read | Answers | Thread |
 |---|---|---|
@@ -261,8 +272,8 @@ The eight hold internal members or signatures, and stand alone with v8's pimpl:
 | `AmpRuntime::LocalCapability()` → `CapabilityPayload` | A copy of the offer this node makes (listen addresses before the disclosure policy picks who hears them) | Any; off the lane it waits for the turn (the io lock), as `CountOpenChannelsByProtocol` does: read it now and then |
 | `AmpGuest::IsReachable`, `PreferredMultiaddr`, `GetLinkSnapshot`, `SnapshotByPeerId`, `LinksOfPeer`, `SnapshotOf` | The runtime's | The runtime's: lane-safe link-state reads (v7.7.1) |
 
-And `ChannelSession::Send(std::span<const uint8_t>)`: the coded form of `EnqueueOutbound(span)` (a relay's fan-out, no
-copy per channel), so every `EnqueueOutbound` has a `Send` to move to.
+And `ChannelSession::Send(std::span<const uint8_t>)`: a send from the caller's bytes (a relay's fan-out, no copy per
+channel), so every `EnqueueOutbound` has a `Send` to move to.
 
 **The testing header** `amp/testing/LinkFaults.h` (namespace `pp::amp::testing`; tests only): faults that come from
 below the link plane, which no supported call makes on purpose. Both take the io lock (any thread; off the lane they
@@ -274,31 +285,64 @@ wait for the turn).
 | `LoseAssociation(runtime, link, AssociationLoss::Silent)` | As above, with no word to the peer: its link stays, stale (a NAT rebind) | The same with the Close dropped (`DropNext(1)`) |
 | `CloseChannelFromBelow(runtime, link, channel_id)` | The mux closes the channel with no session asked: the peer's session ends `PeerClosed` | `FindLink(key)->Mux()->CloseChannel(id)` |
 
-## v8: what leaves, and what to use instead
+## v8: what left, and what to use instead
 
-Decided at CR031 step 9 (point 7). One major, consumers break once; each moves onto the right-hand column while still
-on v7.x (steps 9.2–9.6), so v8 needs only a pin bump.
+Decided at CR031 step 9 (point 7; amended the same day by Hongwei: a hard cut — every consumer is ours and pins exact
+tags, so there is no additive v7.8 release and no compatibility shim: Amp v8.0, then pp-cpp-mesh v12.0 on it, then each
+consumer once, its migration and its pin bump in one PR). **Consumers break once; this table is their migration.**
+Everything in the right-hand column is in v8.0.
 
-| Leaves at v8 | Use instead (all on v7.8) |
+| Left at v8 | Use instead |
 |---|---|
-| Internal headers in the install (the 29 above): a consumer that includes one stops building | The supported headers; the types they held are in supported ones (§ v7.8) |
-| `AmpRuntime::Links()`, `AmpStack::Links()` (the `PeerLinkManager`), and with them `FindLink`, `FindLinkByPeerId`, `ResolveConnectedLink`, `CountConnectedLinksForPeerId`, `FindConnectedLinkByPeerId` | `ConnectedLinkFor`, `SnapshotByDialKey`, `SnapshotByPeerId`, `LinksOfPeer`, `SnapshotOf`, `IsConnected`, `IsReachable`; and the verbs of the tables above (`SetInboundAdmission`, `CountLinks`, `SetListenAddrDisclosure`, `OpenChannel(LinkHandle, …)`, `BindChannel(LinkHandle, …)`, `AwaitChannelOpen(LinkHandle, …)`, `VerifyLink`, `LocalCapability`, `RemoteCapability` …) |
+| Internal headers on the include path (the 31 above, and `link/MeshPump.h`): a consumer that includes one stops building | The supported headers; the types they held are in supported ones (§ What v8.0 moved) |
+| `AmpRuntime::Links()`, `AmpStack::Links()` (the `PeerLinkManager`), and with them `FindLink`, `FindLinkByPeerId`, `ResolveConnectedLink`, `CountConnectedLinksForPeerId`, `FindConnectedLinkByPeerId` | `ConnectedLinkFor`, `SnapshotByDialKey`, `SnapshotByPeerId`, `LinksOfPeer`, `SnapshotOf`, `IsConnected`, `IsReachable`; and the verbs of the tables below (`SetInboundAdmission`, `CountLinks`, `SetListenAddrDisclosure`, `OpenChannel(LinkHandle, …)`, `BindChannel(LinkHandle, …)`, `AwaitChannelOpen(LinkHandle, …)`, `VerifyLink`, `LocalCapability`, `RemoteCapability` …) |
 | `AmpRuntime::WithLiveLink`, `WithLiveLinkByDialKey` | `SnapshotOf(handle)` (PeerId, dial key, path, keepalive tier), `RemoteIdentity(handle)`, `PublishedLinkByDialKey(key)` / `ConnectedLinkFor(key)` |
 | `PeerLink::GetKeepaliveTier` (through `FindLink`) | `LinkSnapshotEx::keepalive_tier` |
 | `ChannelSession::Mux()` | `AmpRuntime::GetChannelState(link, id)`, `ChannelSession::SetPolicy`, `ChannelSession::Reset(code)`, `ChannelOpenErr::RefusedNoHandler`, `AwaitChannelOpen` (it resets an open that ran out of time); in tests `testing::CloseChannelFromBelow` |
-| `ChannelSession::Bind(ChannelMux&, …)`, `OrphanFromMux()` (Amp's plumbing) | `AmpRuntime::BindChannel`, or the session a port hands over |
+| `ChannelSession::Bind(ChannelMux&, …)`, `OrphanFromMux()` (Amp's plumbing, private now) | `AmpRuntime::BindChannel` (by key or `LinkHandle`), or the session a port hands over |
 | `PeerLink::ConnectionOrNull()->Close()` (through `FindLink`) | In tests `testing::LoseAssociation`; in production `RequestDropLink` |
 | `AmpRuntime::GetEndpoint()`, `AmpStack::GetEndpoint()` | `SetAcceptInbound`, `DatagramStats`, `NowMs`, `SendPrimer`, `CheckSocket`, `SetSocketCheckObserver`, `SetRttObserver`, `AmpStack::LocalEndpoint` |
-| `AmpRuntime(adp::Endpoint&, MshIdentity, peer_id, config)` (the runtime made over an endpoint a host built) | `AmpStack::Create(io, clock, {identity, peer_id, config})`, then `Runtime()`; tests the same with `MemoryDatagramIo` and `VirtualClock` |
-| The class name `MeshRuntime`, `link/MeshRuntime.h` | `AmpRuntime`, `link/AmpRuntime.h`; a forward declaration `class AmpRuntime;` only from v8 (until then include the header) |
+| `AmpRuntime(adp::Endpoint&, MshIdentity, peer_id, config)` (the runtime made over an endpoint a host built) | `AmpStack::Create(io, clock, {identity, peer_id, config})`, then `Runtime()`; tests the same with `MemoryDatagramIo` and `VirtualClock` (and `SetAcceptInbound(true)` where the endpoint's `SetAcceptEnabled(true)` was) |
+| The class name `MeshRuntime`, `link/MeshRuntime.h` | `AmpRuntime`, `link/AmpRuntime.h`; a forward declaration `class AmpRuntime;` works now |
 | `link/MeshPump.h` / `MeshPump` (and the internal `EndpointPump`) | `AmpDriver` |
-| `PeerLinkManager::Err`, `Failure`, `LinkRoe`, `ChannelRoe`, `LinkCb`, `ChannelCb`, `ProtocolHandler`, `CapabilityHandler`, `ListenAddrDisclosure`, `PeerConnectedListener` | `LinkErr`, `LinkFailure`, `LinkRoe`, `ChannelRoe`, `LinkCb`, `ChannelCb`, `ProtocolHandler`, `CapabilityHandler`, `ListenAddrDisclosure`, `PeerConnectedListener` (`link/Types.h`) |
+| `PeerLinkManager::Err`, `Failure`, `LinkRoe`, `ChannelRoe`, `LinkCb`, `ChannelCb`, `ProtocolHandler`, `CapabilityHandler`, `ListenAddrDisclosure`, `PeerConnectedListener`, `PeerConnectedListenerId`; `AmpRuntime::ListenAddrDisclosure` | `LinkErr`, `LinkFailure`, `LinkRoe`, `ChannelRoe`, `LinkCb`, `ChannelCb`, `ProtocolHandler`, `CapabilityHandler`, `ListenAddrDisclosure`, `PeerConnectedListener`, `PeerConnectedListenerId` (`link/Types.h`) |
 | `ChannelMux::kResetCodeDefault` | `kChannelResetCodeDefault` (`L3/Types.h`) |
-| `ChannelSession::EnqueueOutbound(vector)` / `(span)`, returning a bool | `Send(vector)` / `Send(span)`, returning `CodedRoe<void, ChannelSendErr>` |
-| `WhenChannelOpen` / `WhenChannelOpenIn` (bool) | `AwaitChannelOpen(key or link, channel_id, remaining, ChannelOpenCb)` |
-| The closed callback's `const char* reason` (`ChannelSession::ClosedCallback`) | It takes a `ChannelEnd` at v8. Until then read the reason only through `DescribeChannelEnd(reason)` and branch on the `ChannelEnd`, so the v8 change is the parameter's type alone |
+| `ChannelSession::EnqueueOutbound(vector)` / `(span)`, returning a bool (false only once closed) | `Send(vector)` / `Send(span)`, returning `CodedRoe<void, ChannelSendErr>`: `Closed`, or `TooLarge` / `Failed` for a write that failed (which closes the session, as before) |
+| `AmpRuntime::WhenChannelOpen` / `WhenChannelOpenIn` (bool) | `AwaitChannelOpen(key or link, channel_id, remaining, ChannelOpenCb)`: the id, or `Refused` / `RefusedNoHandler` / `LinkGone` / `Timeout`. Unlike the bool form, an open that ran out of time is reset |
+| The closed callback's `const char* reason` (`ChannelSession::ClosedCallback`, `PortHandlers::on_closed`) | `const ChannelEnd&` (below): branch on `end.reason`, log `end.text` (the string the callback was given before) |
 
-Also at v8, behaviour rather than names: the runtime, the stack and the driver go behind a pimpl (the eight headers
-above stand alone); `OpenChannel` by key takes the port's link rule (a direct link over a relayed one); the budgets are
-on by default.
+**The closed callback's `ChannelEnd`** (`L3/Types.h`): `ChannelSession::ClosedCallback` is
+`std::function<void(const ChannelEnd& end)>`.
 
+```cpp
+struct ChannelEnd {
+  ChannelEndReason reason;              // Closed, Reset, PeerClosed, PeerReset, OpenRefused, OpenRefusedNoHandler,
+                                        // ReadTimeout, BadMessage, UnknownFrameType, WriteFailed, LinkDropped,
+                                        // MuxDestroyed, Other
+  std::optional<uint32_t> reset_code;   // PeerReset: the peer's RESET code, when Amp can read it
+  const char* text;                     // the log name ("close", "peer_reset: code 7", "link-dropped" …): never null,
+                                        // lives as long as the process
+};
+```
+
+A callback that matched strings switches on `reason`; one that logged the reason logs `text`. `DescribeChannelEnd(text)`
+stays: it reads a reason's text (one a host kept, or logged) as a `ChannelEnd`.
+
+## v8: two behaviour changes
+
+**One rule for a key's link.** `OpenChannel` by a dial key or PeerId takes the port's rule (`ProtocolPort`'s since
+v7.5): the key's own Connected link — but when that is relayed (carrier-backed) and a direct link to the same peer is
+up, the direct one; else the peer's best Connected link (direct, then relayed). It is the one rule across Amp: an
+open, a bind (`BindChannel`), a wait (`AwaitChannelOpen`) and a read (`ConnectedLinkFor` live and published,
+`GetLinkSnapshot`, `VerifyLink`) by key all take the same link, so a channel opened by key is bound and awaited where it
+was opened. #235's key-own-link-first goes: before, an open by a key whose own link was relayed stayed relayed though a
+punch or a dial had brought a direct link up. A channel already open on the relayed link stays there; a new one goes
+direct. To open on the relayed link itself, open on its `LinkHandle`. (Tests: `ProtocolPortTest.OpenChannelByAKeyWhose
+LinkIsRelayedTakesTheDirectLinkToo`, `…AnOpenByAKeyWhoseLinkIsRelayedTakesADirectLinkToTheSamePeer`.)
+
+**Budgets on by default.** `PeerLinkConfig::budgets` defaults to pp-cpp-mesh's desktop preset (the defaults:
+[TUNING](TUNING.md#budgets-peerlinkconfigbudgets)): a source's pre-session datagrams 64 a second (counting 4096 sources
+a window), an association's plain datagrams before it has keys 256, a peer's channel opens 64 a second, a peer's rekeys
+at most every 10 s. A host overrides them (the mesh's roles do: a phone, a serving node); `PeerLinkBudgets::Off()` is
+v7.x's all-off. No wire change: an old peer reads each refusal as one it already knew. (Tests:
+`PeerLinkConfigTest.TheBudgetsAreOnByDefault`, `AmpIntegrationTest.OpenBudgetIsOnByDefault`.)

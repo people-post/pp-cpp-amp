@@ -109,5 +109,6 @@ lifetime, sync-callback reentrancy, or PeerId vs dial-alias confusion.
 ## Consequences
 
 - Breaking Amp API for handlers / FindLink → bump major (`v2.x`).
-- Browser L4 migrates off `PeerLinkManager&` and `FindLink`.
+- Browser L4 migrates off `PeerLinkManager&` and `FindLink` (done: since v8 a host cannot reach either;
+  [HOST_API § v8](HOST_API.md#v8-what-left-and-what-to-use-instead)).
 - Dogfood call-media circuit hop remains the regression oracle.
