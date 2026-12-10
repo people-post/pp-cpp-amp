@@ -256,3 +256,19 @@ Each phase is measured in the lab and needs a serving node's release before grou
 - **Fragments fill the link's budget; no datagram past 1 232 B.** Under wire v1 a fragment carried 900 B on every link (the mux's fixed limit), so a direct link's datagrams stayed near 1 050 B, and on a nested link a full inner frame (~960 B sealed) was over the outer link's 900 B and was fragmented a second time.
   - Each mux now takes its link's budget: a direct link carries one sealed packet's payload (1 203 B; fragments of 1 178 B), a nested link what rides one outer DATA frame whole (1 168 B; fragments of 1 143 B). About 30 % more video data per packet, never fragmented twice.
   - Going past ~1 400 B would need path-MTU probing. A VPN, a WireGuard tunnel (1 420), PPPoE (1 492) or a carrier's tunnel would otherwise drop large packets with no error, for about 1 % of video bytes saved once H1 and H2 cut per-packet overhead.
+
+## A030 — Each channel keeps its own order; the link delivers as packets arrive
+
+**Date:** 2026-12-10  
+**Status:** Accepted (pp-specs traffic-classes TC004; how, decided 2026-12-10: receiver-side, no wire change), built in v9.0.0.  
+**Decision:** A link hands its sealed reliable packets up as they arrive; the mux reads each reliable channel's DATA,
+FRAG and CLOSE in its own `channel_seq` order and holds a frame that comes early, or before its channel opened
+([AMP-CHANNEL § Order](contracts/AMP-CHANNEL.md#order-v9)). Order across channels of one link is no longer kept. The
+handshake's plain packets keep the link's order.  
+**Rationale:** One sequence per link held every channel back by a lost packet of any one — a file's fragment delayed a
+call's control and every heartbeat by a resend timeout, long enough for a path to look lost when it was not. Frames
+already carried their channel's sequence, so nothing changes on the wire: the sender is the same, and a reader of any
+version reads a sender of any version. It is a major version for hosts only, which may have leaned on order across
+channels.  
+**Alternatives rejected:** a new wire version negotiated per link (the plan before; more code and two wire paths for
+the same result); one sequence per traffic class (a stream's loss still held its class's other streams back).

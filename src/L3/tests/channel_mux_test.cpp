@@ -2,6 +2,7 @@
 #include "amp/L3/ChannelPolicy.h"
 #include "amp/L3/ChannelSession.h"
 #include "amp/L3/ChannelSessionAccess.h"
+#include "amp/L3/ChannelWire.h"
 #include "amp/L3/UplinkPacer.h"
 #include "amp_test_link.h"
 
@@ -921,6 +922,110 @@ TEST(ChannelMuxTest, PastTheUplinkFramesWaitAndGoByClass) {
   pacer.SetRate(0, now);
   ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*media, std::vector<uint8_t>(1000, 1))));
   EXPECT_EQ(arrivals.back(), "video") << "no limit: at once";
+}
+
+/** Frames the initiator sends, kept (not delivered) so a test hands them to the responder in the order it likes. */
+struct CapturingTransport {
+  std::vector<std::vector<uint8_t>> frames;
+  void Attach(test::AmpTestLink& link) {
+    link.initiator.mux.SetTransport([this](adp::QosClass, std::vector<uint8_t> frame) {
+      frames.push_back(std::move(frame));
+      return Roe<void>();
+    });
+  }
+};
+
+// Ordering per channel (v9; pp-specs traffic-classes TC004): frames reach the mux as their packets arrive. A
+// channel's own are dispatched in its order — an early one waits — and frames that come before their channel's OPEN
+// wait for it; another channel's never wait for this one's.
+TEST(ChannelMuxTest, EachChannelKeepsItsOwnOrderAndNoneWaitsForAnother) {
+  auto link_result = test::AmpTestLink::Create();
+  ASSERT_TRUE(static_cast<bool>(link_result));
+  auto& link = **link_result;
+  CapturingTransport wire;
+  wire.Attach(link);
+  std::vector<std::string> got;
+  link.responder.mux.SetProtocolHandler("/test/a/1", [&](uint32_t id, const std::string&) {
+    link.responder.mux.SetDataHandler(
+        id, [&](uint32_t, std::vector<uint8_t> p) { got.push_back("a" + std::string(p.begin(), p.end())); });
+  });
+  link.responder.mux.SetProtocolHandler("/test/b/1", [&](uint32_t id, const std::string&) {
+    link.responder.mux.SetDataHandler(
+        id, [&](uint32_t, std::vector<uint8_t> p) { got.push_back("b" + std::string(p.begin(), p.end())); });
+  });
+  auto a = link.initiator.mux.OpenOutbound("/test/a/1", ControlJsonChannelPolicy());
+  auto b = link.initiator.mux.OpenOutbound("/test/b/1", ControlJsonChannelPolicy());
+  ASSERT_TRUE(static_cast<bool>(a) && static_cast<bool>(b));
+  // The OPENs were captured too: ack them by hand so the initiator may send.
+  ASSERT_EQ(wire.frames.size(), 2u);
+  const auto open_a = wire.frames[0];
+  const auto open_b = wire.frames[1];
+  wire.frames.clear();
+  link.initiator.mux.SetTransport([&](adp::QosClass, std::vector<uint8_t> frame) {
+    wire.frames.push_back(std::move(frame));
+    return Roe<void>();
+  });
+  // Pretend the responder acked both (its acks go nowhere here): the initiator's channels open.
+  for (const uint32_t id : {*a, *b}) {
+    ChannelFrame ack;
+    ack.header.frame_type = ChannelFrameType::OpenAck;
+    ack.header.channel_id = id;
+    auto encoded = ChannelWire::Encode(ack);
+    ASSERT_TRUE(static_cast<bool>(encoded));
+    ASSERT_TRUE(static_cast<bool>(link.initiator.mux.OnFrameInbound(*encoded)));
+  }
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*a, std::vector<uint8_t>{'1'})));
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*a, std::vector<uint8_t>{'2'})));
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*b, std::vector<uint8_t>{'1'})));
+  ASSERT_EQ(wire.frames.size(), 3u);
+  const auto a1 = wire.frames[0];
+  const auto a2 = wire.frames[1];
+  const auto b1 = wire.frames[2];
+  // Arrival: a2 (a1 is late), b's data before b's OPEN, then the OPENs, then a1.
+  (void)link.responder.mux.OnFrameInbound(open_a);
+  EXPECT_TRUE(static_cast<bool>(link.responder.mux.OnFrameInbound(a2)));
+  EXPECT_TRUE(static_cast<bool>(link.responder.mux.OnFrameInbound(b1)));
+  EXPECT_TRUE(got.empty()) << "a2 waits for a1; b1 for b's OPEN";
+  (void)link.responder.mux.OnFrameInbound(open_b);
+  EXPECT_EQ(got, (std::vector<std::string>{"b1"})) << "b did not wait for a";
+  EXPECT_TRUE(static_cast<bool>(link.responder.mux.OnFrameInbound(a1)));
+  EXPECT_EQ(got, (std::vector<std::string>{"b1", "a1", "a2"})) << "a in its own order";
+  EXPECT_TRUE(static_cast<bool>(link.responder.mux.OnFrameInbound(a2))) << "a duplicate is dropped quietly";
+  EXPECT_EQ(got.size(), 3u);
+}
+
+// A channel's CLOSE waits behind its own late data; a RESET goes at once and drops what was held.
+TEST(ChannelMuxTest, ACloseWaitsForItsDataAndAResetDropsWhatWasHeld) {
+  auto link_result = test::AmpTestLink::Create();
+  ASSERT_TRUE(static_cast<bool>(link_result));
+  auto& link = **link_result;
+  std::vector<std::string> events;
+  link.responder.mux.SetProtocolHandler("/test/a/1", [&](uint32_t id, const std::string&) {
+    link.responder.mux.SetDataHandler(
+        id, [&](uint32_t, std::vector<uint8_t> p) { events.push_back("data " + std::string(p.begin(), p.end())); });
+    link.responder.mux.SetTerminalHandler(id, [&](uint32_t, const char* reason) { events.push_back(reason); });
+  });
+  auto a = link.initiator.mux.OpenOutbound("/test/a/1", ControlJsonChannelPolicy()); // delivered: opens
+  auto c = link.initiator.mux.OpenOutbound("/test/a/1", ControlJsonChannelPolicy());
+  ASSERT_TRUE(static_cast<bool>(a) && static_cast<bool>(c));
+  CapturingTransport wire;
+  wire.Attach(link);
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*a, std::vector<uint8_t>{'x'})));
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.CloseChannel(*a)));
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*c, std::vector<uint8_t>{'1'})));
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*c, std::vector<uint8_t>{'2'})));
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.ResetChannel(*c)));
+  ASSERT_EQ(wire.frames.size(), 5u);
+  (void)link.responder.mux.OnFrameInbound(wire.frames[1]); // a's CLOSE before its data
+  EXPECT_TRUE(events.empty()) << "the close waits for x";
+  (void)link.responder.mux.OnFrameInbound(wire.frames[0]);
+  EXPECT_EQ(events, (std::vector<std::string>{"data x", "peer_close"}));
+  (void)link.responder.mux.OnFrameInbound(wire.frames[3]); // c's 2 before its 1: held
+  (void)link.responder.mux.OnFrameInbound(wire.frames[4]); // then c's RESET: at once, and 2 dropped
+  ASSERT_GE(events.size(), 3u);
+  EXPECT_EQ(events[2], std::string(ChannelMux::kPeerResetReason));
+  (void)link.responder.mux.OnFrameInbound(wire.frames[2]); // c's 1, late: the channel is gone
+  EXPECT_EQ(events.size(), 3u) << "nothing of c delivered after its reset";
 }
 
 TEST(ChannelMuxTest, BestEffortFramesNeverQueue) {

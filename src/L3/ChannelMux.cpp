@@ -496,6 +496,8 @@ std::vector<std::function<void()>> ChannelMux::DetachAllChannels() {
   if (uplink_) {
     uplink_->Forget(this);
   }
+  held_.clear();
+  held_total_ = 0;
   for (auto& [id, channel] : channels_) {
     channel.state = ChannelState::Closed;
     channel.on_data = nullptr;
@@ -624,6 +626,7 @@ Roe<void> ChannelMux::HandleOpenAck(ChannelFrame frame) {
     channel->state = ChannelState::Closed;
     pending_open_data_.erase(frame.header.channel_id);
     NotifyTerminal(*channel, frame.open_ack_result == kOpenAckNoHandler ? kOpenRejectedNoHandler : "open rejected");
+    NoteEnded(frame.header.channel_id);
     channels_.erase(frame.header.channel_id);
     return Error("amp mux: open rejected");
   }
@@ -660,6 +663,7 @@ Roe<void> ChannelMux::DispatchFrame(ChannelFrame frame) {
         DropQueued(frame.header.channel_id);
         channel->state = ChannelState::Closed;
         NotifyTerminal(*channel, PeerResetReason(frame.reset_code));
+        NoteEnded(frame.header.channel_id);
         channels_.erase(frame.header.channel_id);
       }
       return Roe<void>();
@@ -668,6 +672,7 @@ Roe<void> ChannelMux::DispatchFrame(ChannelFrame frame) {
         DropQueued(frame.header.channel_id); // as for Reset: the channel is gone on both sides
         channel->state = ChannelState::Closed;
         NotifyTerminal(*channel, "peer_close");
+        NoteEnded(frame.header.channel_id);
         channels_.erase(frame.header.channel_id);
       }
       return Roe<void>();
@@ -722,7 +727,138 @@ Roe<void> ChannelMux::OnFrameInbound(const std::span<const uint8_t> wire) {
   if (!ChannelWire::IsKnownFrameType(frame->header.frame_type)) {
     return AnswerUnknownFrame(*frame);
   }
-  return DispatchFrame(std::move(*frame));
+  return AcceptFrame(std::move(*frame));
+}
+
+Roe<void> ChannelMux::AcceptFrame(ChannelFrame frame) {
+  const uint32_t id = frame.header.channel_id;
+  const ChannelFrameType type = frame.header.frame_type;
+  const bool sequenced =
+      type == ChannelFrameType::Data || type == ChannelFrameType::Frag || type == ChannelFrameType::Close;
+  if (!sequenced) {
+    if (type == ChannelFrameType::Reset) {
+      DropHeld(id); // abort: what it held is moot
+    }
+    auto handled = DispatchFrame(std::move(frame));
+    if (type == ChannelFrameType::Open || type == ChannelFrameType::OpenAck) {
+      if (ChannelById(id)) {
+        DrainHeld(id); // what came before the open (or its ack) goes now, in order
+      } else {
+        DropHeld(id); // refused: its frames have nowhere to go
+      }
+    }
+    return handled;
+  }
+  auto* channel = ChannelById(id);
+  if (!channel || channel->state == ChannelState::Opening) {
+    if (!channel && std::find(ended_recently_.begin(), ended_recently_.end(), id) != ended_recently_.end()) {
+      return Error("amp mux: frame for a channel that ended"); // late: nothing to hold it for
+    }
+    return HoldFrame(std::move(frame)); // its OPEN (or our OPEN's ack) is still on the way
+  }
+  if (channel->state != ChannelState::Open || QosForClass(channel->policy.cls) != adp::QosClass::Reliable) {
+    return DispatchFrame(std::move(frame)); // a lossy channel keeps no order; a closing one answers as before
+  }
+  const uint32_t seq = frame.header.channel_seq;
+  if (seq < channel->rx_seq) {
+    return Roe<void>(); // had it already
+  }
+  if (seq > channel->rx_seq) {
+    return HoldFrame(std::move(frame)); // an earlier one of this channel is still on the way
+  }
+  auto handled = DispatchFrame(std::move(frame));
+  DrainHeld(id);
+  return handled;
+}
+
+Roe<void> ChannelMux::HoldFrame(ChannelFrame frame) {
+  const uint32_t id = frame.header.channel_id;
+  Held& held = held_[id];
+  if (held.by_seq.size() >= kMaxHeldPerChannel || held_total_ >= kMaxHeldTotal) {
+    // More than an honest peer's window: this side can no longer follow the channel.
+    DropHeld(id);
+    if (auto* channel = ChannelById(id)) {
+      TerminalHandler handler = channel->on_terminal; // ResetChannel erases the record
+      (void)ResetChannel(id);
+      if (handler) {
+        handler(id, kBadMessageReason);
+      }
+    }
+    return Error("amp mux: too many frames held for one channel's order");
+  }
+  if (held.by_seq.empty()) {
+    held.since_ms = NowMs();
+  }
+  if (held.by_seq.emplace(frame.header.channel_seq, std::move(frame)).second) {
+    ++held_total_;
+  }
+  return Roe<void>();
+}
+
+void ChannelMux::DrainHeld(const uint32_t channel_id) {
+  for (;;) {
+    const auto it = held_.find(channel_id);
+    if (it == held_.end()) {
+      return;
+    }
+    auto* channel = ChannelById(channel_id);
+    if (!channel) {
+      DropHeld(channel_id); // it ended (a CLOSE among them, or a reset)
+      return;
+    }
+    if (channel->state != ChannelState::Open) {
+      return;
+    }
+    auto& by_seq = it->second.by_seq;
+    const bool reliable = QosForClass(channel->policy.cls) == adp::QosClass::Reliable;
+    // Already had: gone. Then the next in order (a lossy channel's: the lowest held).
+    while (reliable && !by_seq.empty() && by_seq.begin()->first < channel->rx_seq) {
+      by_seq.erase(by_seq.begin());
+      --held_total_;
+    }
+    if (by_seq.empty() || (reliable && by_seq.begin()->first != channel->rx_seq)) {
+      if (by_seq.empty()) {
+        held_.erase(it);
+      }
+      return;
+    }
+    ChannelFrame next = std::move(by_seq.begin()->second);
+    by_seq.erase(by_seq.begin());
+    --held_total_;
+    if (by_seq.empty()) {
+      held_.erase(it);
+    }
+    (void)DispatchFrame(std::move(next)); // a handler may send, close or reset: looked up again each round
+  }
+}
+
+void ChannelMux::DropHeld(const uint32_t channel_id) {
+  const auto it = held_.find(channel_id);
+  if (it == held_.end()) {
+    return;
+  }
+  held_total_ -= it->second.by_seq.size();
+  held_.erase(it);
+}
+
+void ChannelMux::NoteEnded(const uint32_t channel_id) {
+  ended_recently_.push_back(channel_id);
+  while (ended_recently_.size() > kEndedKept) {
+    ended_recently_.pop_front();
+  }
+}
+
+void ChannelMux::ExpireHeld(const int64_t now_ms) {
+  for (auto it = held_.begin(); it != held_.end();) {
+    const auto* channel = ChannelById(it->first);
+    if ((!channel || channel->state != ChannelState::Open) &&
+        now_ms - it->second.since_ms > tuning_.frag_assembly_timeout_ms) {
+      held_total_ -= it->second.by_seq.size();
+      it = held_.erase(it);
+    } else {
+      ++it;
+    }
+  }
 }
 
 Roe<void> ChannelMux::AnswerUnknownFrame(const ChannelFrame& frame) {
@@ -884,6 +1020,7 @@ Roe<void> ChannelMux::ResetChannel(const uint32_t channel_id, const uint32_t cod
   channel->state = ChannelState::Closed;
   DropQueued(channel_id); // abort: unsent data is discarded
   auto sent = SendFrame(frame, *channel);
+  NoteEnded(channel_id);
   channels_.erase(channel_id);
   return sent;
 }
@@ -1015,6 +1152,12 @@ std::optional<int64_t> ChannelMux::NextTickDueMs(const int64_t now_ms) const {
       due = at;
     }
   };
+  for (const auto& [id, held] : held_) {
+    const auto* channel = ChannelById(id);
+    if (!channel || channel->state != ChannelState::Open) {
+      note(held.since_ms + tuning_.frag_assembly_timeout_ms + 1); // ExpireHeld
+    }
+  }
   if (scheduler_.Frames() > 0 && !UplinkLimited()) {
     note(now_ms); // with a limited uplink its pacer says when (UplinkPacer::NextDueMs)
   }
@@ -1037,6 +1180,7 @@ void ChannelMux::Tick(const int64_t now_ms) {
         now_ms, channel.reassembly.Lossy() ? kLossyFragAssemblyTimeoutMs : tuning_.frag_assembly_timeout_ms);
   }
   ExpireIdleReaders(now_ms);
+  ExpireHeld(now_ms);
   FlushQueued();
   scheduler_.Sweep(now_ms);
 }

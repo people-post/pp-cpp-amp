@@ -417,6 +417,15 @@ struct ChannelEnd {
 A callback that matched strings switches on `reason`; one that logged the reason logs `text`. `DescribeChannelEnd(text)`
 stays: it reads a reason's text (one a host kept, or logged) as a `ChannelEnd`.
 
+## v9: each channel keeps its own order
+
+The one breaking change of v9.0.0 (pp-specs traffic-classes phase 3; AMP-CHANNEL § Order): reliable messages on
+**different** channels of a link may arrive in another order than they were sent — a lost packet of one channel no
+longer holds every other channel back by a resend timeout. Within a channel, order is as before; a channel's data never
+comes before its open. No API changed and nothing changed on the wire: a host that sends on one channel and expects the
+peer to have read it before a message on another channel must say so in its own protocol (wait for a reply, or carry
+both on one channel).
+
 ## v8: two behaviour changes
 
 **One rule for a key's link.** `OpenChannel` by a dial key or PeerId takes the port's rule (`ProtocolPort`'s since
