@@ -186,6 +186,8 @@ public:
   PeerLinkBudgetStats BudgetStats() const;
   TrafficStats TrafficStatsSnapshot() const;
   void SetUplinkRate(uint64_t bytes_per_s);
+  uint64_t UplinkRate() const { return links_.PublishedUplinkRate(); }
+  bool UplinkLeftoverHeld() const { return links_.PublishedLeftoverHeld(); }
   size_t CountLinks() const;
   void SetListenAddrDisclosure(ListenAddrDisclosure disclosure);
   void SetAcceptInbound(bool accept);

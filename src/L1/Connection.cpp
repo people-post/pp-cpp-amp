@@ -338,6 +338,7 @@ Connection::Roe<void> Connection::Send(QosClass qos, std::span<const uint8_t> pa
     return Failure::Of(Err::PayloadTooLarge, "adp: payload too large");
   }
   const int64_t now = endpoint_->GetClock().NowMs();
+  rate_controller_.OnSent(payload.size(), now);
   if (qos == QosClass::BestEffort) {
     if (tx_seq_be_ == 0xffffffffu) {
       return Failure::Of(Err::SeqWrap, "adp: seq wrap");
@@ -383,6 +384,9 @@ Connection::Roe<void> Connection::Send(QosClass qos, std::span<const uint8_t> pa
 void Connection::NoteRttSample(const int64_t rtt_ms) {
   endpoint_->NoteRttSample(rtt_ms);
   const int64_t sample = rtt_ms < 0 ? 0 : rtt_ms;
+  const int64_t now = endpoint_->GetClock().NowMs();
+  rate_controller_.OnRttSample(sample, now);
+  NotePathEstimate(now);
   ++stats_.rtt_samples;
   rto_backoff_ = 0; // a clean round trip: the timeout comes from it again
   stats_.rtt_sum_ms += static_cast<uint64_t>(sample);
@@ -414,7 +418,21 @@ ReportFeedback Connection::OnReceiverReport(const ReceiverReport& report) {
   ++stats_.reports_received;
   stats_.reported_arrived += feedback.samples.size();
   stats_.reported_lost += feedback.lost;
+  const int64_t now = endpoint_->GetClock().NowMs();
+  rate_controller_.OnReport(feedback, now);
+  NotePathEstimate(now);
   return feedback;
+}
+
+void Connection::UpdatePathRate(const int64_t now_ms) {
+  rate_controller_.Update(now_ms);
+  NotePathEstimate(now_ms);
+}
+
+void Connection::NotePathEstimate(const int64_t now_ms) {
+  const PathEstimate e = rate_controller_.Estimate(now_ms);
+  stats_.path_limit_bytes_per_s = e.bytes_per_s;
+  stats_.queue_delay_ms = e.queue_delay_ms;
 }
 
 void Connection::Tick(int64_t now_ms) {

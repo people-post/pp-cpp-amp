@@ -3,6 +3,7 @@
 #pragma once
 
 #include "amp/L1/BestEffortFeedback.h"
+#include "amp/L1/PathRateController.h"
 #include "amp/L1/Clock.h"
 #include "amp/L1/HmacBinder.h"
 #include "amp/L1/PacketProtection.h"
@@ -182,6 +183,15 @@ public:
   std::optional<ReceiverReport> TakeReceiverReport() { return feedback_.TakeReport(); }
   bool HasArrivalsToReport() const { return feedback_.HasArrivals(); }
   ReportFeedback OnReceiverReport(const ReceiverReport& report);
+  /** The path's congestion controller (PathRateController): what it says now; a step if one is due. */
+  PathEstimate PathEstimateNow(int64_t now_ms) const { return rate_controller_.Estimate(now_ms); }
+  bool PathActive(int64_t now_ms) const { return rate_controller_.Active(now_ms); }
+  void UpdatePathRate(int64_t now_ms);
+  /** Whether the path's controller sets limits (PeerLinkConfig::congestion_control); it measures either way. */
+  void SetCongestionControl(bool on) {
+    rate_controller_.SetActing(on);
+    stats_.path_limit_bytes_per_s = 0;
+  }
 
   /** Drive retransmits / close drain. */
   void Tick(int64_t now_ms);
@@ -306,6 +316,9 @@ private:
   std::deque<Outstanding> outstanding_;
   ConnectionStats stats_;
   BestEffortFeedback feedback_;
+  PathRateController rate_controller_;
+  /** Stats() follows the controller after each of its steps. */
+  void NotePathEstimate(int64_t now_ms);
   void NoteRttSample(int64_t rtt_ms);
 };
 

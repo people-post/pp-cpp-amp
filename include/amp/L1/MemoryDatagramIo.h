@@ -1,10 +1,12 @@
 // Testing (docs/HOST_API.md): a test double consumers' tests may use; not for product code.
 #pragma once
 
+#include "amp/L1/Clock.h"
 #include "amp/L1/DatagramIo.h"
 
 #include <deque>
 #include <mutex>
+#include <optional>
 #include <memory>
 #include <random>
 #include <unordered_map>
@@ -58,6 +60,12 @@ public:
 
   /** Tests: sends to `peer` fail with kDatagramSendUnreachable (no route) while set. */
   void SetUnreachable(const IpEndpoint& peer, bool unreachable);
+  /**
+   * Tests: this socket's uplink is a bottleneck of `bytes_per_s` with a queue of `queue_bytes` (v8.4): each datagram
+   * arrives when the link has carried the ones before it (on the hub's clock, MemoryDatagramHub::SetClock), and one
+   * that would overfill the queue is dropped (tail drop), as a congested access link does. 0: no bottleneck.
+   */
+  void SetBottleneck(uint64_t bytes_per_s, size_t queue_bytes);
 
   ~MemoryDatagramIo() override;
 
@@ -73,6 +81,13 @@ private:
   std::deque<std::pair<IpEndpoint, std::vector<uint8_t>>> pending_reorder_;
   std::vector<IpEndpoint> unreachable_;
   std::vector<std::pair<IpEndpoint, int>> primed_;
+  uint64_t bottleneck_bytes_per_s_ = 0;
+  size_t bottleneck_queue_bytes_ = 0;
+  /** When the bottleneck has carried what it holds (hub clock ms), and what it holds: (arrival ms, bytes). */
+  int64_t bottleneck_free_ms_ = 0;
+  std::deque<std::pair<int64_t, size_t>> bottleneck_held_;
+  /** The hub's delivery time for a datagram of `bytes` sent now; nullopt: the queue is full (dropped). */
+  std::optional<int64_t> BottleneckArrival(size_t bytes);
 };
 
 /**
@@ -84,15 +99,26 @@ class MemoryDatagramHub {
 public:
   void Register(const IpEndpoint& local, MemoryDatagramIo* io);
   void Unregister(const IpEndpoint& local);
-  Roe<void> Deliver(const IpEndpoint& from, const IpEndpoint& to, std::vector<uint8_t> datagram);
+  Roe<void> Deliver(const IpEndpoint& from, const IpEndpoint& to, std::vector<uint8_t> datagram,
+                    int64_t not_before_ms = 0);
 
-  void Enqueue(const IpEndpoint& to, IpEndpoint from, std::vector<uint8_t> datagram);
+  void Enqueue(const IpEndpoint& to, IpEndpoint from, std::vector<uint8_t> datagram, int64_t not_before_ms = 0);
+  /** The next datagram for `local` whose time has come (SetClock; without one, any). */
   Roe<std::optional<std::pair<IpEndpoint, std::vector<uint8_t>>>> Pop(const IpEndpoint& local);
+  /** The clock bottlenecks schedule deliveries on (MemoryDatagramIo::SetBottleneck): the test's virtual one. */
+  void SetClock(std::shared_ptr<const Clock> clock);
+  int64_t NowMs() const;
 
 private:
-  std::mutex mu_;
+  struct Held {
+    IpEndpoint from;
+    std::vector<uint8_t> datagram;
+    int64_t not_before_ms = 0;
+  };
+  mutable std::mutex mu_;
   std::unordered_map<IpEndpoint, MemoryDatagramIo*, IpEndpointHash> ios_;
-  std::unordered_map<IpEndpoint, std::deque<std::pair<IpEndpoint, std::vector<uint8_t>>>, IpEndpointHash> queues_;
+  std::unordered_map<IpEndpoint, std::deque<Held>, IpEndpointHash> queues_;
+  std::shared_ptr<const Clock> clock_;
 };
 
 } // namespace pp::adp

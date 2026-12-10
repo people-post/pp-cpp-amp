@@ -7,6 +7,7 @@ pp_amp_add_library(pp_amp_l1
   LossyDatagramIo.cpp
   MemoryDatagramIo.cpp
   OsUdpDatagramIo.cpp
+  PathRateController.cpp
   ReplayWindow.cpp
   WireCodec.cpp
   WireTesting.cpp)

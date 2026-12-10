@@ -10,11 +10,25 @@ double UplinkPacer::BurstBytes(const uint64_t bytes_per_s) {
 }
 
 void UplinkPacer::SetRate(const uint64_t bytes_per_s, const int64_t now_ms) {
+  cap_ = bytes_per_s;
+  ApplyRate(now_ms);
+}
+
+void UplinkPacer::SetEstimate(const uint64_t bytes_per_s, const int64_t now_ms) {
+  estimate_ = bytes_per_s;
+  ApplyRate(now_ms);
+}
+
+void UplinkPacer::ApplyRate(const int64_t now_ms) {
+  const uint64_t next = cap_ == 0 ? estimate_ : (estimate_ == 0 ? cap_ : std::min(cap_, estimate_));
+  if (next == rate_) {
+    return;
+  }
   Refill(now_ms);
   if (rate_ == 0) {
-    tokens_ = BurstBytes(bytes_per_s); // a limit begins with a full bucket
+    tokens_ = BurstBytes(next); // a limit begins with a full bucket
   }
-  rate_ = bytes_per_s;
+  rate_ = next;
   refilled_ms_ = now_ms;
   if (rate_ > 0) {
     tokens_ = std::min(tokens_, BurstBytes(rate_));
@@ -33,9 +47,12 @@ void UplinkPacer::Refill(const int64_t now_ms) {
   }
 }
 
-bool UplinkPacer::MaySendNow(const int64_t now_ms) {
+bool UplinkPacer::MaySendNow(const int64_t now_ms, const TrafficTier tier) {
+  if (leftover_held_ && tier == TrafficTier::Leftover) {
+    return false;
+  }
   if (rate_ == 0) {
-    return true;
+    return true; // only tier 3 is ever held without a rate, and its frames never jump ahead of the waiting ones
   }
   Refill(now_ms);
   return waiters_.empty() && tokens_ > 0;
@@ -70,6 +87,7 @@ void UplinkPacer::Forget(PacedSender* sender) {
 
 size_t UplinkPacer::Release(const int64_t now_ms) {
   Refill(now_ms);
+  only_leftover_waiting_ = false;
   size_t sent = 0;
   while (!waiters_.empty() && (rate_ == 0 || tokens_ > 0)) {
     // Each waiting link's head; one with nothing that may go (its window full, or drained) stops waiting: it waits
@@ -86,6 +104,11 @@ size_t UplinkPacer::Release(const int64_t now_ms) {
     waiters_ = std::move(still);
     next_ = 0;
     if (waiters_.empty()) {
+      break;
+    }
+    if (leftover_held_ && std::all_of(heads.begin(), heads.end(),
+                                      [](const SendScheduler::Head& h) { return h.tier == TrafficTier::Leftover; })) {
+      only_leftover_waiting_ = true; // they stand back while a path's delay rises
       break;
     }
     // The most urgent: the best tier; in tier 1 the earliest due; else the first in round-robin order.
@@ -112,6 +135,9 @@ size_t UplinkPacer::Release(const int64_t now_ms) {
 std::optional<int64_t> UplinkPacer::NextDueMs(const int64_t now_ms) const {
   if (waiters_.empty()) {
     return std::nullopt;
+  }
+  if (only_leftover_waiting_) {
+    return now_ms + kHeldLookAgainMs; // held tier 3: looked at again a step later
   }
   if (rate_ == 0) {
     return now_ms;

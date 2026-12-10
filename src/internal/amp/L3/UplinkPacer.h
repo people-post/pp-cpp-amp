@@ -30,13 +30,23 @@ public:
  */
 class UplinkPacer {
 public:
-  /** Bytes per second; 0: no limit. A new rate keeps the bucket's level (capped at the new burst). */
+  /**
+   * The host's cap, bytes per second (PeerLinkConfig::uplink_bytes_per_s; 0: none). The rate the pacer keeps is the
+   * lower of it and the estimate. A new rate keeps the bucket's level (capped at the new burst).
+   */
   void SetRate(uint64_t bytes_per_s, int64_t now_ms);
+  /** What the paths' congestion controllers allow together (0: no limit known). */
+  void SetEstimate(uint64_t bytes_per_s, int64_t now_ms);
+  /** Tier 3 stands back (delay rising on a path: the scavenger): its frames wait, the others go. */
+  void SetLeftoverHeld(bool held) { leftover_held_ = held; }
+  bool LeftoverHeld() const { return leftover_held_; }
+  /** The rate kept: the lower of the cap and the estimate (0: no limit). */
   uint64_t Rate() const { return rate_; }
-  bool Limited() const { return rate_ > 0; }
+  /** Frames may have to wait: a rate, or tier 3 held. */
+  bool Limited() const { return rate_ > 0 || leftover_held_; }
 
-  /** Whether a frame of `sender` may go at once: no limit, or nobody waits and the bucket has room. */
-  bool MaySendNow(int64_t now_ms);
+  /** Whether a frame of tier `tier` may go at once: nobody waits, the bucket has room, and its tier is not held. */
+  bool MaySendNow(int64_t now_ms, TrafficTier tier = TrafficTier::Shared);
   /** Bytes that went at once (MaySendNow), taken from the bucket. */
   void Charge(size_t bytes);
   /** `sender` has frames waiting for the uplink: served by Release. Once per sender. */
@@ -50,12 +60,20 @@ public:
   std::optional<int64_t> NextDueMs(int64_t now_ms) const;
 
   size_t Waiters() const { return waiters_.size(); }
+  /** While only held tier-3 frames wait, the pacer looks at them again this often. */
+  static constexpr int64_t kHeldLookAgainMs = 100;
   /** A tenth of a rate's second, and at least two full packets: what may go in one burst. */
   static double BurstBytes(uint64_t bytes_per_s);
 
 private:
   void Refill(int64_t now_ms);
+  void ApplyRate(int64_t now_ms);
 
+  uint64_t cap_ = 0;
+  uint64_t estimate_ = 0;
+  bool leftover_held_ = false;
+  /** The last Release stopped with only held tier-3 frames waiting: look again a step later, not at once. */
+  bool only_leftover_waiting_ = false;
   uint64_t rate_ = 0;
   double tokens_ = 0;
   int64_t refilled_ms_ = 0;

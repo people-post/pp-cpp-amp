@@ -213,6 +213,12 @@ struct PeerLinkConfig {
    * limit. AmpRuntime::SetUplinkRate changes it while running.
    */
   uint64_t uplink_bytes_per_s = 0;
+  /**
+   * Each path's delay-based congestion controller sets the uplink's rate while it sees congestion (v8.4; pp-specs
+   * traffic-classes TC006): it acts only then, and tier 3 stands back as delay starts to rise. Off: only
+   * uplink_bytes_per_s limits.
+   */
+  bool congestion_control = true;
 };
 
 /**
