@@ -3791,7 +3791,7 @@ TEST(ReleaseCompatTest, AnUnreadableOfferIsStillAnsweredWithOurs) {
   auto fixture = PeerLinkFixture::Create(false);
   ASSERT_TRUE(static_cast<bool>(fixture));
   fixture->mgr_b->SetAdvertisedNodeInfo("9.9.9", {});
-  fixture->mgr_a->SetCapabilityOfferBytesForTest({5, 0xAA, 0xBB});
+  fixture->mgr_a->SetCapabilityOfferBytesForTest({6, 0xAA, 0xBB}); // 5 is a receiver report since v8.3
   auto out = DialBob(*fixture);
   ASSERT_TRUE(out.result.has_value());
   ASSERT_TRUE(out.result->isOk()) << out.result->error().message;
@@ -3805,8 +3805,8 @@ TEST(ReleaseCompatTest, AnUnreadableOfferIsStillAnsweredWithOurs) {
   EXPECT_FALSE(fixture->mgr_b->RemoteCapability("QmAlice").has_value());
   const auto unreadable = fixture->mgr_b->UnreadableCapability("QmAlice");
   ASSERT_TRUE(unreadable.has_value());
-  EXPECT_EQ(unreadable->leading_byte, 5);
-  EXPECT_EQ(unreadable->Describe().rfind("unreadable offer, byte 5", 0), 0u) << unreadable->Describe();
+  EXPECT_EQ(unreadable->leading_byte, 6);
+  EXPECT_EQ(unreadable->Describe().rfind("unreadable offer, byte 6", 0), 0u) << unreadable->Describe();
   EXPECT_FALSE(fixture->mgr_a->UnreadableCapability("QmBob").has_value());
 }
 

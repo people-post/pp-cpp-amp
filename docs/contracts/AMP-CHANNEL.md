@@ -100,14 +100,33 @@ Opened immediately after Session `Established`.
 
 **Dialer (outbound link) opens channel 0** and sends a capability payload; **responder OpenAcks and replies** with its own payload on the same channel ([A016](../DECISIONS.md#a016--channel-0--capability--identify-plane)). Wired from `PeerLinkManager::OnLinkEstablished`.
 
-**Payload (Transactional / Control DATA)**, leading byte `4` (`2` is session control; `1`, the payload before it said what the node runs, and `3`, that alone, are retired and refused):
+**Payload (Transactional / Control DATA)**, leading byte `4` (`2` is session control, `5` a receiver report, below; `1`, the payload before it said what the node runs, and `3`, that alone, are retired and refused):
 
 - `local_peer_id`
 - `listen_multiaddrs[]`
 - `protocols[]` supported (includes circuit / media-relay protocol ids when hosted)
 - what the node runs: `amp_wire` (u8), `node_version` (len-prefixed UTF-8), `features[]` (string list). A serving node (and a desktop in the node role) fills `node_version` with its build's version; an app in the client role sends it empty. `RemoteCapability(peer_id)` reads a connected peer's.
 
+- Amp's own features (v8.2): `amp_features[]` (string list) after `features`, **only when not empty** — an offer without
+  them is byte for byte the one before. Named by Amp, not the host: `amp-receiver-reports/1` says this side reads
+  receiver reports. Bytes there that are no string list are some other release's, read as none.
+
 A decoder ignores bytes past the fields it knows (a later version's). Until 2026-11-12 the node's claims went as a second message (leading byte `3`) so a peer before them could drop it; with no bridges pre-release they ride the payload.
+
+**Receiver report** (v8.2; pp-specs [traffic-classes](https://github.com/people-post/pp-specs/tree/main/programs/traffic-classes) phase 2), leading byte `5`: when this side's best-effort
+packets arrived, so the peer that sent them learns the path's delay and loss on streams nothing acknowledges. Sent
+only to a peer whose offer names `amp-receiver-reports/1` (a release before reads it as an unreadable offer: it
+answers with its own offer at most once, as for any). Little-endian:
+
+```
+[0x05][version 0x01][count u16] then count × [seq u32][arrival_ms u32]
+```
+
+`seq` is the ADP best-effort packet's sequence number; `arrival_ms` the receiver's clock (ms, mod 2^32), whose
+differences only are used. At most 256 entries, in arrival order; at most one report per link per 100 ms, while
+packets arrived. Packets the sender sent between a report's lowest and highest `seq` that it does not list count as
+lost. Bytes past the entries are a later version's; a version other than 1 is ignored (its sender knows from our offer
+that we read 1). A nested (circuit) link's carrier reports for it.
 
 Channel 0 may stay open (long-lived control) or close after exchange — implementation policy; default **long-lived, Reliable Control**.
 

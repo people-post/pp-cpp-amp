@@ -38,7 +38,7 @@ since v8 they are not installed and not on a consumer's include path.
 |---|---|---|
 | **Supported** (27) | `include/` | `link/AmpStack.h`, `link/AmpRuntime.h`, `link/AmpDriver.h`, `link/ProtocolPort.h`, `link/AmpGuest.h`, `link/Types.h`, `link/LinkIdentity.h`, `link/LinkEvents.h`, `link/LinkStateView.h`, `link/LinkStatsView.h`, `link/CodedFailure.h`, `link/NamedTask.h`, `link/IoLaneMutex.h`, `link/AdpMultiaddr.h`, `link/PeerId.h`, `L3/ChannelSession.h`, `L3/ChannelPolicy.h`, `L3/TrafficClass.h`, `L3/ChannelBridge.h`, `L3/Capability.h`, `L3/AmpChannelLimits.h`, `L3/Types.h`, `L1/Clock.h`, `L1/CodedFailure.h`, `L1/Types.h`, `L1/DatagramIo.h`, `L1/OsUdpDatagramIo.h` |
 | **Testing** (4) | `include/` | `L1/MemoryDatagramIo.h`, `L1/LossyDatagramIo.h`, `testing/LinkFaults.h`, `testing/WireTesting.h` |
-| **Internal** (34) | `src/internal/` (not installed) | `link/PeerLink.h`, `link/PeerLinkManager.h`, `link/RuntimeCore.h`, `link/RuntimeAccess.h`, `link/EndpointPump.h`, `link/DriverThread.h`, `link/DialBook.h`, `link/LinkTable.h`, `link/DualDialElector.h`, `link/CarrierLane.h`, `link/AmpAdpCarrier.h`, `link/HostResolver.h`, `link/MshAdpHandshake.h`, `L3/ChannelMux.h`, `L3/ChannelSessionAccess.h`, `L3/ChannelWire.h`, `L3/MessageReassembly.h`, `L3/SendScheduler.h`, `L3/TrafficCounters.h`, `L3/UplinkPacer.h`, `L2/Session.h`, `L2/SessionAead.h`, `L2/SessionControl.h`, `L2/SessionCrypto.h`, `L2/SessionKeys.h`, `L2/MshHandshake.h`, `L2/MshMessages.h`, `L2/Types.h`, `L1/Connection.h`, `L1/Endpoint.h`, `L1/HmacBinder.h`, `L1/PacketProtection.h`, `L1/ReplayWindow.h`, `L1/WireCodec.h` |
+| **Internal** (35) | `src/internal/` (not installed) | `link/PeerLink.h`, `link/PeerLinkManager.h`, `link/RuntimeCore.h`, `link/RuntimeAccess.h`, `link/EndpointPump.h`, `link/DriverThread.h`, `link/DialBook.h`, `link/LinkTable.h`, `link/DualDialElector.h`, `link/CarrierLane.h`, `link/AmpAdpCarrier.h`, `link/HostResolver.h`, `link/MshAdpHandshake.h`, `L3/ChannelMux.h`, `L3/ChannelSessionAccess.h`, `L3/ChannelWire.h`, `L3/MessageReassembly.h`, `L3/SendScheduler.h`, `L3/TrafficCounters.h`, `L3/UplinkPacer.h`, `L2/Session.h`, `L2/SessionAead.h`, `L2/SessionControl.h`, `L2/SessionCrypto.h`, `L2/SessionKeys.h`, `L2/MshHandshake.h`, `L2/MshMessages.h`, `L2/Types.h`, `L1/BestEffortFeedback.h`, `L1/Connection.h`, `L1/Endpoint.h`, `L1/HmacBinder.h`, `L1/PacketProtection.h`, `L1/ReplayWindow.h`, `L1/WireCodec.h` |
 
 `ChannelBridge` stays supported: it is the splice a relay uses to forward opaque bytes between two sessions.
 
@@ -270,6 +270,15 @@ as in v8.1. With a rate:
 - a link whose reliable window is full still sends its best-effort frames.
 
 No wire change. A congestion controller will set the rate from what each path carries (the next steps).
+
+## Receiver reports (v8.3)
+
+Phase 2's second step: each side tells the other when its best-effort packets arrived (AMP-CHANNEL § Channel 0,
+leading byte 5), so the sender learns delay and loss on streams nothing acknowledges. Negotiated: an offer lists
+`amp-receiver-reports/1` in **`CapabilityPayload::amp_features`**, Amp's own features beside the host's `features`
+(appended to the offer only when not empty). What the reports said shows in `adp::ConnectionStats` —
+`reports_received`, `reported_arrived`, `reported_lost`; the delay-based estimate (the next step) reads them. Nothing
+for a host to do.
 
 ## What v8.0 moved (drafted as v7.8)
 

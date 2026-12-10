@@ -67,6 +67,11 @@ Roe<std::vector<uint8_t>> CapabilityCodec::Encode(const CapabilityPayload& paylo
   if (auto features = AppendStringList(out, payload.features); !features) {
     return features.error();
   }
+  if (!payload.amp_features.empty()) {
+    if (auto amp = AppendStringList(out, payload.amp_features); !amp) {
+      return amp.error();
+    }
+  }
   return out;
 }
 
@@ -109,6 +114,12 @@ Roe<CapabilityPayload> CapabilityCodec::Decode(std::span<const uint8_t> wire) {
   out.protocols = std::move(*protocols);
   out.node_version = std::move(*version);
   out.features = std::move(*features);
+  if (!span.empty()) {
+    // Amp's features (v8.2). Bytes that are no such list are some other release's: none, as an offer without them.
+    if (auto amp = ReadStringList(span)) {
+      out.amp_features = std::move(*amp);
+    }
+  }
   return out; // bytes past these are a later version's fields
 }
 
