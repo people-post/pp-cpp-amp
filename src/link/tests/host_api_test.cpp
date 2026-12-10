@@ -213,6 +213,8 @@ TEST(HostApiTest, TrafficByClassCountsEveryLinksSends) {
   EXPECT_GT(a.Of(pp::amp::TrafficClass::Control).bytes, 0u);
   EXPECT_EQ(a.Of(pp::amp::TrafficClass::Background).frames, 0u);
   EXPECT_GE(a.Of(pp::amp::TrafficClass::Control).DelayQuantileMs(0.5), 0);
+  EXPECT_GE(a.Of(pp::amp::TrafficClass::Control).last_sent_ms, 0);
+  EXPECT_FALSE(h->runtime_a->TransferBudget(pp::amp::TrafficClass::Background).paused) << "no call, no live session";
 }
 
 } // namespace

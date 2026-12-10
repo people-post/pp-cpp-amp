@@ -76,6 +76,20 @@ const char* TrafficClassName(const TrafficClass cls) {
   return "unknown";
 }
 
+TrafficBudget TrafficBudgetFor(const TrafficClass cls, const TrafficStats& stats, const int64_t now_ms) {
+  TrafficBudget budget;
+  if (TrafficPreset(cls).tier != TrafficTier::Leftover) {
+    return budget;
+  }
+  for (const TrafficClass busy : {TrafficClass::Audio, TrafficClass::Interactive}) {
+    const int64_t last = stats.Of(busy).last_sent_ms;
+    if (last >= 0 && now_ms - last < kTierOneActiveWindowMs) {
+      budget.paused = true;
+    }
+  }
+  return budget;
+}
+
 int64_t TrafficClassStats::DelayQuantileMs(const double q) const {
   uint64_t total = 0;
   for (const uint64_t n : delay_buckets) {

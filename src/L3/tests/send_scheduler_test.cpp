@@ -53,6 +53,21 @@ TEST(TrafficClassTest, DelayQuantileReadsTheHistogram) {
   EXPECT_EQ(stats.DelayQuantileMs(0.95), kTrafficDelayBucketsMs.back() + 1);
 }
 
+TEST(TrafficClassTest, BackgroundTransfersPauseWhileTierOneIsActive) {
+  TrafficStats stats;
+  EXPECT_FALSE(TrafficBudgetFor(TrafficClass::Background, stats, 10'000).paused) << "nothing sent yet";
+  stats.classes[static_cast<size_t>(TrafficClass::Audio)].last_sent_ms = 9'000;
+  EXPECT_TRUE(TrafficBudgetFor(TrafficClass::Background, stats, 10'000).paused) << "a call's audio a second ago";
+  EXPECT_FALSE(TrafficBudgetFor(TrafficClass::ForegroundTransfer, stats, 10'000).paused) << "tier 2 shares";
+  EXPECT_FALSE(TrafficBudgetFor(TrafficClass::Background, stats, 9'000 + kTierOneActiveWindowMs).paused)
+      << "the call went quiet";
+  stats.classes[static_cast<size_t>(TrafficClass::Control)].last_sent_ms = 20'000;
+  EXPECT_FALSE(TrafficBudgetFor(TrafficClass::Background, stats, 20'000).paused) << "control alone is no live session";
+  stats.classes[static_cast<size_t>(TrafficClass::Interactive)].last_sent_ms = 20'000;
+  EXPECT_TRUE(TrafficBudgetFor(TrafficClass::Background, stats, 20'500).paused);
+  EXPECT_EQ(TrafficBudgetFor(TrafficClass::Background, stats, 20'500).bytes_per_s, 0u);
+}
+
 TEST(SendSchedulerTest, TiersGoInOrder) {
   SendScheduler s;
   s.Push(3, TrafficClass::Background, Frame(100), 0);

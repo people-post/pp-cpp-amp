@@ -238,14 +238,19 @@ nothing goes on the wire, and a peer on any release reads the same frames.
 - **`ChannelPolicy::traffic`** names a channel's class; without one it is `DefaultTrafficClass(cls)`: Control and
   RealtimeControl → Control, Transactional → Messages, Bulk → ForegroundTransfer, Realtime → LiveVideo.
 - **`ChannelSession::SetTrafficClass`** raises or lowers it while the channel lasts (a prefetch opened, a send whose
-  screen was left); frames already waiting move with it.
+  screen was left); frames already waiting move with it. **`Send(body, cls)`** names one message's class: on a
+  best-effort channel that message's own (a call's audio and video on one media channel), on a reliable one the
+  channel's from then on.
 - **What changes:** reliable frames waiting for window space no longer take turns round-robin. Tier 1 (Control, Audio,
   Interactive) goes earliest deadline first, tier 2 (LiveVideo, Messages, ForegroundTransfer, Forwarded) shares by
   weight, tier 3 (Background) only when nothing else waits. A stream past its rate cap yields to the others but still
   sends when nothing else waits: a cap never leaves the link idle. A channel's own frames keep their order.
 - **`AmpRuntime::TrafficByClass()`** (any thread): per class since start, frames and bytes handed to the links, how
   many waited and for how long (a histogram; `DelayQuantileMs(0.5)`, `(0.95)`), refusals of a full send queue, and
-  deadline drops (none until a pacer queues best-effort frames, the program's phase 2).
+  deadline drops (none until a pacer queues best-effort frames, the program's phase 2), when the class last sent.
+- **`AmpRuntime::TransferBudget(cls)`** (TC010, any thread): what an HTTPS transfer of that class may take. A
+  Background one is paused while audio or interactive frames went out in the last 2 s (`TrafficBudgetFor`); no rate
+  yet (`bytes_per_s` 0) until the program's phase 2 estimates one.
 
 - **`AmpRuntime::PostToIo(task, tier)`** (TC014): a tier-1 task (`TrafficTier::Immediate` — an audio frame, a
   control reply) runs before the turn's other posts, and the turn budget does not hold it; other tiers are ordinary

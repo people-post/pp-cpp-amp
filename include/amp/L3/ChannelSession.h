@@ -11,6 +11,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -69,6 +70,13 @@ public:
    * channel); copied only when sent from inside a write. As Send(vector) otherwise.
    */
   pp::CodedRoe<void, ChannelSendErr> Send(std::span<const uint8_t> body);
+  /**
+   * The same, naming this message's traffic class (pp-specs traffic-classes TC002): on a best-effort channel each
+   * message's own (a call's audio and video frames on one media channel); on a reliable channel the channel's from this
+   * message on (SetTrafficClass), so its frames keep their order.
+   */
+  pp::CodedRoe<void, ChannelSendErr> Send(std::vector<uint8_t> body, TrafficClass cls);
+  pp::CodedRoe<void, ChannelSendErr> Send(std::span<const uint8_t> body, TrafficClass cls);
 
   /**
    * Once a session is closed — Close, CloseQuiet, Reset, the peer's CLOSE / RESET, a read
@@ -106,6 +114,8 @@ private:
 
   /** The payloads sent from inside a write, after it. */
   void SendReentrant();
+  pp::CodedRoe<void, ChannelSendErr> SendOwned(std::vector<uint8_t> body, std::optional<TrafficClass> cls);
+  pp::CodedRoe<void, ChannelSendErr> SendSpan(std::span<const uint8_t> body, std::optional<TrafficClass> cls);
   void FailOutbound(const Error& error);
   /** The mux's terminal notice for this channel: a CLOSE / RESET, a link drop, or the mux's end. */
   void OnMuxTerminal(const char* reason);
@@ -124,7 +134,11 @@ private:
   /** Shared, so a frame pins it with a reference count (A027) rather than a copy of the callable and its captures. */
   std::shared_ptr<const FrameHandler> on_frame_;
   ClosedCallback on_closed_;
-  std::deque<std::vector<uint8_t>> reentrant_;
+  struct Reentrant {
+    std::vector<uint8_t> body;
+    std::optional<TrafficClass> cls;
+  };
+  std::deque<Reentrant> reentrant_;
   bool write_inflight_ = false;
   bool closed_ = false;
 };

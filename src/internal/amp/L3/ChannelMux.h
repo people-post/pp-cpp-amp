@@ -174,9 +174,15 @@ public:
    */
   void SetRefuseUnhandledOpens(bool refuse) { refuse_unhandled_opens_ = refuse; }
 
-  Roe<void> SendData(uint32_t channel_id, std::vector<uint8_t> payload);
+  /**
+   * `cls`: this message's traffic class (TC002), for a best-effort channel whose messages differ (a call's audio and
+   * video on one media channel); on a reliable channel it becomes the channel's from this message on
+   * (SetTrafficClass), so its frames keep their order. nullopt: the channel's class.
+   */
+  Roe<void> SendData(uint32_t channel_id, std::vector<uint8_t> payload, std::optional<TrafficClass> cls = std::nullopt);
   /** The same from the caller's bytes: a payload that fits one frame is encoded straight from them (one copy). */
-  Roe<void> SendData(uint32_t channel_id, std::span<const uint8_t> payload);
+  Roe<void> SendData(uint32_t channel_id, std::span<const uint8_t> payload,
+                     std::optional<TrafficClass> cls = std::nullopt);
   Roe<void> ResetChannel(uint32_t channel_id, uint32_t code = kChannelResetCodeDefault);
   Roe<void> CloseChannel(uint32_t channel_id, std::string reason = {});
 
@@ -250,12 +256,16 @@ private:
   ChannelRecord* ChannelById(uint32_t channel_id);
   const ChannelRecord* ChannelById(uint32_t channel_id) const;
   void AdvanceTxSeq(uint32_t channel_id);
-  Roe<void> SendFrame(const ChannelFrame& frame, ChannelRecord& channel);
+  Roe<void> SendFrame(const ChannelFrame& frame, ChannelRecord& channel,
+                      std::optional<TrafficClass> cls = std::nullopt);
   /**
    * Send an encoded frame (the link seals it), or queue it: a reliable frame waits while the transport window is full
    * or its channel already has frames waiting, so each channel's frames (and its CLOSE) stay in order.
    */
-  Roe<void> SendWire(uint32_t channel_id, adp::QosClass qos, std::vector<uint8_t> wire);
+  Roe<void> SendWire(uint32_t channel_id, adp::QosClass qos, std::vector<uint8_t> wire,
+                     std::optional<TrafficClass> cls = std::nullopt);
+  /** A message's class for a send: a reliable channel takes it on (SetTrafficClass); nullopt for none. */
+  std::optional<TrafficClass> MessageClass(uint32_t channel_id, std::optional<TrafficClass> cls);
   Roe<void> Transport(adp::QosClass qos, const std::vector<uint8_t>& wire);
   int64_t NowMs() const { return now_ms_ ? now_ms_() : 0; }
   bool HasReliableCredit() const;

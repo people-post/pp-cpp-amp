@@ -419,6 +419,11 @@ public:
    * long frames waited to be sent, refusals of a full send queue. Any thread.
    */
   TrafficStats TrafficByClass() const;
+  /**
+   * What a transfer outside the transport (HTTPS) of class `cls` may take now (TC010; TrafficBudgetFor): a Background
+   * one is paused while a call's audio or a live session's interactive data is flowing. Any thread.
+   */
+  TrafficBudget TransferBudget(TrafficClass cls) const;
   /** Links in the link table now. Any thread, without the io lock: never a wait for the lane (v7.7.1). */
   size_t CountLinks() const;
   /**

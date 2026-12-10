@@ -283,6 +283,10 @@ TrafficStats AmpRuntime::TrafficByClass() const {
   return core_->TrafficStatsSnapshot();
 }
 
+TrafficBudget AmpRuntime::TransferBudget(const TrafficClass cls) const {
+  return TrafficBudgetFor(cls, core_->TrafficStatsSnapshot(), NowMs());
+}
+
 adp::EndpointStats AmpRuntime::DatagramStats() const {
   return core_->DatagramStats();
 }

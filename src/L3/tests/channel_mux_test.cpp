@@ -840,6 +840,31 @@ TEST(ChannelMuxTest, ARaisedChannelOvertakes) {
   EXPECT_FALSE(link.initiator.mux.SetTrafficClass(9999, TrafficClass::Control).isOk());
 }
 
+// A message names its class (TC002): a best-effort channel's frames are each their own (a call's audio and video on one
+// media channel); on a reliable channel the class becomes the channel's.
+TEST(ChannelMuxTest, AMessageNamesItsClass) {
+  auto link_result = test::AmpTestLink::Create();
+  ASSERT_TRUE(static_cast<bool>(link_result));
+  auto& link = **link_result;
+  int64_t now = 5'000;
+  link.initiator.mux.SetClock([&now] { return now; });
+  auto media = link.initiator.mux.OpenOutbound("/test/call-media/1.0.0", TestRealtimePolicy());
+  auto chat = link.initiator.mux.OpenOutbound("/test/chat/1.0.0", ControlJsonChannelPolicy());
+  ASSERT_TRUE(static_cast<bool>(media) && static_cast<bool>(chat));
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*media, {'a'}, TrafficClass::Audio)));
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*media, {'v', 'v'}, TrafficClass::LiveVideo)));
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*media, {'v'})));
+  EXPECT_EQ(link.initiator.mux.TrafficClassOf(*media), TrafficClass::LiveVideo) << "per message only";
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*chat, {'h'}, TrafficClass::Messages)));
+  EXPECT_EQ(link.initiator.mux.TrafficClassOf(*chat), TrafficClass::Messages) << "the reliable channel's from now on";
+  const TrafficStats stats = link.initiator.mux.Counters().Snapshot();
+  EXPECT_EQ(stats.Of(TrafficClass::Audio).frames, 1u);
+  EXPECT_EQ(stats.Of(TrafficClass::Audio).last_sent_ms, 5'000);
+  EXPECT_EQ(stats.Of(TrafficClass::LiveVideo).frames, 3u) << "its OPEN and two frames";
+  EXPECT_EQ(stats.Of(TrafficClass::Messages).frames, 1u);
+  EXPECT_TRUE(TrafficBudgetFor(TrafficClass::Background, stats, 6'000).paused) << "audio is flowing";
+}
+
 // A full send queue's refusals are counted by class.
 TEST(ChannelMuxTest, RefusalsOfAFullQueueAreCounted) {
   auto link_result = test::AmpTestLink::Create();

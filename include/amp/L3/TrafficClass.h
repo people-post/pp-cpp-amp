@@ -85,6 +85,8 @@ struct TrafficClassStats {
   uint64_t deadline_drops = 0;
   /** Frames by how long they waited in the queue, by kTrafficDelayBucketsMs. */
   std::array<uint64_t, kTrafficDelayBucketCount> delay_buckets{};
+  /** When a frame of the class last went to a link (Amp clock, ms); -1: never. */
+  int64_t last_sent_ms = -1;
 
   /**
    * The queueing delay at quantile `q` (0.5 the median, 0.95 the 95th percentile), as its bucket's upper bound; -1
@@ -99,5 +101,26 @@ struct TrafficStats {
 
   const TrafficClassStats& Of(TrafficClass cls) const { return classes[static_cast<size_t>(cls)]; }
 };
+
+/**
+ * What a transfer outside the transport may take (TC010: HTTPS transfers pace themselves to it). The same answer
+ * whatever sets it: phase 1 has no rate estimate, so only `paused` moves; a congestion controller sets the rate later.
+ */
+struct TrafficBudget {
+  /** Hold off: tier 1 is busy and the class is tier 3 (it takes only what is left). */
+  bool paused = false;
+  /** The most it may take, bytes per second; 0: no limit known. */
+  uint64_t bytes_per_s = 0;
+};
+
+/** Tier 1 counts as active this long after its last audio or interactive frame. */
+inline constexpr int64_t kTierOneActiveWindowMs = 2000;
+
+/**
+ * The budget for a transfer of class `cls` at `now_ms` (Amp clock), given what was sent (`stats`): a tier-3 class is
+ * paused while audio or interactive frames went out within kTierOneActiveWindowMs (a call, a live session); every
+ * other class has no limit until a rate estimate exists.
+ */
+TrafficBudget TrafficBudgetFor(TrafficClass cls, const TrafficStats& stats, int64_t now_ms);
 
 } // namespace pp::amp
