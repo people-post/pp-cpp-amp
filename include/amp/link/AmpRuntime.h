@@ -586,8 +586,8 @@ public:
    * hop of the nested link under `peer_key`, carries that link's `tier` (Immediate or Leftover) once it joins, so the
    * hop forwards the tier as such. The dialing end, once the nested link is Connected; the peer must name
    * "amp-carrier-tiers/1" in its offer (NestedPeerTakesCarrierTiers), else the carrier is closed. The link owns the
-   * carrier's handlers from here; the caller keeps the bridge (and closes it with the nested one). Until it joins, and
-   * once it ends, the tier rides the first carrier. On the io lane.
+   * carrier from here and closes it when it gives it up or goes itself (which ends the hop's bridge). Until it joins,
+   * and once it ends, the tier rides the first carrier. On the io lane.
    */
   LinkRoe AddNestedCarrier(const DialKey& peer_key, TrafficTier tier, std::shared_ptr<ChannelSession> carrier);
   /** Whether the nested link's peer takes carriers per tier; nullopt: no such link, or its offer has not come yet. */

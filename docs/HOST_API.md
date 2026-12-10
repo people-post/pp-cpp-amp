@@ -438,8 +438,8 @@ file last.
 
 - **`AmpRuntime::AddNestedCarrier(peer_key, tier, carrier)`** — the dialing end, once the nested link is Connected: a
   second bridge to the same peer through the same hop carries `tier` (`Immediate` or `Leftover`) once it joins. The
-  link owns the carrier's handlers; the caller keeps the bridge and closes it with the nested one. A carrier that ends
-  hands its tier back to the first.
+  link owns the carrier and closes it when it gives it up or goes itself (ending the hop's bridge). A carrier that
+  ends hands its tier back to the first.
 - **`AmpRuntime::NestedPeerTakesCarrierTiers(peer_key)`** — whether the far end takes them (`amp-carrier-tiers/1`);
   nullopt until its offer came. Nested links now trade Amp's own features on channel 0 (nothing of the node).
 - **`ChannelBridge::Attach(…, TrafficOrigin::Forwarded)`** — a hop's bridge sends each leg's bytes in that leg's class

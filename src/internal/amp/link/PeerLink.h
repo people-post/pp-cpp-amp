@@ -231,7 +231,7 @@ public:
   uint64_t CarrierFramesSent(TrafficTier tier) const { return carrier_frames_sent_[static_cast<size_t>(tier) - 1]; }
   /** Joins the dialing end sends before it gives a carrier up. */
   static constexpr int kTierCarrierJoinAttempts = 5;
-  /** Unbind every carrier from its outer mux (the link goes while that mux still lives). */
+  /** Unbind every carrier from its outer mux (the link goes while that mux still lives); tier carriers are closed. */
   void ReleaseCarrierHandlers();
   /** Orphan the carriers bound to `dying`, an outer link's mux about to go. */
   void OrphanCarriersOn(const ChannelMux* dying);

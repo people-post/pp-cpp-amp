@@ -672,6 +672,9 @@ void PeerLink::ReleaseCarrierHandlers() {
   }
   for (auto& entry : tier_carriers_) {
     if (entry.session) {
+      // The link's own (AddTierCarrier): closed with it, which ends the hop's bridge too.
+      entry.session->SetClosedCallback({});
+      entry.session->CloseQuiet();
       entry.session->ReleaseHandlers();
     }
   }

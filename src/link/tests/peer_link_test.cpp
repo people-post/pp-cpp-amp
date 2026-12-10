@@ -1820,6 +1820,31 @@ TEST(PeerLinkTest, ATierCarrierThatEndsLeavesItsUnackedFramesToTheFirst) {
   EXPECT_EQ(nested_a->Phase(), PeerLinkPhase::Connected);
 }
 
+// The link owns its tier carriers: when it goes, they are closed (the hop's bridges end with it).
+TEST(PeerLinkTest, ANestedLinkThatGoesClosesItsTierCarriers) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  auto nested = BringUpConnectedNested(*fixture);
+  ASSERT_TRUE(nested.has_value());
+  auto channel = OpenNestedReliableChannel(*fixture, nested->nested_key);
+  ASSERT_TRUE(channel.has_value());
+  auto tier3 = JoinTierCarrier(*fixture, *nested, *channel, TrafficTier::Leftover);
+  ASSERT_NE(tier3, nullptr);
+  const uint32_t tier3_channel = tier3->ChannelId();
+  // Its first carrier goes (the hop reset it): the link is dropped, and its tier carrier with it.
+  bool reset = false;
+  ASSERT_TRUE(fixture->mgr_b->WithLiveLink(nested->outer_b, [&](PeerLink& outer_b) {
+    reset = static_cast<bool>(outer_b.Mux()->ResetChannel(nested->carrier_channel));
+  }));
+  ASSERT_TRUE(reset);
+  PumpAdvancing(*fixture, [&] { return FindNestedLink(*fixture, nested->nested_key) == nullptr; }, 100);
+  ASSERT_EQ(FindNestedLink(*fixture, nested->nested_key), nullptr);
+  auto* outer_a = fixture->mgr_a->FindLink("bob");
+  ASSERT_NE(outer_a, nullptr);
+  EXPECT_NE(outer_a->Mux()->State(tier3_channel), ChannelState::Open) << "closed on the outer link, not just forgotten";
+}
+
 // A Join the peer cannot open (not sealed with its link's keys) joins nothing: the carrier is closed.
 TEST(PeerLinkTest, AJoinNoLinkCanOpenIsClosed) {
   ASSERT_GE(sodium_init(), 0);
