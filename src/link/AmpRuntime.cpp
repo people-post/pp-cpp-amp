@@ -971,12 +971,12 @@ size_t AmpRuntime::RequestDropLink(const DialKey& peer_key) {
   return links_.RequestDropLink(peer_key);
 }
 
-void AmpRuntime::EnsureAssociation(const DialKey& peer_key, PeerLinkManager::LinkCb on_complete) {
+void AmpRuntime::EnsureAssociation(const DialKey& peer_key, LinkCb on_complete) {
   links_.EnsureAssociation(peer_key, std::move(on_complete));
 }
 
 void AmpRuntime::OpenChannel(const DialKey& peer_key, const std::string& protocol_id, ChannelPolicy policy,
-                             PeerLinkManager::ChannelCb on_complete) {
+                             ChannelCb on_complete) {
   links_.OpenChannel(peer_key, protocol_id, std::move(policy), std::move(on_complete));
 }
 
@@ -1174,7 +1174,7 @@ std::optional<std::string> AmpRuntime::PreferredMultiaddr(const std::string& pee
                                       [&](const LinkStateView& view) { return view.PreferredMultiaddr(peer_id); });
 }
 
-void AmpRuntime::SetProtocolHandler(const std::string& protocol_id, PeerLinkManager::ProtocolHandler handler) {
+void AmpRuntime::SetProtocolHandler(const std::string& protocol_id, ProtocolHandler handler) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   links_.SetProtocolHandler(protocol_id, std::move(handler));
 }
@@ -1189,7 +1189,7 @@ void AmpRuntime::RemoveProtocolHandler(const std::string& protocol_id) {
   links_.RemoveProtocolHandler(protocol_id);
 }
 
-void AmpRuntime::SetCapabilityHandler(PeerLinkManager::CapabilityHandler handler) {
+void AmpRuntime::SetCapabilityHandler(CapabilityHandler handler) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
   links_.SetCapabilityHandler(std::move(handler));
 }
@@ -1440,7 +1440,7 @@ void AmpRuntime::StartBurstDial(const std::vector<std::string>& multiaddrs, cons
   if (addrs.empty()) {
     BurstDialResult early;
     early.error = "no peer_addrs";
-    early.code = PeerLinkManager::Err::EndpointNotRegistered;
+    early.code = LinkErr::EndpointNotRegistered;
     settle(std::move(early), std::move(on_done), nullptr, nullptr);
     return;
   }
@@ -1452,7 +1452,7 @@ void AmpRuntime::StartBurstDial(const std::vector<std::string>& multiaddrs, cons
     std::vector<std::string> peer_ids;
     std::vector<std::string> multiaddrs;
     std::string last_error;
-    std::optional<PeerLinkManager::Err> last_code;
+    std::optional<LinkErr> last_code;
     BurstDialCb on_done;
   };
   auto state = std::make_shared<State>();
@@ -1498,7 +1498,7 @@ void AmpRuntime::StartBurstDial(const std::vector<std::string>& multiaddrs, cons
     state->keys.push_back(key);
     state->peer_ids.push_back(peer_id);
     state->multiaddrs.push_back(ma);
-    EnsureAssociation(key, [state](PeerLinkManager::LinkRoe result) {
+    EnsureAssociation(key, [state](LinkRoe result) {
       if (state->settled.load(std::memory_order_acquire)) {
         return;
       }
@@ -1512,7 +1512,7 @@ void AmpRuntime::StartBurstDial(const std::vector<std::string>& multiaddrs, cons
   if (state->keys.empty()) {
     BurstDialResult fail;
     fail.error = state->last_error.empty() ? "no peer_addrs" : state->last_error;
-    fail.code = state->last_code.value_or(PeerLinkManager::Err::EndpointNotRegistered);
+    fail.code = state->last_code.value_or(LinkErr::EndpointNotRegistered);
     finish(std::move(fail));
     return;
   }
@@ -1523,7 +1523,7 @@ void AmpRuntime::StartBurstDial(const std::vector<std::string>& multiaddrs, cons
     }
     BurstDialResult fail;
     fail.error = state->last_error.empty() ? "punch burst window expired" : state->last_error;
-    fail.code = state->last_code.value_or(PeerLinkManager::Err::DialTimeout);
+    fail.code = state->last_code.value_or(LinkErr::DialTimeout);
     if (!state->multiaddrs.empty()) {
       fail.dialed = state->multiaddrs.back();
     }
@@ -1563,7 +1563,7 @@ void AmpRuntime::StartBurstDial(const std::vector<std::string>& multiaddrs, cons
 }
 
 void AmpRuntime::EstablishNestedOverCarrier(const DialKey& peer_key, std::shared_ptr<ChannelSession> carrier,
-                                            bool initiator, PeerLinkManager::LinkCb on_complete) {
+                                            bool initiator, LinkCb on_complete) {
   links_.EstablishNestedOverCarrier(peer_key, std::move(carrier), initiator, std::move(on_complete));
 }
 

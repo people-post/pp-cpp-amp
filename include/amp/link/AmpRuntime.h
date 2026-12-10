@@ -45,9 +45,10 @@ struct BurstDialResult {
   std::string error;
   /**
    * Why it failed, as a dial's code (none when ok): no address to dial is EndpointNotRegistered, the window running out
-   * with no answer is DialTimeout, else the last dial's own code. `error` stays its text.
+   * with no answer is DialTimeout, else the last dial's own code. `error` stays its text. LinkErr (link/Types.h) since
+   * v7.8: PeerLinkManager::Err is the same enum (an alias), so a switch on either keeps compiling.
    */
-  std::optional<PeerLinkManager::Err> code;
+  std::optional<LinkErr> code;
 };
 
 /**
@@ -369,9 +370,9 @@ public:
   std::optional<LinkHandle> PublishedLinkByDialKey(const DialKey& key);
   /** PeerLinkManager::RequestDropLink under the strand. */
   size_t RequestDropLink(const DialKey& peer_key);
-  void EnsureAssociation(const DialKey& peer_key, PeerLinkManager::LinkCb on_complete);
+  void EnsureAssociation(const DialKey& peer_key, LinkCb on_complete);
   void OpenChannel(const DialKey& peer_key, const std::string& protocol_id, ChannelPolicy policy,
-                   PeerLinkManager::ChannelCb on_complete);
+                   ChannelCb on_complete);
   /**
    * Open `protocol_id` on the one link `link` names (a relay opening its target's protocol on that target's link):
    * LinkNotFound when the link is gone, AssociationNotReady when it is not connected. AwaitChannelOpen(link, …) next.
@@ -426,7 +427,7 @@ public:
    * Who is told our listen addresses in the capability offer: asked on the io lane with the remote PeerId (empty when
    * not known); must be cheap and thread-safe. Empty: every peer.
    */
-  using ListenAddrDisclosure = std::function<bool(const std::string& remote_peer_id)>;
+  using ListenAddrDisclosure = ::pp::amp::ListenAddrDisclosure;
   void SetListenAddrDisclosure(ListenAddrDisclosure disclosure);
   /** Whether this node takes inbound associations (a relay or a node does; one that only dials need not). */
   void SetAcceptInbound(bool accept);
@@ -500,11 +501,11 @@ public:
   void UnregisterEndpoint(const DialKey& peer_key);
   std::optional<std::string> PreferredMultiaddr(const std::string& peer_id) const;
 
-  void SetProtocolHandler(const std::string& protocol_id, PeerLinkManager::ProtocolHandler handler);
+  void SetProtocolHandler(const std::string& protocol_id, ProtocolHandler handler);
   /** See PeerLinkManager::SetRefuseUnhandledOpens — product hosts whose handlers are the whole surface. */
   void SetRefuseUnhandledOpens(bool refuse);
   void RemoveProtocolHandler(const std::string& protocol_id);
-  void SetCapabilityHandler(PeerLinkManager::CapabilityHandler handler);
+  void SetCapabilityHandler(CapabilityHandler handler);
   void SetLocalListenMultiaddrs(std::vector<std::string> multiaddrs);
   void SetAdvertisedProtocols(std::vector<std::string> protocols);
   /** See PeerLinkManager::SetAdvertisedNodeInfo (N032). */
@@ -548,7 +549,7 @@ public:
                  BurstDialOptions options = {});
 
   void EstablishNestedOverCarrier(const DialKey& peer_key, std::shared_ptr<ChannelSession> carrier, bool initiator,
-                                  PeerLinkManager::LinkCb on_complete);
+                                  LinkCb on_complete);
   void EnableNestedCarrierAccept(bool enable, std::string protocol_id = kAmpCircuitCarrierProtocolId);
 
   template <typename Fn>
