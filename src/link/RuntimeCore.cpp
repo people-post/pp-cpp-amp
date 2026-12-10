@@ -119,13 +119,34 @@ RuntimeCore::RuntimeCore(adp::Endpoint& endpoint, MshIdentity local_identity, st
 }
 
 RuntimeCore::~RuntimeCore() {
+  // From here a post, a timer or a tick is dropped: what this destructor destroys (a queued task, a link's callback)
+  // may post to the runtime it belonged to, and the members it would land in are going.
+  closing_.store(true, std::memory_order_release);
   endpoint_.SetReceiveErrorObserver(nullptr); // the endpoint outlives this runtime
   io_lifetime_.InvalidateAndWait();
-  std::lock_guard lock(io_mu_);
-  io_mu_.SetReleaseHook(nullptr, nullptr); // the members it reads go before the lock does
-  wake_ = nullptr;
-  std::lock_guard posts(post_mu_);
-  post_wake_ = nullptr;
+  // Taken out under the locks and destroyed after them, while every member is still alive (as Stop does).
+  std::deque<IoTask> dropped_queue;
+  std::deque<IoTask> dropped_deferred;
+  std::deque<IoTask> dropped_posts;
+  std::deque<IoTask> dropped_off_lane_deferred;
+  std::deque<OffLaneTimer> dropped_off_lane_timers;
+  std::vector<TimerEntry> dropped_timers;
+  std::vector<IoTickEntry> dropped_ticks;
+  {
+    std::lock_guard lock(io_mu_);
+    io_mu_.SetReleaseHook(nullptr, nullptr); // the members it reads go before the lock does
+    wake_ = nullptr;
+    dropped_queue.swap(io_queue_);
+    dropped_deferred.swap(deferred_queue_);
+    dropped_timers.swap(timers_);
+    dropped_ticks.swap(io_ticks_);
+    std::lock_guard posts(post_mu_);
+    post_wake_ = nullptr;
+    dropped_posts.swap(off_lane_posts_);
+    dropped_off_lane_deferred.swap(off_lane_deferred_);
+    dropped_off_lane_timers.swap(off_lane_timers_);
+    off_lane_count_.store(0, std::memory_order_release);
+  }
 }
 
 void RuntimeCore::Start() {
@@ -652,7 +673,7 @@ void RuntimeCore::NoteTurnPartLocked(const char* part, const std::chrono::steady
 }
 
 void RuntimeCore::PostToIo(IoTask task) {
-  if (!task) {
+  if (!task || Closing()) {
     return;
   }
   if (io_mu_.HeldByThisThread()) {
@@ -672,7 +693,7 @@ void RuntimeCore::PostToIo(IoTask task) {
 }
 
 void RuntimeCore::PostDeferred(IoTask task) {
-  if (!task) {
+  if (!task || Closing()) {
     return;
   }
   if (io_mu_.HeldByThisThread()) {
@@ -690,7 +711,7 @@ void RuntimeCore::PostDeferred(IoTask task) {
 }
 
 RuntimeCore::TimerId RuntimeCore::PostAfter(std::chrono::milliseconds delay, IoTask task) {
-  if (!task) {
+  if (!task || Closing()) {
     return 0;
   }
   const int64_t delay_ms = delay.count() < 0 ? 0 : delay.count();
@@ -698,7 +719,7 @@ RuntimeCore::TimerId RuntimeCore::PostAfter(std::chrono::milliseconds delay, IoT
 }
 
 RuntimeCore::TimerId RuntimeCore::PostAt(int64_t deadline_ms_abs, IoTask task) {
-  if (!task) {
+  if (!task || Closing()) {
     return 0;
   }
   const TimerId id = NextTimerId();
@@ -735,7 +756,7 @@ bool RuntimeCore::ClaimWakeForTimer(const int64_t deadline_ms) {
 
 void RuntimeCore::CancelTimer(TimerId id) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
-  if (id == 0) {
+  if (id == 0 || Closing()) {
     return;
   }
   std::lock_guard lock(io_mu_);
@@ -750,7 +771,7 @@ void RuntimeCore::CancelTimer(TimerId id) {
 
 RuntimeCore::IoTickId RuntimeCore::AddIoTick(IoTask tick) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
-  if (!tick) {
+  if (!tick || Closing()) {
     return 0;
   }
   std::lock_guard lock(io_mu_);
@@ -767,7 +788,7 @@ RuntimeCore::IoTickId RuntimeCore::AddIoTick(IoTask tick) {
 
 RuntimeCore::IoTickId RuntimeCore::AddIoDueTick(IoDueTick tick) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
-  if (!tick) {
+  if (!tick || Closing()) {
     return 0;
   }
   std::lock_guard lock(io_mu_);
@@ -784,7 +805,7 @@ RuntimeCore::IoTickId RuntimeCore::AddIoDueTick(IoDueTick tick) {
 
 void RuntimeCore::RemoveIoTick(const IoTickId id) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
-  if (id == 0) {
+  if (id == 0 || Closing()) {
     return;
   }
   std::lock_guard lock(io_mu_);

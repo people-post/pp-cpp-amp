@@ -337,6 +337,12 @@ private:
     IoTask task;
   };
 
+  /**
+   * Set first in the destructor: posts, timers and ticks are dropped from then on. Trivially destroyed, it still reads
+   * while the members whose destruction may post are going.
+   */
+  std::atomic<bool> closing_{false};
+  bool Closing() const { return closing_.load(std::memory_order_acquire); }
   adp::Endpoint& endpoint_;
   mutable IoLaneMutex io_mu_;
   PeerLinkManager links_;
