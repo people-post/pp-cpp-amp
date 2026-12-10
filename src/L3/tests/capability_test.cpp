@@ -3,6 +3,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 namespace pp::amp {
 namespace {
 
@@ -33,6 +35,31 @@ TEST(CapabilityTest, EncodeDecodeRoundTrip) {
   auto later = CapabilityCodec::Decode(with_later_fields);
   ASSERT_TRUE(static_cast<bool>(later)) << later.error().message;
   EXPECT_EQ(later->features, payload.features);
+  EXPECT_TRUE(later->amp_features.empty()) << "bytes that are no list are not Amp's features";
+}
+
+// Amp's own features (v8.2) follow the host's, only when there are any: an offer without them is a v8.1 one, byte for
+// byte; one with them reads the same to a v8.1 reader (it stops after `features`).
+TEST(CapabilityTest, AmpFeaturesAreAppendedOnlyWhenThereAreAny) {
+  CapabilityPayload payload;
+  payload.local_peer_id = "QmTestPeer";
+  payload.features = {"hop_data_lane"};
+  auto plain = CapabilityCodec::Encode(payload);
+  ASSERT_TRUE(static_cast<bool>(plain));
+  payload.amp_features = {"amp-receiver-reports/1"};
+  auto with_amp = CapabilityCodec::Encode(payload);
+  ASSERT_TRUE(static_cast<bool>(with_amp));
+  ASSERT_GT(with_amp->size(), plain->size());
+  EXPECT_TRUE(std::equal(plain->begin(), plain->end(), with_amp->begin())) << "the v8.1 offer, then the list";
+  auto decoded = CapabilityCodec::Decode(*with_amp);
+  ASSERT_TRUE(static_cast<bool>(decoded));
+  EXPECT_EQ(decoded->features, payload.features);
+  EXPECT_EQ(decoded->amp_features, payload.amp_features);
+  auto later = *with_amp;
+  later.insert(later.end(), {0x09, 0x09}); // a later release's field after them
+  auto decoded_later = CapabilityCodec::Decode(later);
+  ASSERT_TRUE(static_cast<bool>(decoded_later));
+  EXPECT_EQ(decoded_later->amp_features, payload.amp_features);
 }
 
 // The retired offer versions (1: before the offer said what the node runs; 3: that, alone) are refused, as is an

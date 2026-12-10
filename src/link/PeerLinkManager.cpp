@@ -157,6 +157,7 @@ CapabilityPayload PeerLinkManager::LocalCapability() const {
   payload.amp_wire = adp::kWireVersion;
   payload.node_version = advertised_node_version_;
   payload.features = advertised_features_;
+  payload.amp_features = {adp::kReceiverReportsFeature}; // this side reads receiver reports (v8.2)
   return payload;
 }
 
@@ -1529,6 +1530,12 @@ void PeerLinkManager::OnCh0Data(const std::string& peer_key, std::vector<uint8_t
     }
     return;
   }
+  if (adp::ReceiverReportCodec::LooksLike(payload)) {
+    if (auto* link = FindLink(peer_key)) {
+      link->HandleReceiverReport(payload);
+    }
+    return;
+  }
   OnCapabilityData(peer_key, std::move(payload));
 }
 
@@ -1833,6 +1840,7 @@ void PeerLinkManager::SweepLinksLocked(const int64_t now) {
   std::vector<std::pair<LinkHandle, LinkDropReason>> evict;
   table_.ForEach([&](PeerLink& link) {
     link.TickHeldRekey(now);
+    link.MaybeSendReceiverReport(now);
     if (auto* mux = link.Mux()) {
       // Sweeps stale FRAG partial-assembly state (Adv08 / N12) — production code never called
       // this before, so partials only ever left via a completed assembly.
@@ -1913,6 +1921,9 @@ int64_t PeerLinkManager::ComputeSweepDueLocked(const int64_t now) {
       if (const auto mux_due = mux->NextTickDueMs(now)) {
         note(*mux_due);
       }
+    }
+    if (const auto report = link.ReceiverReportDueMs()) {
+      note(*report);
     }
     if (const auto held = link.HeldRekeyDueMs()) {
       note(*held);

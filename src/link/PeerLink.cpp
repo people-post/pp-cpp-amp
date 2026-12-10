@@ -780,6 +780,47 @@ PeerLink::LinkRoe PeerLink::SendKeepalive(const int64_t now_ms, const uint32_t i
   return LinkRoe();
 }
 
+bool PeerLink::PeerReadsReceiverReports() const {
+  if (!remote_capability_) {
+    return false;
+  }
+  const auto& features = remote_capability_->amp_features;
+  return std::find(features.begin(), features.end(), adp::kReceiverReportsFeature) != features.end();
+}
+
+void PeerLink::MaybeSendReceiverReport(const int64_t now_ms) {
+  if (phase_ != PeerLinkPhase::Connected || !connection_ || !mux_ || IsCarrierBacked() ||
+      now_ms - last_report_ms_ < kReceiverReportIntervalMs || !connection_->HasArrivalsToReport() ||
+      !PeerReadsReceiverReports() || mux_->State(kCapabilityChannelId) != ChannelState::Open) {
+    return;
+  }
+  auto report = connection_->TakeReceiverReport();
+  if (!report) {
+    return;
+  }
+  last_report_ms_ = now_ms;
+  (void)mux_->SendData(kCapabilityChannelId, adp::ReceiverReportCodec::Encode(*report), TrafficClass::Control);
+}
+
+std::optional<int64_t> PeerLink::ReceiverReportDueMs() const {
+  if (phase_ != PeerLinkPhase::Connected || !connection_ || IsCarrierBacked() || !connection_->HasArrivalsToReport() ||
+      !PeerReadsReceiverReports()) {
+    return std::nullopt;
+  }
+  return last_report_ms_ + kReceiverReportIntervalMs;
+}
+
+void PeerLink::HandleReceiverReport(const std::span<const uint8_t> payload) {
+  if (!connection_) {
+    return;
+  }
+  auto report = adp::ReceiverReportCodec::Decode(payload);
+  if (!report) {
+    return; // a later version's, or garbled: nothing to learn from it
+  }
+  (void)connection_->OnReceiverReport(*report);
+}
+
 PeerLink::LinkRoe PeerLink::SendProbe(const int64_t now_ms) {
   if (IsCarrierBacked() || !connection_) {
     return LinkRoe::error(Failure::Of(Err::TransportUnavailable, "amp link: probe unavailable"));

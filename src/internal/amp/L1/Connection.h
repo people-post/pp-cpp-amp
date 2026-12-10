@@ -2,6 +2,7 @@
 // include path (v8). A host uses AmpStack and AmpRuntime instead.
 #pragma once
 
+#include "amp/L1/BestEffortFeedback.h"
 #include "amp/L1/Clock.h"
 #include "amp/L1/HmacBinder.h"
 #include "amp/L1/PacketProtection.h"
@@ -174,6 +175,14 @@ public:
    */
   Roe<void> SendProbe(int64_t now_ms);
 
+  /**
+   * Receiver reports (BestEffortFeedback): this side's arrivals since the last report, to send the peer (nullopt: none),
+   * and the peer's report on ours, which updates Stats() and gives the samples.
+   */
+  std::optional<ReceiverReport> TakeReceiverReport() { return feedback_.TakeReport(); }
+  bool HasArrivalsToReport() const { return feedback_.HasArrivals(); }
+  ReportFeedback OnReceiverReport(const ReceiverReport& report);
+
   /** Drive retransmits / close drain. */
   void Tick(int64_t now_ms);
   /** When Tick next has a packet to resend or give up on (Amp-clock ms); nullopt: none in flight. */
@@ -296,6 +305,7 @@ private:
   };
   std::deque<Outstanding> outstanding_;
   ConnectionStats stats_;
+  BestEffortFeedback feedback_;
   void NoteRttSample(int64_t rtt_ms);
 };
 

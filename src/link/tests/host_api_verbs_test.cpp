@@ -1,3 +1,4 @@
+#include "amp/L3/Capability.h"
 #include "amp/L3/ChannelPolicy.h"
 #include "amp/link/AmpRuntime.h"
 #include "amp/link/Types.h"
@@ -285,6 +286,70 @@ TEST(HostApiVerbsTest, AnUplinkRateHoldsABurstAndTheRuntimeSendsItAsTheBucketRef
   ASSERT_TRUE(session->Send(std::vector<uint8_t>(1000, 'x')).isOk());
   EXPECT_EQ(h->runtime_a->TrafficByClass().Of(pp::amp::TrafficClass::Control).frames - after.frames, 1u)
       << "no limit: at once";
+}
+
+// Receiver reports (v8.2; pp-specs traffic-classes phase 2): both sides offer them, so each reports the other's
+// best-effort packets as they arrive; the sender learns which arrived and which were lost.
+/**
+ * Open a best-effort (call media) channel on `link` from A and send `count` frames, one dropped on the way. A's
+ * connection stats just before the frames went (what was sent before them reported already) go to `before`.
+ */
+void SendBestEffortFrames(AmpTestHarness& h, const LinkHandle link, const int count,
+                          std::optional<pp::adp::ConnectionStats>& before) {
+  const auto noop = [](pp::Roe<std::vector<uint8_t>>) { return true; };
+  auto best_effort = std::make_shared<std::optional<ChannelRoe>>();
+  h.runtime_a->OpenChannel(link, kServed, pp::amp::CallMediaChannelPolicy(),
+                           [best_effort](ChannelRoe r) { *best_effort = r; });
+  RunUntil(h, [&] { return best_effort->has_value(); });
+  ASSERT_TRUE(best_effort->has_value() && (*best_effort)->isOk());
+  auto session = h.runtime_a->BindChannel(link, (*best_effort)->value(), pp::amp::CallMediaChannelPolicy(), noop);
+  ASSERT_NE(session, nullptr);
+  RunUntil(h, [] { return false; }, 500);
+  before = h.runtime_a->PublishedConnectionStats(link);
+  // Back to back, nothing driven between them: the datagram dropped is a frame (not an ack or a report).
+  for (int i = 0; i < count; ++i) {
+    if (i == count / 2) {
+      h.io_a->DropNext(1); // one frame lost on the way
+    }
+    ASSERT_TRUE(session->Send(std::vector<uint8_t>(200, 'v')).isOk());
+  }
+}
+
+// Receiver reports (v8.3; pp-specs traffic-classes phase 2): both sides offer them, so each reports the other's
+// best-effort packets as they arrive; the sender learns which arrived and which were lost.
+TEST(HostApiVerbsTest, BestEffortPacketsAreReportedBackAndALossShows) {
+  auto h = Harness();
+  const LinkHandle link = Connect(*h);
+  std::optional<pp::adp::ConnectionStats> before;
+  SendBestEffortFrames(*h, link, 10, before);
+  ASSERT_TRUE(before.has_value());
+  RunUntil(*h, [&] {
+    const auto stats = h->runtime_a->PublishedConnectionStats(link);
+    return stats && stats->reported_arrived - before->reported_arrived >= 9;
+  });
+  const auto after = h->runtime_a->PublishedConnectionStats(link);
+  ASSERT_TRUE(after.has_value());
+  EXPECT_GT(after->reports_received, before->reports_received);
+  EXPECT_EQ(after->reported_arrived - before->reported_arrived, 9u);
+  EXPECT_EQ(after->reported_lost - before->reported_lost, 1u);
+}
+
+// A peer that does not offer them (before v8.3: the released app and node run Amp 6.1) is never sent a report.
+TEST(HostApiVerbsTest, APeerThatDoesNotOfferReportsGetsNone) {
+  auto h = Harness();
+  pp::amp::CapabilityPayload old;
+  old.local_peer_id = h->peer_id_a;
+  old.amp_wire = pp::adp::kWireVersion; // and no amp_features, as an offer before v8.3
+  auto encoded = pp::amp::CapabilityCodec::Encode(old);
+  ASSERT_TRUE(encoded.isOk());
+  h->mgr_a().SetCapabilityOfferBytesForTest(*encoded);
+  const LinkHandle link = Connect(*h);
+  std::optional<pp::adp::ConnectionStats> before;
+  SendBestEffortFrames(*h, link, 10, before);
+  RunUntil(*h, [] { return false; }, 500);
+  const auto stats = h->runtime_a->PublishedConnectionStats(link);
+  ASSERT_TRUE(stats.has_value());
+  EXPECT_EQ(stats->reports_received, 0u) << "B never reports to a peer that did not offer to read them";
 }
 
 } // namespace

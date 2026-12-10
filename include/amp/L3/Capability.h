@@ -24,6 +24,12 @@ struct CapabilityPayload {
   std::string node_version;
   /** What the node serves, as its host names it (e.g. "hop_data_lane"). */
   std::vector<std::string> features;
+  /**
+   * What Amp itself understands beyond the wire version, named by Amp (v8.2: "amp-receiver-reports/1"): optional
+   * messages a peer may send it. Appended after `features`, and only when not empty, so an offer without them is
+   * byte for byte a v8.1 one; a reader before v8.2 ignores them (U6).
+   */
+  std::vector<std::string> amp_features;
 };
 
 /**

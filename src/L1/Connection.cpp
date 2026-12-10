@@ -343,6 +343,7 @@ Connection::Roe<void> Connection::Send(QosClass qos, std::span<const uint8_t> pa
       return Failure::Of(Err::SeqWrap, "adp: seq wrap");
     }
     ++tx_seq_be_;
+    feedback_.NoteSent(tx_seq_be_, now, payload.size()); // lost at the socket or not: the report tells
     return SendPacketAsFailure(Sealing() ? PacketType::DataBestEffort : PacketType::PlainBestEffort, tx_seq_be_,
                                payload, now);
   }
@@ -406,6 +407,14 @@ std::optional<int64_t> Connection::NextRetransmitMs() const {
     }
   }
   return due;
+}
+
+ReportFeedback Connection::OnReceiverReport(const ReceiverReport& report) {
+  ReportFeedback feedback = feedback_.OnReport(report);
+  ++stats_.reports_received;
+  stats_.reported_arrived += feedback.samples.size();
+  stats_.reported_lost += feedback.lost;
+  return feedback;
 }
 
 void Connection::Tick(int64_t now_ms) {
@@ -627,6 +636,9 @@ void Connection::HandleAuthenticated(const WirePacket& pkt, const IpEndpoint& fr
     case PacketType::PlainBestEffort: {
       if (!fresh_data) {
         break;
+      }
+      if (sealed) {
+        feedback_.NoteArrival(pkt.seq, now_ms); // for the next receiver report (the session's packets only)
       }
       if (on_message_) {
         Message m;

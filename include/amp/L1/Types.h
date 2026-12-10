@@ -350,6 +350,13 @@ struct ConnectionStats {
   int64_t srtt_ms = -1;
   /** Round-trip variation (RFC 6298 RTTVAR, β = 1/4); -1 before the first sample. */
   int64_t rttvar_ms = -1;
+  /**
+   * The peer's receiver reports on our best-effort packets (v8.2; pp-specs traffic-classes phase 2): reports read,
+   * packets they said arrived, and packets between those they did not list (lost, or reordered past the report).
+   */
+  uint64_t reports_received = 0;
+  uint64_t reported_arrived = 0;
+  uint64_t reported_lost = 0;
 };
 
 } // namespace pp::adp

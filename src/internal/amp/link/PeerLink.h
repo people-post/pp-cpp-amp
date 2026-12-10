@@ -231,6 +231,21 @@ public:
   }
   void RebindDialKey(std::string peer_key) { peer_key_ = std::move(peer_key); }
 
+  /** How often a link reports the peer's best-effort arrivals back to it (receiver reports, v8.2). */
+  static constexpr int64_t kReceiverReportIntervalMs = 100;
+  /** Whether the peer's offer says it reads receiver reports (adp::kReceiverReportsFeature). */
+  bool PeerReadsReceiverReports() const;
+  /**
+   * Send the peer a receiver report of its best-effort packets that arrived since the last one, at most every
+   * kReceiverReportIntervalMs, on channel 0 as Control; only to a peer that reads them, over this link's own ADP
+   * connection (a nested link's carrier reports for it).
+   */
+  void MaybeSendReceiverReport(int64_t now_ms);
+  /** When MaybeSendReceiverReport next has one to send; nullopt: none waits. */
+  std::optional<int64_t> ReceiverReportDueMs() const;
+  /** The peer's receiver report (channel 0) on our best-effort packets. */
+  void HandleReceiverReport(std::span<const uint8_t> payload);
+
   void ApplyRemoteCapability(CapabilityPayload payload) {
     remote_capability_ = std::move(payload);
     unreadable_capability_.reset();
@@ -306,6 +321,7 @@ private:
   int64_t suspect_since_ms_ = 0;
   bool suspect_from_verify_ = false;
   int64_t last_probe_ms_ = 0;
+  int64_t last_report_ms_ = 0;
   bool capability_exchange_started_ = false;
   bool capability_offer_sent_ = false;
   std::optional<CapabilityPayload> remote_capability_;
