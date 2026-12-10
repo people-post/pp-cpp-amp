@@ -1137,6 +1137,15 @@ LinkSnapshotEx AmpRuntime::SnapshotByPeerId(const std::string& peer_id, Transpor
       [&](const LinkStatsView& view) { return view.SnapshotByPeerId(peer_id, prefer); });
 }
 
+std::optional<LinkSnapshotEx> AmpRuntime::SnapshotOf(const LinkHandle handle) const {
+  return ReadAnyThread<LinkStatsView>([&] { return links_.GetSnapshotByHandle(handle); },
+                                      [&](const LinkStatsView& view) { return view.SnapshotOf(handle); });
+}
+
+CapabilityPayload AmpRuntime::LocalCapability() const {
+  return WithIoLock([&] { return links_.LocalCapability(); }); // the advertised set is the lane's
+}
+
 PeerLinkSnapshot AmpRuntime::GetLinkSnapshot(const DialKey& peer_key) const {
   return ReadAnyThread<LinkStateView>([&] { return links_.GetLinkSnapshot(peer_key); },
                                       [&](const LinkStateView& view) { return view.GetLinkSnapshot(peer_key); });

@@ -23,6 +23,8 @@ struct LinkStatsView {
     LinkHandle handle;
     /** PeerLinkManager::LinkConnectionStats: the link's own connection, or for a nested link the one carrying it. */
     std::optional<adp::ConnectionStats> stats;
+    /** The link's snapshot (AmpRuntime::SnapshotOf, v7.8). */
+    LinkSnapshotEx snapshot;
   };
 
   /** Rises by one with each publish. 0: nothing published yet. */
@@ -54,6 +56,14 @@ struct LinkStatsView {
       return std::nullopt;
     }
     return it->second.stats;
+  }
+  /** AmpRuntime::SnapshotOf(handle) as published: nullopt when that link (that generation of it) is not in the table. */
+  std::optional<LinkSnapshotEx> SnapshotOf(LinkHandle handle) const {
+    const auto it = links.find(handle.id.value);
+    if (it == links.end() || it->second.handle != handle) {
+      return std::nullopt;
+    }
+    return it->second.snapshot;
   }
   /** GetSnapshotByDialKey(key) as published: Unavailable for a key it holds nothing for. */
   LinkSnapshotEx SnapshotByDialKey(const DialKey& key) const {

@@ -445,6 +445,12 @@ public:
   LinkSnapshotEx SnapshotByDialKey(const DialKey& key) const;
   LinkSnapshotEx SnapshotByPeerId(const std::string& peer_id, TransportClass prefer = TransportClass::Adp) const;
   /**
+   * The snapshot of the one link `handle` names (v7.8): its peer's PeerId, its own dial key, transport, path kind,
+   * phase, keepalive tier and remote endpoint — what a relay reads of an inbound channel's link. nullopt when that link
+   * (that generation of it) is gone. Any thread, as SnapshotByDialKey.
+   */
+  std::optional<LinkSnapshotEx> SnapshotOf(LinkHandle handle) const;
+  /**
    * Open channels across every link, by protocol id (an operator's gauge). Any thread: off the lane it waits for the
    * lane's turn (the io lock), so a host reads it now and then, not on every frame.
    */
@@ -514,6 +520,12 @@ public:
   std::optional<CapabilityPayload> RemoteCapability(const std::string& peer_id) const;
   /** See PeerLinkManager::UnreadableCapability (U6). */
   std::optional<UnreadableCapabilityOffer> UnreadableCapability(const std::string& peer_id) const;
+  /**
+   * A copy of the capability offer this node makes (v7.8): its PeerId, listen addresses (all of them: the disclosure
+   * policy picks per peer who is told them), advertised protocols, wire and node version, features. Any thread: off
+   * the lane it waits for the lane's turn (the io lock), as CountOpenChannelsByProtocol does — read it now and then.
+   */
+  CapabilityPayload LocalCapability() const;
 
   void MarkWarm(const DialKey& peer_key);
   void MarkHot(const DialKey& peer_key);

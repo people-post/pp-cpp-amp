@@ -169,6 +169,8 @@ public:
   /** On the lane: whether the dial book changed or a link event went out since the last call (then cleared). */
   bool TakeLinkStateChanged() { return std::exchange(link_state_changed_, false); }
   LinkSnapshotEx GetSnapshotByDialKey(const DialKey& key) const;
+  /** The snapshot of the link `handle` names (its own dial key); nullopt when that link is gone. */
+  std::optional<LinkSnapshotEx> GetSnapshotByHandle(LinkHandle handle) const;
   LinkSnapshotEx GetSnapshotByPeerId(const std::string& peer_id, TransportClass prefer = TransportClass::Adp) const;
   bool IsConnected(const std::string& peer_key) const;
   bool IsConnectedToPeerId(const std::string& peer_id) const;

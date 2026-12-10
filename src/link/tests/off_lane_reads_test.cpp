@@ -16,8 +16,8 @@
 #include <vector>
 
 // The link-state reads any thread may make (v7.7.1) — IsConnected, IsConnectedToPeerId, IsReachable, GetLinkSnapshot,
-// SnapshotByDialKey, SnapshotByPeerId, ConnectedLinkFor, LinksOfPeer, PreferredMultiaddr, CountLinks, and the guest's
-// — are safe off the lane and do not wait for its turn (pp-browser #816): published, they read the views; between
+// SnapshotByDialKey, SnapshotByPeerId, ConnectedLinkFor, LinksOfPeer, PreferredMultiaddr, CountLinks, SnapshotOf (v7.8),
+// and the guest's — are safe off the lane and do not wait for its turn (pp-browser #816): published, they read the views; between
 // turns, the table, under a lock taken without a wait. Run under TSan, the first test is the race check.
 
 namespace pbr::test {
@@ -72,6 +72,14 @@ struct Reads {
   size_t guest_count = 0;
   PeerLinkPhase guest_snapshot_phase = PeerLinkPhase::Unavailable;
   std::optional<std::string> preferred;
+  /** v7.8: SnapshotOf the connected link (by its handle), and the guest's further reads. */
+  std::optional<pp::amp::LinkSnapshotEx> by_handle;
+  bool guest_reachable = false;
+  std::optional<std::string> guest_preferred;
+  PeerLinkPhase guest_phase = PeerLinkPhase::Unavailable;
+  PeerLinkPhase guest_by_peer_phase = PeerLinkPhase::Unavailable;
+  size_t guest_links_of_peer = 0;
+  std::optional<pp::amp::LinkSnapshotEx> guest_by_handle;
 };
 
 Reads ReadAll(const AmpRuntime& rt, const AmpGuest& guest, const std::string& peer_b) {
@@ -89,6 +97,15 @@ Reads ReadAll(const AmpRuntime& rt, const AmpGuest& guest, const std::string& pe
   r.guest_connected = guest.IsConnected("b");
   r.guest_count = guest.CountLinks();
   r.guest_snapshot_phase = guest.SnapshotByDialKey("b").base.phase;
+  if (r.link) {
+    r.by_handle = rt.SnapshotOf(*r.link);
+    r.guest_by_handle = guest.SnapshotOf(*r.link);
+  }
+  r.guest_reachable = guest.IsReachable(peer_b);
+  r.guest_preferred = guest.PreferredMultiaddr("b");
+  r.guest_phase = guest.GetLinkSnapshot("b").phase;
+  r.guest_by_peer_phase = guest.SnapshotByPeerId(peer_b).base.phase;
+  r.guest_links_of_peer = guest.LinksOfPeer(peer_b).size();
   return r;
 }
 
@@ -242,6 +259,16 @@ TEST(OffLaneReadsTest, PublishedAReadOffTheLaneNeverWaitsForTheTurn) {
   EXPECT_TRUE(r.guest_connected);
   EXPECT_EQ(r.guest_count, 1u);
   EXPECT_EQ(r.guest_snapshot_phase, PeerLinkPhase::Connected);
+  ASSERT_TRUE(r.by_handle.has_value());
+  EXPECT_EQ(r.by_handle->peer_id, h->peer_id_b);
+  EXPECT_TRUE(r.by_handle->handle == *live_link);
+  ASSERT_TRUE(r.guest_by_handle.has_value());
+  EXPECT_EQ(r.guest_by_handle->peer_id, h->peer_id_b);
+  EXPECT_TRUE(r.guest_reachable);
+  EXPECT_EQ(r.guest_preferred, live_preferred);
+  EXPECT_EQ(r.guest_phase, PeerLinkPhase::Connected);
+  EXPECT_EQ(r.guest_by_peer_phase, PeerLinkPhase::Connected);
+  EXPECT_EQ(r.guest_links_of_peer, 1u);
 }
 
 // Not published, a read off the lane between turns reads the table under a lock it takes without a wait: the answer is
@@ -260,6 +287,10 @@ TEST(OffLaneReadsTest, NotPublishedAReadBetweenTurnsTakesNoWaitAndOneDuringATurn
   EXPECT_EQ(between.snapshot_phase, PeerLinkPhase::Connected);
   EXPECT_TRUE(between.link.has_value());
   EXPECT_EQ(between.count, 1u);
+  ASSERT_TRUE(between.by_handle.has_value());
+  EXPECT_EQ(between.by_handle->peer_id, h->peer_id_b);
+  EXPECT_TRUE(between.guest_reachable);
+  EXPECT_EQ(between.guest_links_of_peer, 1u);
   EXPECT_EQ(installed.Told(), 0u) << "between turns no read waited";
 
   std::future<bool> during;

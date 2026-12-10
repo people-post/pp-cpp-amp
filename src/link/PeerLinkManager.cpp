@@ -2182,7 +2182,11 @@ LinkStatsView PeerLinkManager::BuildLinkStatsView() {
   std::vector<LinkHandle> handles;
   table_.ForEach([&](PeerLink& link) { handles.push_back(link.Handle()); });
   for (const LinkHandle handle : handles) {
-    view.links.emplace(handle.id.value, LinkStatsView::Link{handle, LinkConnectionStats(handle)});
+    LinkStatsView::Link entry{handle, LinkConnectionStats(handle), {}};
+    if (auto snapshot = GetSnapshotByHandle(handle)) {
+      entry.snapshot = std::move(*snapshot);
+    }
+    view.links.emplace(handle.id.value, std::move(entry));
   }
   // WithLiveLinkByDialKey's lookup (FindLink: a dial key, else a peer id) for every key it can find a link by.
   auto add = [&](const std::string& key) {
@@ -2461,6 +2465,7 @@ LinkSnapshotEx PeerLinkManager::SnapshotOf(const PeerLink* link, const DialKey& 
   out.path_kind = PathKindOf(*link);
   out.base.phase = link->Phase();
   out.base.carrier_backed = link->IsCarrierBacked();
+  out.keepalive_tier = link->GetKeepaliveTier();
   if (const auto* conn = link->ConnectionOrNull(); conn && !link->IsCarrierBacked()) {
     out.remote = conn->PeerEndpoint();
     if (conn->LastAuthRxMs() > 0) {
@@ -2475,6 +2480,16 @@ LinkSnapshotEx PeerLinkManager::GetSnapshotByDialKey(const DialKey& key) const {
   const auto* ep = book_.Find(key);
   const auto* link = FindLink(key);
   return SnapshotOf(link, key, ep != nullptr, ep ? ep->multiaddr : std::string{});
+}
+
+std::optional<LinkSnapshotEx> PeerLinkManager::GetSnapshotByHandle(const LinkHandle handle) const {
+  std::lock_guard lock(strand_mu_);
+  const PeerLink* link = table_.FindLive(handle);
+  if (!link) {
+    return std::nullopt;
+  }
+  const auto* ep = book_.Find(link->PeerKey());
+  return SnapshotOf(link, link->PeerKey(), ep != nullptr, ep ? ep->multiaddr : std::string{});
 }
 
 LinkSnapshotEx PeerLinkManager::GetSnapshotByPeerId(const std::string& peer_id, TransportClass prefer) const {
