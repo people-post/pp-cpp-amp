@@ -256,5 +256,36 @@ TEST(HostApiVerbsTest, ABoundChannelsPolicyChanges) {
   EXPECT_FALSE(after->SetPolicy(policy).isOk()) << "a closed session has no channel to change";
 }
 
+// pp-specs traffic-classes phase 2: an uplink rate set while running holds a burst past it, and the runtime drives the
+// rest out as the bucket refills (its next due time says when); lifting it lets everything go.
+TEST(HostApiVerbsTest, AnUplinkRateHoldsABurstAndTheRuntimeSendsItAsTheBucketRefills) {
+  auto h = Harness();
+  const LinkHandle link = Connect(*h);
+  const auto noop = [](pp::Roe<std::vector<uint8_t>>) { return true; };
+  auto session = h->runtime_a->BindChannel(link, OpenAndAwait(*h, link, kServed), ControlJsonChannelPolicy(), noop);
+  ASSERT_NE(session, nullptr);
+  h->runtime_a->SetUplinkRate(20'000); // 20 kB/s: a 3 kB burst (two packets at least)
+  h->runtime_a->Drive();
+  const auto before = h->runtime_a->TrafficByClass().Of(pp::amp::TrafficClass::Control);
+  for (int i = 0; i < 20; ++i) {
+    ASSERT_TRUE(session->Send(std::vector<uint8_t>(1000, 'x')).isOk());
+  }
+  const auto held = h->runtime_a->TrafficByClass().Of(pp::amp::TrafficClass::Control);
+  EXPECT_LT(held.frames - before.frames, 20u) << "past the burst they wait";
+  EXPECT_GT(h->runtime_a->NextDueIn(), std::chrono::milliseconds(0)) << "the runtime waits for the bucket";
+  RunUntil(*h, [&] {
+    return h->runtime_a->TrafficByClass().Of(pp::amp::TrafficClass::Control).frames - before.frames >= 20u;
+  });
+  const auto after = h->runtime_a->TrafficByClass().Of(pp::amp::TrafficClass::Control);
+  EXPECT_EQ(after.frames - before.frames, 20u) << "all went as the bucket refilled";
+  EXPECT_GT(after.waited, before.waited);
+  EXPECT_GE(after.DelayQuantileMs(0.95), 100) << "paced: about a second for 20 kB";
+  h->runtime_a->SetUplinkRate(0);
+  h->runtime_a->Drive();
+  ASSERT_TRUE(session->Send(std::vector<uint8_t>(1000, 'x')).isOk());
+  EXPECT_EQ(h->runtime_a->TrafficByClass().Of(pp::amp::TrafficClass::Control).frames - after.frames, 1u)
+      << "no limit: at once";
+}
+
 } // namespace
 } // namespace amp_test

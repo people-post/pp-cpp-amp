@@ -13,7 +13,7 @@ under [testing/](testing/TEST_MATRIX.md) except the rows below.
 
 | Item | What | From |
 |------|------|------|
-| **Traffic classes, phase 1** | Built in v8.1: presets on channels, the scheduler over each link's waiting frames, per-class counts and a class per message, tier-1 posts first on the io lane, transfer budgets (Background paused while tier 1 is busy). Later phases (pacing and congestion control, per-stream ordering, relays) are the program's | pp-specs [traffic-classes](https://github.com/people-post/pp-specs/tree/main/programs/traffic-classes) § 14 |
+| **Traffic classes, phase 1** | Built in v8.1: presets on channels, the scheduler over each link's waiting frames, per-class counts and a class per message, tier-1 posts first on the io lane, transfer budgets (Background paused while tier 1 is busy). Phase 2: the uplink pacer (v8.2: one rate per device, best-effort frames queued past it, deadline drops); next receiver reports, the delay-based estimate setting the rate, budgets to producers. Later phases (pacing and congestion control, per-stream ordering, relays) are the program's | pp-specs [traffic-classes](https://github.com/people-post/pp-specs/tree/main/programs/traffic-classes) § 14 |
 | **A-INT-10** (stretch) | An integration test of the handshake under loss: an MSH chunk lost and resent by ADP's reliable delivery. The fault matrix still starts its faults after the handshake ([FAULT_CASES](FAULT_CASES.md)) | [TEST_MATRIX](testing/TEST_MATRIX.md#failure-propagation-matrix) |
 
 ## Left open by a decision (not planned)

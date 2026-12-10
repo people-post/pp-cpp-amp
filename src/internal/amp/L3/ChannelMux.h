@@ -11,6 +11,7 @@
 #include "amp/L3/MessageReassembly.h"
 #include "amp/L3/SendScheduler.h"
 #include "amp/L3/TrafficCounters.h"
+#include "amp/L3/UplinkPacer.h"
 #include "amp/L3/Types.h"
 
 #include <cstdint>
@@ -31,7 +32,7 @@ namespace pp::amp {
  * Multiplexes L3 channels over one AMP Session. Io-thread affine. Frames go to and come from its transport in the
  * clear: the link seals and opens them (with the session's keys, the packet number as nonce — A029 H1).
  */
-class ChannelMux {
+class ChannelMux final : public PacedSender {
 public:
   /** One encoded frame (ChannelWire), to be sealed and sent by the link. */
   using TransportSend = std::function<Roe<void>(adp::QosClass qos, std::vector<uint8_t> frame)>;
@@ -44,7 +45,7 @@ public:
   /** `initiator`: the end that dialed (odd channel ids; the responder's are even). */
   explicit ChannelMux(bool initiator);
   /** Tells each channel still holding a terminal handler kMuxDestroyedReason (see there). */
-  ~ChannelMux();
+  ~ChannelMux() override;
   ChannelMux(const ChannelMux&) = delete;
   ChannelMux& operator=(const ChannelMux&) = delete;
 
@@ -54,6 +55,12 @@ public:
   void SetTuning(const MuxTuning& tuning) { tuning_ = tuning; }
   /** Count sends into `counters` (a runtime's, shared by its links); by default the mux keeps its own. */
   void SetTrafficCounters(std::shared_ptr<TrafficCounters> counters);
+  /**
+   * Share the device's uplink (a runtime's, pp-specs traffic-classes phase 2): past its rate, frames — best effort ones
+   * too — wait here and go as it allows, the most urgent across links first; a best-effort frame past its class's
+   * deadline is dropped before it is sent. Null (the default) or a pacer without a rate: no limit. It outlives the mux.
+   */
+  void SetUplink(UplinkPacer* uplink);
   const TrafficCounters& Counters() const { return *counters_; }
   /**
    * Change how urgent a channel's sends are while it lasts (TC002): its waiting frames move with it, in order. Fails
@@ -285,6 +292,13 @@ private:
   /** Tick: reset channels with nothing inbound for their policy's read_timeout. */
   void ExpireIdleReaders(int64_t now_ms);
 
+  std::optional<SendScheduler::Head> PacedHead(int64_t now_ms) override;
+  size_t PacedSend(int64_t now_ms) override;
+  /** The scheduler's deadline drops into the counters. */
+  void CountDrops();
+  bool UplinkLimited() const { return uplink_ && uplink_->Limited(); }
+
+  UplinkPacer* uplink_ = nullptr;
   TransportSend transport_;
   size_t max_frame_bytes_ = kDirectMaxFrameBytes;
   TransportCredits transport_credits_;

@@ -185,6 +185,7 @@ public:
   uint64_t InboundRefusedByAdmission() const;
   PeerLinkBudgetStats BudgetStats() const;
   TrafficStats TrafficStatsSnapshot() const;
+  void SetUplinkRate(uint64_t bytes_per_s);
   size_t CountLinks() const;
   void SetListenAddrDisclosure(ListenAddrDisclosure disclosure);
   void SetAcceptInbound(bool accept);

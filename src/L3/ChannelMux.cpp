@@ -141,6 +141,9 @@ ChannelMux::ChannelMux(const bool initiator) : now_ms_(DefaultNowMs) {
 }
 
 ChannelMux::~ChannelMux() {
+  if (uplink_) {
+    uplink_->Forget(this);
+  }
   // Taken out first: a handler may end a session whose destructor unbinds another channel here.
   std::vector<std::pair<uint32_t, TerminalHandler>> handlers;
   for (auto& [id, channel] : channels_) {
@@ -251,27 +254,45 @@ std::optional<TrafficClass> ChannelMux::MessageClass(const uint32_t channel_id, 
 
 Roe<void> ChannelMux::SendWire(const uint32_t channel_id, const adp::QosClass qos, std::vector<uint8_t> wire,
                                const std::optional<TrafficClass> message_cls) {
-  const TrafficClass cls =
-      qos == adp::QosClass::Reliable ? TrafficClassOf(channel_id) : message_cls.value_or(TrafficClassOf(channel_id));
-  if (qos != adp::QosClass::Reliable) {
-    // Nothing queues a best-effort frame yet (no pacer: pp-specs traffic-classes phase 2); it goes at once.
-    counters_->NoteSent(cls, wire.size(), 0, false, NowMs());
-    return Transport(qos, wire);
+  const bool lossy = qos != adp::QosClass::Reliable;
+  const TrafficClass cls = lossy ? message_cls.value_or(TrafficClassOf(channel_id)) : TrafficClassOf(channel_id);
+  const int64_t now = NowMs();
+  if (lossy) {
+    if (!UplinkLimited()) {
+      FlushQueued(); // what waited under a limit since lifted goes first, in order
+      counters_->NoteSent(cls, wire.size(), 0, false, now);
+      return Transport(qos, wire);
+    }
+    // At once while the uplink has room and none of this channel's frames waits (they keep their order); else it waits
+    // for the uplink, and goes only while its deadline holds.
+    if (!scheduler_.Waiting(channel_id) && uplink_->MaySendNow(now)) {
+      uplink_->Charge(wire.size());
+      counters_->NoteSent(cls, wire.size(), 0, false, now);
+      return Transport(qos, wire);
+    }
+    scheduler_.Push(channel_id, cls, std::move(wire), now, /*lossy=*/true);
+    uplink_->Wait(this);
+    return Roe<void>();
   }
   FlushQueued();
-  const int64_t now = NowMs();
   // FlushQueued sent all it could: with window left, nothing else waits (caps never hold the link idle).
-  if (!scheduler_.Waiting(channel_id) && HasReliableCredit()) {
+  if (!scheduler_.Waiting(channel_id) && HasReliableCredit() && (!uplink_ || uplink_->MaySendNow(now))) {
     scheduler_.Charge(channel_id, cls, wire.size(), now);
+    if (uplink_) {
+      uplink_->Charge(wire.size());
+    }
     counters_->NoteSent(cls, wire.size(), 0, false, now);
     return Transport(qos, wire);
   }
-  // Window full, or this channel already waiting: hold it, in order.
+  // Window full, the uplink spent, or this channel already waiting: hold it, in order.
   if (scheduler_.Bytes() + wire.size() > tuning_.max_queued_bytes) {
     counters_->NoteRefused(cls);
     return Error("amp mux: send queue full");
   }
   scheduler_.Push(channel_id, cls, std::move(wire), now);
+  if (UplinkLimited()) {
+    uplink_->Wait(this);
+  }
   return Roe<void>();
 }
 
@@ -280,16 +301,57 @@ void ChannelMux::FlushQueued() {
     return;
   }
   const int64_t now = NowMs();
-  while (HasReliableCredit()) {
-    auto taken = scheduler_.Take(now);
+  if (UplinkLimited()) {
+    // The uplink decides what goes, across links: this link joins its queue (again, if its window had been full).
+    uplink_->Wait(this);
+    (void)uplink_->Release(now);
+    return;
+  }
+  for (;;) {
+    auto taken = scheduler_.Take(now, HasReliableCredit());
     if (!taken) {
       break;
     }
     counters_->NoteSent(taken->cls, taken->wire.size(), std::max<int64_t>(0, now - taken->queued_ms), true, now);
     // A transport failure here has no caller to report to; the link layer
     // handles a dead connection, and the peer's reassembly times out.
-    (void)Transport(adp::QosClass::Reliable, taken->wire);
+    (void)Transport(taken->lossy ? adp::QosClass::BestEffort : adp::QosClass::Reliable, taken->wire);
   }
+  CountDrops();
+}
+
+std::optional<SendScheduler::Head> ChannelMux::PacedHead(const int64_t now_ms) {
+  auto head = scheduler_.Peek(now_ms, HasReliableCredit());
+  CountDrops();
+  return head;
+}
+
+size_t ChannelMux::PacedSend(const int64_t now_ms) {
+  auto taken = scheduler_.Take(now_ms, HasReliableCredit());
+  CountDrops();
+  if (!taken) {
+    return 0;
+  }
+  const size_t bytes = taken->wire.size();
+  counters_->NoteSent(taken->cls, bytes, std::max<int64_t>(0, now_ms - taken->queued_ms), true, now_ms);
+  (void)Transport(taken->lossy ? adp::QosClass::BestEffort : adp::QosClass::Reliable, taken->wire);
+  return bytes;
+}
+
+void ChannelMux::CountDrops() {
+  const auto dropped = scheduler_.DrainDropped();
+  for (size_t i = 0; i < dropped.size(); ++i) {
+    if (dropped[i] > 0) {
+      counters_->NoteDeadlineDrops(static_cast<TrafficClass>(i), dropped[i]);
+    }
+  }
+}
+
+void ChannelMux::SetUplink(UplinkPacer* uplink) {
+  if (uplink_ && uplink_ != uplink) {
+    uplink_->Forget(this);
+  }
+  uplink_ = uplink;
 }
 
 void ChannelMux::DropQueued(const uint32_t channel_id) {
@@ -430,6 +492,9 @@ void ChannelMux::ClearProtocolHandlers() {
 std::vector<std::function<void()>> ChannelMux::DetachAllChannels() {
   std::vector<std::function<void()>> notices;
   scheduler_.Clear();
+  if (uplink_) {
+    uplink_->Forget(this);
+  }
   for (auto& [id, channel] : channels_) {
     channel.state = ChannelState::Closed;
     channel.on_data = nullptr;
@@ -949,8 +1014,8 @@ std::optional<int64_t> ChannelMux::NextTickDueMs(const int64_t now_ms) const {
       due = at;
     }
   };
-  if (scheduler_.Frames() > 0) {
-    note(now_ms);
+  if (scheduler_.Frames() > 0 && !UplinkLimited()) {
+    note(now_ms); // with a limited uplink its pacer says when (UplinkPacer::NextDueMs)
   }
   for (const auto& [_, channel] : channels_) {
     if (const auto started = channel.reassembly.OldestStartedMs()) {

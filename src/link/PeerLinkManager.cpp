@@ -62,6 +62,7 @@ PeerLinkManager::PeerLinkManager(adp::Endpoint& endpoint, MshIdentity local_iden
       local_peer_id_(std::move(local_peer_id)),
       book_(std::move(config)),
       strand_mu_(owned_mu_) {
+  uplink_.SetRate(book_.Config().uplink_bytes_per_s, endpoint_.GetClock().NowMs());
   ApplyConfigToEndpoint();
   InstallAcceptHandler();
 }
@@ -73,6 +74,7 @@ PeerLinkManager::PeerLinkManager(adp::Endpoint& endpoint, MshIdentity local_iden
       local_peer_id_(std::move(local_peer_id)),
       book_(std::move(config)),
       strand_mu_(strand_mu) {
+  uplink_.SetRate(book_.Config().uplink_bytes_per_s, endpoint_.GetClock().NowMs());
   ApplyConfigToEndpoint();
   InstallAcceptHandler();
 }
@@ -533,6 +535,7 @@ bool PeerLinkManager::OnLinkEstablished(PeerLink& link) {
   if (auto* mux = link.Mux()) {
     mux->SetTuning(book_.Config().mux);
     mux->SetTrafficCounters(traffic_counters_);
+    mux->SetUplink(&uplink_);
     mux->SetOpenBudget(budgets.opens, [this] { opens_over_budget_.fetch_add(1, std::memory_order_relaxed); });
   }
   link.SetRekeyBudget(
@@ -1681,8 +1684,17 @@ void PeerLinkManager::MaybeSendKeepalives(const int64_t now_ms) {
   });
 }
 
+void PeerLinkManager::SetUplinkRate(const uint64_t bytes_per_s) {
+  std::lock_guard lock(strand_mu_);
+  const int64_t now = endpoint_.GetClock().NowMs();
+  uplink_.SetRate(bytes_per_s, now);
+  // Lifted or raised: what waited goes now (a mux whose limit is gone flushes on its next send or tick).
+  (void)uplink_.Release(now);
+}
+
 void PeerLinkManager::Tick(const bool sweep) {
   std::lock_guard lock(strand_mu_);
+  (void)uplink_.Release(endpoint_.GetClock().NowMs()); // the uplink's bucket refilled since the last turn
   if (!pending_drops_.empty()) {
     auto pending = std::move(pending_drops_);
     pending_drops_.clear();
@@ -1954,6 +1966,9 @@ int64_t PeerLinkManager::EveryTickDueMsLocked(const int64_t now) const {
     return now;
   }
   int64_t due = kNotDue;
+  if (const auto paced = uplink_.NextDueMs(now)) {
+    due = *paced;
+  }
   for (const auto& waiter : channel_open_waiters_) {
     if (waiter.deadline_ms > 0) {
       due = std::min(due, waiter.deadline_ms);

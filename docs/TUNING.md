@@ -87,6 +87,12 @@ the capability is not granted.) Not with rootless containers, nor under `no-new-
 what was granted and, on Linux, the kernel's count of datagrams dropped for want of buffer
 (`SO_RXQ_OVFL`; it rides on each received datagram, so it moves as datagrams arrive).
 
+`uplink_bytes_per_s` (default 0: no limit) is the device's uplink, shared by every link
+([traffic-classes](https://github.com/people-post/pp-specs/tree/main/programs/traffic-classes) phase 2; `AmpRuntime::SetUplinkRate` changes it while running). Past it frames wait in
+their link's queue — best-effort ones too — and go as it refills, the most urgent across links first (tier, then due
+time); a best-effort frame past its class's deadline is dropped there, never sent late. The bucket holds a tenth of a
+second's worth (at least two full packets). A congestion controller will set it from what each path carries.
+
 `host_resolution_ttl` (default 60 s) is how long a hostname multiaddr's resolved
 address is reused before the name is looked up again (a failed dial drops it at
 once).

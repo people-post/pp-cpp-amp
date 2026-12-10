@@ -1,6 +1,7 @@
 #include "amp/L3/SendScheduler.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace pp::amp {
 
@@ -55,9 +56,10 @@ void SendScheduler::Deactivate(const uint32_t id, const TrafficTier tier) {
   list.erase(std::remove(list.begin(), list.end(), id), list.end());
 }
 
-void SendScheduler::Push(const uint32_t stream, const TrafficClass cls, std::vector<uint8_t> wire,
-                         const int64_t now_ms) {
+void SendScheduler::Push(const uint32_t stream, const TrafficClass cls, std::vector<uint8_t> wire, const int64_t now_ms,
+                         const bool lossy) {
   Stream& s = StreamFor(stream, cls);
+  s.lossy = lossy;
   if (s.items.empty()) {
     s.deficit = 0;
     Activate(stream, s);
@@ -152,7 +154,7 @@ SendScheduler::Taken SendScheduler::TakeFrom(const uint32_t id, Stream& s) {
     s.tokens -= static_cast<double>(item.wire.size());
   }
   s.served += item.wire.size();
-  Taken taken{id, s.cls, std::move(item.wire), item.queued_ms};
+  Taken taken{id, s.cls, std::move(item.wire), item.queued_ms, s.lossy};
   if (s.items.empty()) {
     s.deficit = 0;
     Deactivate(id, s.attrs.tier);
@@ -166,7 +168,7 @@ std::optional<SendScheduler::Taken> SendScheduler::TakeEarliestDeadline(const in
   int64_t best_due = 0;
   for (const uint32_t id : active_[0]) {
     Stream& s = streams_.at(id);
-    if (!Eligible(s, now_ms)) {
+    if (!MayGo(s) || !Eligible(s, now_ms)) {
       continue;
     }
     const int64_t due = s.items.front().queued_ms + s.attrs.deadline_ms;
@@ -191,7 +193,7 @@ std::optional<SendScheduler::Taken> SendScheduler::TakeRoundRobin(const size_t t
   while (!list.empty() && passed_over < list.size()) {
     const uint32_t id = list.front();
     Stream& s = streams_.at(id);
-    if (!Eligible(s, now_ms)) {
+    if (!MayGo(s) || !Eligible(s, now_ms)) {
       list.pop_front();
       list.push_back(id);
       ++passed_over;
@@ -210,7 +212,69 @@ std::optional<SendScheduler::Taken> SendScheduler::TakeRoundRobin(const size_t t
   return std::nullopt;
 }
 
-std::optional<SendScheduler::Taken> SendScheduler::Take(const int64_t now_ms) {
+void SendScheduler::DropExpired(const int64_t now_ms) {
+  for (auto& list : active_) {
+    for (auto it = list.begin(); it != list.end();) {
+      Stream& s = streams_.at(*it);
+      if (!s.lossy || s.attrs.deadline_ms <= 0) {
+        ++it;
+        continue;
+      }
+      while (!s.items.empty() && now_ms - s.items.front().queued_ms > s.attrs.deadline_ms) {
+        bytes_ -= s.items.front().wire.size();
+        --frames_;
+        ++dropped_[static_cast<size_t>(s.cls)];
+        s.items.pop_front();
+      }
+      if (s.items.empty()) {
+        s.deficit = 0;
+        it = list.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+}
+
+std::array<uint64_t, kTrafficClassCount> SendScheduler::DrainDropped() {
+  return std::exchange(dropped_, {});
+}
+
+std::optional<SendScheduler::Head> SendScheduler::Peek(const int64_t now_ms, const bool credit) {
+  if (frames_ == 0) {
+    return std::nullopt;
+  }
+  credit_ = credit;
+  DropExpired(now_ms);
+  // Within caps first, then anything that may go (caps are work-conserving).
+  for (const bool within_cap : {true, false}) {
+    for (size_t tier = 0; tier < 3; ++tier) {
+      std::optional<Head> best;
+      for (const uint32_t id : active_[tier]) {
+        Stream& s = streams_.at(id);
+        if (!MayGo(s) || (within_cap && !Eligible(s, now_ms))) {
+          continue;
+        }
+        const Item& head = s.items.front();
+        const int64_t due = head.queued_ms + s.attrs.deadline_ms;
+        if (!best || due < best->due_ms || (due == best->due_ms && head.queued_ms < best->queued_ms)) {
+          best = Head{s.attrs.tier, due, head.queued_ms};
+        }
+      }
+      if (best) {
+        return best;
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<SendScheduler::Taken> SendScheduler::Take(const int64_t now_ms, const bool credit) {
+  if (frames_ == 0) {
+    return std::nullopt;
+  }
+  credit_ = credit;
+  DropExpired(now_ms);
   if (frames_ == 0) {
     return std::nullopt;
   }
@@ -232,6 +296,9 @@ std::optional<SendScheduler::Taken> SendScheduler::TakeOverCap() {
   for (const auto& list : active_) {
     for (const uint32_t id : list) {
       Stream& s = streams_.at(id);
+      if (!MayGo(s)) {
+        continue;
+      }
       if (!best || s.items.front().queued_ms < best->items.front().queued_ms ||
           (s.items.front().queued_ms == best->items.front().queued_ms && s.attrs.tier < best->attrs.tier)) {
         best = &s;

@@ -207,6 +207,12 @@ struct PeerLinkConfig {
   MuxTuning mux;
   /** Limits on strangers and peers (A-ADV-01/05/07); all off by default in v7.x. */
   PeerLinkBudgets budgets;
+  /**
+   * The device's uplink, bytes per second, shared by every link (pp-specs traffic-classes, phase 2): past it frames
+   * wait and go by class across links, and best-effort ones past their deadline are dropped. 0 (the default): no
+   * limit. AmpRuntime::SetUplinkRate changes it while running.
+   */
+  uint64_t uplink_bytes_per_s = 0;
 };
 
 /**
