@@ -156,6 +156,28 @@ pp::CodedRoe<void, ChannelSendErr> ChannelSession::Send(std::vector<uint8_t> bod
   return pp::CodedRoe<void, ChannelSendErr>();
 }
 
+pp::CodedRoe<void, ChannelSendErr> ChannelSession::Send(const std::span<const uint8_t> body) {
+  using Failure = pp::CodedFailure<ChannelSendErr>;
+  if (closed_ || !mux_) {
+    return Failure::Of(ChannelSendErr::Closed, "amp channel: send on a closed session");
+  }
+  if (write_inflight_) {
+    reentrant_.emplace_back(body.begin(), body.end()); // sent from inside a write: right after it, in order
+    return pp::CodedRoe<void, ChannelSendErr>();
+  }
+  const bool too_large = body.size() > policy_.max_message_bytes;
+  write_inflight_ = true;
+  auto sent = mux_->SendData(channel_id_, body);
+  write_inflight_ = false;
+  if (!sent) {
+    Failure failure = Failure::Of(too_large ? ChannelSendErr::TooLarge : ChannelSendErr::Failed, sent.error().message);
+    FailOutbound(sent.error()); // the last use of `this`
+    return failure;
+  }
+  SendReentrant();
+  return pp::CodedRoe<void, ChannelSendErr>();
+}
+
 bool ChannelSession::EnqueueOutbound(const std::span<const uint8_t> body) {
   if (closed_ || !mux_) {
     return false;

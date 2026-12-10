@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -174,6 +175,29 @@ TEST(HostApiResultsTest, SendSaysSentTooLargeAndClosed) {
   EXPECT_EQ(too_large.error().GetCode(), ChannelSendErr::TooLarge);
   const auto after = session->Send({'h', 'i'});
   ASSERT_FALSE(after.isOk()) << "a failed write closes the session, as EnqueueOutbound's always did";
+  EXPECT_EQ(after.error().GetCode(), ChannelSendErr::Closed);
+}
+
+// Send from the caller's bytes (v7.8): the span form of EnqueueOutbound, coded as Send(vector) is.
+TEST(HostApiResultsTest, SendFromASpanSaysSentTooLargeAndClosed) {
+  auto h = Harness();
+  Serve(*h);
+  Connect(*h);
+  const uint32_t channel = Open(*h, kServed);
+  const auto opened = Await(*h, [&](auto done) { h->runtime_a->AwaitChannelOpen("b", channel, 5s, done); });
+  ASSERT_TRUE(opened.has_value() && opened->isOk());
+  const auto policy = ControlJsonChannelPolicy();
+  auto session = h->runtime_a->BindChannel("b", channel, policy, [](pp::Roe<std::vector<uint8_t>>) { return true; });
+  ASSERT_NE(session, nullptr);
+
+  const std::vector<uint8_t> hi{'h', 'i'};
+  EXPECT_TRUE(session->Send(std::span<const uint8_t>(hi)).isOk());
+  const std::vector<uint8_t> large(policy.max_message_bytes + 1, 'x');
+  const auto too_large = session->Send(std::span<const uint8_t>(large));
+  ASSERT_FALSE(too_large.isOk());
+  EXPECT_EQ(too_large.error().GetCode(), ChannelSendErr::TooLarge);
+  const auto after = session->Send(std::span<const uint8_t>(hi));
+  ASSERT_FALSE(after.isOk());
   EXPECT_EQ(after.error().GetCode(), ChannelSendErr::Closed);
 }
 

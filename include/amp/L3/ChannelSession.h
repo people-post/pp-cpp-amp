@@ -9,6 +9,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace pp::amp {
@@ -88,6 +89,11 @@ public:
    * channels, no copy per channel); copied only when sent from inside a write.
    */
   bool EnqueueOutbound(std::span<const uint8_t> body);
+  /**
+   * Send from the caller's bytes with a coded result (v7.8): EnqueueOutbound(span)'s, as Send(vector) is
+   * EnqueueOutbound(vector)'s — what a relay's fan-out moves to before the bool forms leave at v8.
+   */
+  pp::CodedRoe<void, ChannelSendErr> Send(std::span<const uint8_t> body);
   bool IsClosed() const { return closed_; }
 
 private:
