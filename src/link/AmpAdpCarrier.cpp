@@ -63,10 +63,64 @@ Roe<std::vector<std::vector<uint8_t>>> AmpAdpCarrier::EncodeMshChunked(const Msh
   return out;
 }
 
+namespace {
+
+AmpAdpPayloadKind SealedKind(const bool reliable, const TrafficTier tier) {
+  switch (tier) {
+    case TrafficTier::Immediate:
+      return reliable ? AmpAdpPayloadKind::SealedReliableTier1 : AmpAdpPayloadKind::SealedTier1;
+    case TrafficTier::Leftover:
+      return reliable ? AmpAdpPayloadKind::SealedReliableTier3 : AmpAdpPayloadKind::SealedTier3;
+    case TrafficTier::Shared:
+      break;
+  }
+  return reliable ? AmpAdpPayloadKind::SealedReliable : AmpAdpPayloadKind::Sealed;
+}
+
+bool IsTierCarrierTier(const uint8_t tier) {
+  return tier == static_cast<uint8_t>(TrafficTier::Immediate) || tier == static_cast<uint8_t>(TrafficTier::Leftover);
+}
+
+} // namespace
+
+bool AmpAdpCarrier::IsSealedKind(const AmpAdpPayloadKind kind) {
+  switch (kind) {
+    case AmpAdpPayloadKind::Sealed:
+    case AmpAdpPayloadKind::SealedReliable:
+    case AmpAdpPayloadKind::SealedTier1:
+    case AmpAdpPayloadKind::SealedReliableTier1:
+    case AmpAdpPayloadKind::SealedTier3:
+    case AmpAdpPayloadKind::SealedReliableTier3:
+      return true;
+    default:
+      return false;
+  }
+}
+
+std::array<uint8_t, kCarrierJoinHeaderBytes> AmpAdpCarrier::EncodeJoinHeader(const TrafficTier tier) {
+  return {static_cast<uint8_t>(AmpAdpPayloadKind::Join), static_cast<uint8_t>(tier)};
+}
+
+Roe<CarrierJoin> AmpAdpCarrier::DecodeJoin(const std::span<const uint8_t> payload) {
+  if (payload.size() != kCarrierJoinHeaderBytes + adp::kPacketTagBytes ||
+      static_cast<AmpAdpPayloadKind>(payload[0]) != AmpAdpPayloadKind::Join) {
+    return Error("amp carrier: bad join");
+  }
+  if (!IsTierCarrierTier(payload[1])) {
+    return Error("amp carrier: a join names no carrier tier");
+  }
+  CarrierJoin join;
+  join.tier = static_cast<TrafficTier>(payload[1]);
+  join.header = payload.first(kCarrierJoinHeaderBytes);
+  join.tag = payload.subspan(kCarrierJoinHeaderBytes);
+  return join;
+}
+
 std::array<uint8_t, kCarrierSealedHeaderBytes> AmpAdpCarrier::EncodeSealedHeader(const bool reliable,
-                                                                                 const uint32_t number) {
+                                                                                 const uint32_t number,
+                                                                                 const TrafficTier tier) {
   std::array<uint8_t, kCarrierSealedHeaderBytes> out{};
-  out[0] = static_cast<uint8_t>(reliable ? AmpAdpPayloadKind::SealedReliable : AmpAdpPayloadKind::Sealed);
+  out[0] = static_cast<uint8_t>(SealedKind(reliable, tier));
   for (int i = 0; i < 4; ++i) {
     out[1 + i] = static_cast<uint8_t>(number >> (8 * i));
   }
@@ -113,7 +167,7 @@ Roe<CarrierSealedHeader> AmpAdpCarrier::DecodeSealedHeader(const std::span<const
     return Error("amp carrier: truncated sealed packet");
   }
   const auto kind = static_cast<AmpAdpPayloadKind>(payload[0]);
-  if (kind != AmpAdpPayloadKind::Sealed && kind != AmpAdpPayloadKind::SealedReliable) {
+  if (!IsSealedKind(kind)) {
     return Error("amp carrier: not a sealed packet");
   }
   size_t offset = 1;
@@ -122,8 +176,14 @@ Roe<CarrierSealedHeader> AmpAdpCarrier::DecodeSealedHeader(const std::span<const
     return number.error();
   }
   CarrierSealedHeader header;
-  header.reliable = kind == AmpAdpPayloadKind::SealedReliable;
+  header.reliable = kind == AmpAdpPayloadKind::SealedReliable || kind == AmpAdpPayloadKind::SealedReliableTier1 ||
+                    kind == AmpAdpPayloadKind::SealedReliableTier3;
   header.number = *number;
+  if (kind == AmpAdpPayloadKind::SealedTier1 || kind == AmpAdpPayloadKind::SealedReliableTier1) {
+    header.tier = TrafficTier::Immediate;
+  } else if (kind == AmpAdpPayloadKind::SealedTier3 || kind == AmpAdpPayloadKind::SealedReliableTier3) {
+    header.tier = TrafficTier::Leftover;
+  }
   return header;
 }
 

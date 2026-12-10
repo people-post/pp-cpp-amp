@@ -228,15 +228,24 @@ Roe<void> ChannelMux::SendFrame(const ChannelFrame& frame, ChannelRecord& channe
   return SendWire(frame.header.channel_id, QosForClass(channel.policy.cls), std::move(*wire), cls);
 }
 
-bool ChannelMux::HasReliableCredit() const {
-  return !transport_credits_ || transport_credits_() > 0;
+bool ChannelMux::HasReliableCredit(const TrafficTier tier) const {
+  return !transport_credits_ || transport_credits_(tier) > 0;
 }
 
-Roe<void> ChannelMux::Transport(const adp::QosClass qos, const std::vector<uint8_t>& wire) {
+TierCredit ChannelMux::ReliableCredit() const {
+  TierCredit credit;
+  for (const TrafficTier tier : {TrafficTier::Immediate, TrafficTier::Shared, TrafficTier::Leftover}) {
+    credit.tier[static_cast<size_t>(tier) - 1] = HasReliableCredit(tier);
+  }
+  return credit;
+}
+
+Roe<void> ChannelMux::Transport(const adp::QosClass qos, const TrafficClass cls, const std::vector<uint8_t>& wire) {
   if (!transport_) {
     return Error("amp mux: no transport");
   }
   last_send_qos_ = qos;
+  last_send_cls_ = cls;
   // The link seals at send time, not queue time: a rekey may happen while a frame waits.
   return transport_(qos, wire);
 }
@@ -263,14 +272,14 @@ Roe<void> ChannelMux::SendWire(const uint32_t channel_id, const adp::QosClass qo
     if (!UplinkLimited()) {
       FlushQueued(); // what waited under a limit since lifted goes first, in order
       counters_->NoteSent(cls, wire.size(), 0, false, now, origin);
-      return Transport(qos, wire);
+      return Transport(qos, cls, wire);
     }
     // At once while the uplink has room and none of this channel's frames waits (they keep their order); else it waits
     // for the uplink, and goes only while its deadline holds.
     if (!scheduler_.Waiting(channel_id) && uplink_->MaySendNow(now, TrafficPreset(cls).tier, forwarded)) {
       uplink_->Charge(wire.size(), forwarded);
       counters_->NoteSent(cls, wire.size(), 0, false, now, origin);
-      return Transport(qos, wire);
+      return Transport(qos, cls, wire);
     }
     scheduler_.Push(channel_id, cls, std::move(wire), now, /*lossy=*/true, forwarded);
     uplink_->Wait(this);
@@ -278,14 +287,14 @@ Roe<void> ChannelMux::SendWire(const uint32_t channel_id, const adp::QosClass qo
   }
   FlushQueued();
   // FlushQueued sent all it could: with window left, nothing else waits (caps never hold the link idle).
-  if (!scheduler_.Waiting(channel_id) && HasReliableCredit() &&
+  if (!scheduler_.Waiting(channel_id) && HasReliableCredit(TrafficPreset(cls).tier) &&
       (!uplink_ || uplink_->MaySendNow(now, TrafficPreset(cls).tier, forwarded))) {
     scheduler_.Charge(channel_id, cls, wire.size(), now);
     if (uplink_) {
       uplink_->Charge(wire.size(), forwarded);
     }
     counters_->NoteSent(cls, wire.size(), 0, false, now, origin);
-    return Transport(qos, wire);
+    return Transport(qos, cls, wire);
   }
   // Window full, the uplink spent, or this channel already waiting: hold it, in order.
   if (scheduler_.Bytes() + wire.size() > tuning_.max_queued_bytes) {
@@ -311,7 +320,7 @@ void ChannelMux::FlushQueued() {
     return;
   }
   for (;;) {
-    auto taken = scheduler_.Take(now, HasReliableCredit());
+    auto taken = scheduler_.Take(now, ReliableCredit());
     if (!taken) {
       break;
     }
@@ -319,19 +328,19 @@ void ChannelMux::FlushQueued() {
                         taken->forwarded ? TrafficOrigin::Forwarded : TrafficOrigin::Own);
     // A transport failure here has no caller to report to; the link layer
     // handles a dead connection, and the peer's reassembly times out.
-    (void)Transport(taken->lossy ? adp::QosClass::BestEffort : adp::QosClass::Reliable, taken->wire);
+    (void)Transport(taken->lossy ? adp::QosClass::BestEffort : adp::QosClass::Reliable, taken->cls, taken->wire);
   }
   CountDrops();
 }
 
 std::optional<SendScheduler::Head> ChannelMux::PacedHead(const int64_t now_ms, const bool forwarded_ok) {
-  auto head = scheduler_.Peek(now_ms, HasReliableCredit(), forwarded_ok);
+  auto head = scheduler_.Peek(now_ms, ReliableCredit(), forwarded_ok);
   CountDrops();
   return head;
 }
 
 size_t ChannelMux::PacedSend(const int64_t now_ms, const bool forwarded_ok, bool& forwarded) {
-  auto taken = scheduler_.Take(now_ms, HasReliableCredit(), forwarded_ok);
+  auto taken = scheduler_.Take(now_ms, ReliableCredit(), forwarded_ok);
   CountDrops();
   if (!taken) {
     return 0;
@@ -340,7 +349,7 @@ size_t ChannelMux::PacedSend(const int64_t now_ms, const bool forwarded_ok, bool
   const size_t bytes = taken->wire.size();
   counters_->NoteSent(taken->cls, bytes, std::max<int64_t>(0, now_ms - taken->queued_ms), true, now_ms,
                       taken->forwarded ? TrafficOrigin::Forwarded : TrafficOrigin::Own);
-  (void)Transport(taken->lossy ? adp::QosClass::BestEffort : adp::QosClass::Reliable, taken->wire);
+  (void)Transport(taken->lossy ? adp::QosClass::BestEffort : adp::QosClass::Reliable, taken->cls, taken->wire);
   return bytes;
 }
 
@@ -1141,6 +1150,7 @@ Roe<void> ChannelMux::InjectFrameForTest(const uint32_t channel_id, std::vector<
     return Error("amp mux: inject on closed channel");
   }
   last_send_qos_ = QosForClass(channel->policy.cls);
+  last_send_cls_ = TrafficClassOf(channel_id);
   return transport_(last_send_qos_, std::move(frame));
 }
 

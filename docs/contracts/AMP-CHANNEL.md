@@ -126,7 +126,9 @@ Opened immediately after Session `Established`.
 
 - Amp's own features (v8.2): `amp_features[]` (string list) after `features`, **only when not empty** — an offer without
   them is byte for byte the one before. Named by Amp, not the host: `amp-receiver-reports/1` says this side reads
-  receiver reports. Bytes there that are no string list are some other release's, read as none.
+  receiver reports; `amp-carrier-tiers/1` (v9.2) that it takes carriers per tier on its nested links. Bytes there that
+  are no string list are some other release's, read as none. A nested link (v9.2) sends an offer with `amp_features`
+  only — the dialing end first, the other answering once — and nothing else on its channel 0.
 
 A decoder ignores bytes past the fields it knows (a later version's). Until 2026-11-12 the node's claims went as a second message (leading byte `3`) so a peer before them could drop it; with no bridges pre-release they ride the payload.
 

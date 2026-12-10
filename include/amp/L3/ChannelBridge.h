@@ -24,10 +24,12 @@ public:
 
   /**
    * Arm forwarders on already-bound sessions. Either side close / cancel stops both.
-   * `on_closed` runs at most once.
+   * `on_closed` runs at most once. Each side's bytes go out in the class of the session they go on; `origin` Forwarded
+   * (a hop splicing for two others, v9.2) sends them after this node's own of that class's tier, within the uplink's
+   * forwarding share.
    */
   void Attach(std::shared_ptr<ChannelSession> left, std::shared_ptr<ChannelSession> right,
-              CancelCheck is_cancelled = {}, ClosedCallback on_closed = {});
+              CancelCheck is_cancelled = {}, ClosedCallback on_closed = {}, TrafficOrigin origin = TrafficOrigin::Own);
 
   void Stop();
 
@@ -43,6 +45,7 @@ private:
   std::shared_ptr<std::atomic<bool>> cancelled_;
   ClosedCallback on_closed_;
   std::shared_ptr<std::atomic<bool>> closed_fired_;
+  TrafficOrigin origin_ = TrafficOrigin::Own;
   std::shared_ptr<std::atomic<uint64_t>> forwarded_bytes_ = std::make_shared<std::atomic<uint64_t>>(0);
 };
 

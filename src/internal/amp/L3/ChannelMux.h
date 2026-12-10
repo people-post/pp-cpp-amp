@@ -37,8 +37,11 @@ class ChannelMux final : public PacedSender {
 public:
   /** One encoded frame (ChannelWire), to be sealed and sent by the link. */
   using TransportSend = std::function<Roe<void>(adp::QosClass qos, std::vector<uint8_t> frame)>;
-  /** Remaining ADP reliable slots (SIZE_MAX = unlimited / BestEffort-only transport). */
-  using TransportCredits = std::function<size_t()>;
+  /**
+   * Remaining reliable slots for a tier's frames (SIZE_MAX = unlimited / BestEffort-only transport): the same for every
+   * tier on a link with one window; a nested link with a lane per tier has one each.
+   */
+  using TransportCredits = std::function<size_t(TrafficTier tier)>;
   using DataHandler = std::function<void(uint32_t channel_id, std::vector<uint8_t> payload)>;
   using TerminalHandler = std::function<void(uint32_t channel_id, const char* reason)>;
   using InboundOpenHandler = std::function<void(uint32_t channel_id, const std::string& protocol_id)>;
@@ -215,6 +218,8 @@ public:
   /** The highest ChannelPolicy::keepalive among channels open or opening on this mux. */
   KeepaliveTier ChannelsKeepaliveTier() const;
   adp::QosClass LastSendQos() const { return last_send_qos_; }
+  /** The class of the frame being handed to the transport (read by it while it sends: a nested link's carrier by tier). */
+  TrafficClass LastSendClass() const { return last_send_cls_; }
 
   static Roe<void> SendCapabilityOffer(ChannelMux& mux, const CapabilityPayload& offer);
   /** The same with the offer already encoded (opens channel 0 when it is not yet). */
@@ -276,9 +281,10 @@ private:
                      std::optional<TrafficClass> cls = std::nullopt);
   /** A message's class for a send: a reliable channel takes it on (SetTrafficClass); nullopt for none. */
   std::optional<TrafficClass> MessageClass(uint32_t channel_id, std::optional<TrafficClass> cls);
-  Roe<void> Transport(adp::QosClass qos, const std::vector<uint8_t>& wire);
+  Roe<void> Transport(adp::QosClass qos, TrafficClass cls, const std::vector<uint8_t>& wire);
   int64_t NowMs() const { return now_ms_ ? now_ms_() : 0; }
-  bool HasReliableCredit() const;
+  bool HasReliableCredit(TrafficTier tier) const;
+  TierCredit ReliableCredit() const;
   /** Send queued frames while window space lasts, in the order the scheduler gives (tiers, deadlines, weights). */
   void FlushQueued();
   void DropQueued(uint32_t channel_id);
@@ -355,6 +361,7 @@ private:
   // Dual-open: initiator uses odd ids, responder even (see ChannelMux ctor).
   uint32_t next_dynamic_id_ = 1;
   adp::QosClass last_send_qos_ = adp::QosClass::Reliable;
+  TrafficClass last_send_cls_ = TrafficClass::Messages;
   uint64_t next_frag_msg_id_ = 1;
   bool refuse_unhandled_opens_ = false;
 

@@ -7,7 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
-#include <map>
+#include <set>
 #include <optional>
 #include <span>
 #include <vector>
@@ -34,7 +34,8 @@ struct CarrierLaneConfig {
  *
  * Pure logic (no I/O, caller's clock). TX: `Wrap` numbers a frame and keeps it until acked;
  * `DueResends` returns what to send again (adaptive RTO, RFC 6298 estimator, Karn's rule, fast
- * resend on selective acks). RX: `OnData` holds out-of-order frames and releases them in order;
+ * resend on selective acks). RX: `OnData` hands each frame over once, as it arrives (v9.2: the mux
+ * orders each channel by its own seq, so nothing waits behind a lost frame of another channel);
  * every data frame is answered with `Ack` (cumulative + 64 selective bits). Every nested link
  * speaks it: there is no negotiation.
  */
@@ -43,10 +44,15 @@ public:
   explicit CarrierLane(CarrierLaneConfig config = {});
 
   // --- TX
-  /** LaneData wire for `inner`, kept until acked; nullopt when the window is full. */
-  std::optional<std::vector<uint8_t>> Wrap(std::span<const uint8_t> inner, int64_t now_ms);
+  /**
+   * LaneData wire for `inner`, kept until acked; nullopt when the window is full, unless `past_window` (frames moved
+   * here from a lane that ended: they were sent once and must not be lost).
+   */
+  std::optional<std::vector<uint8_t>> Wrap(std::span<const uint8_t> inner, int64_t now_ms, bool past_window = false);
   size_t Credits() const;
   void OnAck(const LaneAckFields& ack, int64_t now_ms);
+  /** The inner wires sent and not yet acked, in order; the lane forgets them (its carrier ended: another lane sends them). */
+  std::vector<std::vector<uint8_t>> TakeUnacked();
   /** Frames to send again now (LaneData wires). */
   std::vector<std::vector<uint8_t>> DueResends(int64_t now_ms);
   /** When DueResends next has a frame to send (or to give up on); nullopt: nothing in flight. */
@@ -58,7 +64,7 @@ public:
 
   // --- RX
   struct Received {
-    /** Inner wires now deliverable, in order. */
+    /** The inner wire, when it is new (a duplicate or one past the window gives none). */
     std::vector<std::vector<uint8_t>> deliver;
     /** Ack to send back (always — a duplicate means our last ack was lost). */
     LaneAckFields ack;
@@ -90,7 +96,8 @@ private:
   bool have_rtt_ = false;
 
   uint32_t rx_cumulative_ = 0; // every seq ≤ this was delivered
-  std::map<uint32_t, std::vector<uint8_t>> rx_hold_;
+  /** Seqs above rx_cumulative_ already handed over (selectively acked). */
+  std::set<uint32_t> rx_seen_;
 };
 
 } // namespace pp::amp

@@ -14,6 +14,17 @@
 namespace pp::amp {
 
 /**
+ * Which tiers' reliable frames have window room. A link with one window has room for all of them or none (a bool reads
+ * as that); a nested link with a lane per tier (circuit carriers per tier, pp-cpp-amp v9.2) has it per tier.
+ */
+struct TierCredit {
+  std::array<bool, 3> tier{true, true, true};
+  TierCredit(const bool all = true)
+      : tier{all, all, all} {} // NOLINT(google-explicit-constructor): a bool is one for all
+  bool For(const TrafficTier t) const { return tier[static_cast<size_t>(t) - 1]; }
+};
+
+/**
  * Orders the frames waiting to be sent, by their streams' traffic attributes (pp-specs traffic-classes DESIGN § 5):
  * tier 1 earliest deadline first, tier 2 by deficit round-robin over the weights, tier 3 only when tiers 1 and 2 have
  * nothing ready; each stream within its rate cap. Caps are work-conserving: a stream over its cap yields to every
@@ -48,10 +59,10 @@ public:
   void Push(uint32_t stream, TrafficClass cls, std::vector<uint8_t> wire, int64_t now_ms, bool lossy = false,
             bool forwarded = false);
   /**
-   * The next frame to send at `now_ms`; nullopt when nothing that may go waits. Without `credit` (the link's reliable
-   * window is full) only lossy streams' frames may go. Lossy frames past their deadline are dropped first (DrainDropped).
+   * The next frame to send at `now_ms`; nullopt when nothing that may go waits. Without `credit` for a tier (its reliable
+   * window is full) only lossy streams' frames of that tier may go. Lossy frames past their deadline are dropped first (DrainDropped).
    */
-  std::optional<Taken> Take(int64_t now_ms, bool credit = true, bool forwarded_ok = true);
+  std::optional<Taken> Take(int64_t now_ms, TierCredit credit = true, bool forwarded_ok = true);
 
   /** How urgent the frame Take would give next is, for choosing between links (an uplink shared by several). */
   struct Head {
@@ -64,7 +75,7 @@ public:
     bool forwarded = false;
   };
   /** The head Take would choose among (the best tier with a frame that may go, its earliest due); nullopt: none. */
-  std::optional<Head> Peek(int64_t now_ms, bool credit = true, bool forwarded_ok = true);
+  std::optional<Head> Peek(int64_t now_ms, TierCredit credit = true, bool forwarded_ok = true);
   /** Lossy frames dropped past their deadline since the last call, by class (then zeroed). */
   std::array<uint64_t, kTrafficClassCount> DrainDropped();
 
@@ -114,11 +125,11 @@ private:
   void Refill(Stream& s, int64_t now_ms) const;
   bool Eligible(Stream& s, int64_t now_ms) const;
   /**
-   * May go at all now: lossy, or the window has room (credit_, set by Take and Peek); and its head is this side's own,
+   * May go at all now: lossy, or its tier's window has room (credit_, set by Take and Peek); and its head is this side's own,
    * or forwarded frames may go (forwarded_ok_: the uplink's forwarding share has room).
    */
   bool MayGo(const Stream& s) const {
-    return (s.lossy || credit_) && (forwarded_ok_ || s.items.empty() || !s.items.front().forwarded);
+    return (s.lossy || credit_.For(s.attrs.tier)) && (forwarded_ok_ || s.items.empty() || !s.items.front().forwarded);
   }
   /** Drop lossy frames older than their deadline (counted in dropped_). */
   void DropExpired(int64_t now_ms);
@@ -136,7 +147,7 @@ private:
   std::deque<uint32_t> active_[3];
   size_t frames_ = 0;
   size_t bytes_ = 0;
-  bool credit_ = true;
+  TierCredit credit_ = true;
   bool forwarded_ok_ = true;
   std::array<uint64_t, kTrafficClassCount> dropped_{};
 };

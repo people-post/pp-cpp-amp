@@ -16,6 +16,24 @@ namespace pp::amp {
 namespace {
 /** Cap on lane_backlog_: frames the CarrierLane delivered before the mux exists to drain them. */
 constexpr size_t kMaxLaneBacklogFrames = 256;
+
+/** A carrier's packet space: the first carrier's (Shared) or a tier carrier's. */
+adp::PacketSpace CarrierSpace(const TrafficTier tier, const bool reliable) {
+  switch (tier) {
+    case TrafficTier::Immediate:
+      return reliable ? adp::PacketSpace::CarrierReliableTier1 : adp::PacketSpace::CarrierBestEffortTier1;
+    case TrafficTier::Leftover:
+      return reliable ? adp::PacketSpace::CarrierReliableTier3 : adp::PacketSpace::CarrierBestEffortTier3;
+    case TrafficTier::Shared:
+      break;
+  }
+  return reliable ? adp::PacketSpace::CarrierReliable : adp::PacketSpace::CarrierBestEffort;
+}
+
+/** The outer class a tier carrier's own frames (Join, lane acks) go as. */
+TrafficClass TierCarrierClass(const TrafficTier tier) {
+  return tier == TrafficTier::Immediate ? TrafficClass::Control : TrafficClass::Background;
+}
 } // namespace
 
 PeerLink::Failure PeerLink::WrapConnectionFailure(const adp::Connection::Failure& child) {
@@ -88,6 +106,12 @@ PeerLink::~PeerLink() {
     ChannelSessionAccess::OrphanFromMux(*carrier_);
     carrier_.reset();
   }
+  for (auto& tier : tier_carriers_) {
+    if (tier.session) {
+      ChannelSessionAccess::OrphanFromMux(*tier.session);
+      tier.session.reset();
+    }
+  }
 }
 
 void PeerLink::AttachCarrierFrameHandler() {
@@ -155,7 +179,9 @@ void PeerLink::StartInboundHandshake(CompleteCb on_established) {
 void PeerLink::HandleCarrierFrame(const std::span<const uint8_t> payload) {
   auto lane_kind = AmpAdpCarrier::DecodeKind(payload);
   if (lane_kind && (*lane_kind == AmpAdpPayloadKind::LaneData || *lane_kind == AmpAdpPayloadKind::LaneAck)) {
-    HandleLaneFrame(*lane_kind, payload);
+    if (lane_) {
+      HandleLaneFrame(*lane_, carrier_.get(), *lane_kind, payload);
+    }
     return;
   }
   if (phase_ == PeerLinkPhase::Connected && mux_) {
@@ -169,7 +195,7 @@ void PeerLink::HandleCarrierFrame(const std::span<const uint8_t> payload) {
       }
       return;
     }
-    if (!kind || (*kind != AmpAdpPayloadKind::Sealed && *kind != AmpAdpPayloadKind::SealedReliable)) {
+    if (!kind || !AmpAdpCarrier::IsSealedKind(*kind)) {
       return;
     }
     DeliverSealedCarrierWire(payload);
@@ -272,13 +298,11 @@ void PeerLink::HandleAdpPayload(const std::span<const uint8_t> payload) {
   (void)handshake_->HandleMsh(*msh_type, *body);
 }
 
-void PeerLink::HandleLaneFrame(const AmpAdpPayloadKind kind, const std::span<const uint8_t> payload) {
-  if (!lane_) {
-    return;
-  }
+void PeerLink::HandleLaneFrame(CarrierLane& lane, ChannelSession* via, const AmpAdpPayloadKind kind,
+                               const std::span<const uint8_t> payload) {
   if (kind == AmpAdpPayloadKind::LaneAck) {
     if (auto ack = AmpAdpCarrier::DecodeLaneAck(payload)) {
-      lane_->OnAck(*ack, NowMs());
+      lane.OnAck(*ack, NowMs());
       if (mux_) {
         mux_->OnTransportCredit(); // the lane's window moved
       }
@@ -291,8 +315,8 @@ void PeerLink::HandleLaneFrame(const AmpAdpPayloadKind kind, const std::span<con
   }
   // Taken in while still handshaking too: the peer may finish first and send at once. The ack
   // goes back either way so its sender does not wait out an RTO.
-  auto received = lane_->OnData(data->first, data->second);
-  (void)SendCarrierWire(AmpAdpCarrier::EncodeLaneAck(received.ack));
+  auto received = lane.OnData(data->first, data->second);
+  (void)SendCarrierWireOn(via, AmpAdpCarrier::EncodeLaneAck(received.ack)); // on the carrier it came on, for its lane
   for (auto& inner : received.deliver) {
     // Bounded independent of the mux existing yet: the peer may still be handshaking, and
     // nothing drains this backlog before Connected (FlushLaneBacklog no-ops until then).
@@ -323,11 +347,14 @@ void PeerLink::DeliverSealedCarrierWire(const std::span<const uint8_t> wire) {
   if (!header) {
     return;
   }
-  auto& window = header->reliable ? carrier_rx_rel_ : carrier_rx_be_;
+  // The spaces of the carrier that numbered it (a tier carrier's frames may come through the first once it ended).
+  TierSpaces* tier = header->tier == TrafficTier::Shared ? nullptr : &tier_spaces_[TierSlot(header->tier)];
+  auto& window =
+      tier ? (header->reliable ? tier->rx_rel : tier->rx_be) : (header->reliable ? carrier_rx_rel_ : carrier_rx_be_);
   if (window.Classify(header->number) != adp::ReplayWindow::Verdict::Fresh) {
     return; // a replay (or a lane resend we already took)
   }
-  const auto space = header->reliable ? adp::PacketSpace::CarrierReliable : adp::PacketSpace::CarrierBestEffort;
+  const auto space = CarrierSpace(header->tier, header->reliable);
   auto opened = session_->OpenPacket(space, header->number, wire.first(kCarrierSealedHeaderBytes),
                                      wire.subspan(kCarrierSealedHeaderBytes), NowMs());
   if (!opened) {
@@ -357,21 +384,23 @@ size_t PeerLink::CarrierMaxFrameBytes() const {
   return outer > wrapping ? outer - wrapping : 0; // 0: no budget (SetMaxFrameBytes refuses it)
 }
 
-Roe<std::vector<uint8_t>> PeerLink::SealCarrierFrame(const adp::QosClass qos, const std::span<const uint8_t> frame) {
+Roe<std::vector<uint8_t>> PeerLink::SealCarrierFrame(const adp::QosClass qos, const std::span<const uint8_t> frame,
+                                                     const TrafficTier spaces) {
   if (!session_) {
     return Error("amp link: no session to seal with");
   }
   const bool reliable = qos == adp::QosClass::Reliable;
-  uint32_t& counter = reliable ? carrier_tx_rel_ : carrier_tx_be_;
+  TierSpaces* tier = spaces == TrafficTier::Shared ? nullptr : &tier_spaces_[TierSlot(spaces)];
+  uint32_t& counter = tier ? (reliable ? tier->tx_rel : tier->tx_be) : (reliable ? carrier_tx_rel_ : carrier_tx_be_);
   if (counter == 0xffffffffu) {
     return Error("amp link: carrier packet numbers ran out");
   }
   const uint32_t number = ++counter;
-  const auto header = AmpAdpCarrier::EncodeSealedHeader(reliable, number);
+  const auto header = AmpAdpCarrier::EncodeSealedHeader(reliable, number, spaces);
   std::vector<uint8_t> out;
   out.reserve(header.size() + frame.size() + adp::kPacketTagBytes);
   out.assign(header.begin(), header.end());
-  const auto space = reliable ? adp::PacketSpace::CarrierReliable : adp::PacketSpace::CarrierBestEffort;
+  const auto space = CarrierSpace(spaces, reliable);
   if (auto sealed = session_->SealPacket(space, number, header, frame, out); !sealed) {
     return sealed.error();
   }
@@ -399,8 +428,19 @@ std::optional<int64_t> PeerLink::CarrierResendDueMs() const {
     due = carrier_msh_resend_at_ms_;
   }
   if (lane_ && phase_ == PeerLinkPhase::Connected) {
-    if (const auto lane_due = lane_->NextResendMs(); lane_due && (!due || *lane_due < *due)) {
-      due = lane_due;
+    const auto earlier = [&due](const std::optional<int64_t> at) {
+      if (at && (!due || *at < *due)) {
+        due = at;
+      }
+    };
+    earlier(lane_->NextResendMs());
+    for (const auto& tier : tier_carriers_) {
+      if (tier.session) {
+        earlier(tier.lane->NextResendMs());
+        if (tier.join_at_ms != 0) {
+          earlier(tier.join_at_ms);
+        }
+      }
     }
   }
   return due;
@@ -412,6 +452,239 @@ void PeerLink::TickCarrierLane(const int64_t now_ms) {
   }
   for (auto& wire : lane_->DueResends(now_ms)) {
     (void)SendCarrierWire(std::move(wire));
+  }
+  for (size_t slot = 0; slot < tier_carriers_.size(); ++slot) {
+    auto& tier = tier_carriers_[slot];
+    if (!tier.session) {
+      continue;
+    }
+    // A tier carrier that ended unheard (its outer mux went) or whose lane gave up: its tier goes back to the first.
+    if (tier.session->IsClosed() || tier.lane->Failed() ||
+        (!tier.joined && tier.join_at_ms != 0 && now_ms >= tier.join_at_ms &&
+         tier.join_attempts >= kTierCarrierJoinAttempts)) {
+      DetachTierCarrier(slot);
+      continue;
+    }
+    for (auto& wire : tier.lane->DueResends(now_ms)) {
+      (void)SendCarrierWireOn(tier.session.get(), std::move(wire));
+    }
+    if (!tier.joined && tier.join_at_ms != 0 && now_ms >= tier.join_at_ms) {
+      SendJoin(slot);
+    }
+  }
+}
+
+PeerLink::TierCarrier* PeerLink::JoinedTierCarrier(const TrafficTier tier) {
+  if (tier == TrafficTier::Shared) {
+    return nullptr;
+  }
+  auto& carrier = tier_carriers_[TierSlot(tier)];
+  return carrier.session && carrier.joined && !carrier.session->IsClosed() ? &carrier : nullptr;
+}
+
+const PeerLink::TierCarrier* PeerLink::JoinedTierCarrier(const TrafficTier tier) const {
+  return const_cast<PeerLink*>(this)->JoinedTierCarrier(tier);
+}
+
+bool PeerLink::TierCarrierJoined(const TrafficTier tier) const {
+  return JoinedTierCarrier(tier) != nullptr;
+}
+
+bool PeerLink::PeerTakesCarrierTiers() const {
+  if (!remote_capability_) {
+    return false;
+  }
+  const auto& features = remote_capability_->amp_features;
+  return std::find(features.begin(), features.end(), kCarrierTiersFeature) != features.end();
+}
+
+PeerLink::LinkRoe PeerLink::AddTierCarrier(const TrafficTier tier, std::shared_ptr<ChannelSession> carrier) {
+  if (!IsCarrierBacked() || phase_ != PeerLinkPhase::Connected || !mux_ || !session_) {
+    return LinkRoe::error(Failure::Of(Err::NotConnected, "amp link: a tier carrier needs a connected nested link"));
+  }
+  if (!outbound_) {
+    return LinkRoe::error(Failure::Of(Err::Generic, "amp link: the dialing end adds tier carriers"));
+  }
+  if (tier != TrafficTier::Immediate && tier != TrafficTier::Leftover) {
+    return LinkRoe::error(Failure::Of(Err::Generic, "amp link: tier 1 and tier 3 have carriers of their own"));
+  }
+  if (!carrier || carrier->IsClosed()) {
+    return LinkRoe::error(Failure::Of(Err::CarrierClosed, "amp link: the tier carrier is closed"));
+  }
+  if (remote_capability_ && !PeerTakesCarrierTiers()) {
+    return LinkRoe::error(Failure::Of(Err::Generic, "amp link: the peer takes no carriers per tier"));
+  }
+  const size_t slot = TierSlot(tier);
+  DetachTierCarrier(slot); // a new one for the tier replaces the old
+  auto& entry = tier_carriers_[slot];
+  entry.session = std::move(carrier);
+  entry.lane = std::make_unique<CarrierLane>();
+  (void)entry.session->SetTrafficClass(TierCarrierClass(tier));
+  AttachTierCarrierHandlers(slot);
+  if (remote_capability_) {
+    SendJoin(slot);
+  } // else when the offer comes (OnRemoteCapability)
+  return LinkRoe();
+}
+
+bool PeerLink::AcceptTierCarrier(const std::shared_ptr<ChannelSession>& carrier, const std::span<const uint8_t> join) {
+  if (!IsCarrierBacked() || outbound_ || phase_ != PeerLinkPhase::Connected || !mux_ || !session_ || !carrier ||
+      ChannelSessionAccess::Mux(*carrier) == nullptr ||
+      ChannelSessionAccess::Mux(*carrier) != ChannelSessionAccess::Mux(*carrier_)) {
+    return false; // only through the hop the link itself came through
+  }
+  auto decoded = AmpAdpCarrier::DecodeJoin(join);
+  if (!decoded || !JoinTagOpens(*decoded)) {
+    return false;
+  }
+  const size_t slot = TierSlot(decoded->tier);
+  DetachTierCarrier(slot);
+  auto& entry = tier_carriers_[slot];
+  entry.session = carrier;
+  entry.lane = std::make_unique<CarrierLane>();
+  entry.joined = true;
+  (void)entry.session->SetTrafficClass(TierCarrierClass(decoded->tier));
+  AttachTierCarrierHandlers(slot);
+  SendJoin(slot);            // the answer
+  mux_->OnTransportCredit(); // the tier's window is the new lane's now
+  return true;
+}
+
+void PeerLink::AttachTierCarrierHandlers(const size_t slot) {
+  ChannelSession* raw = tier_carriers_[slot].session.get();
+  raw->SetFrameHandler([this, slot, raw](Roe<std::vector<uint8_t>> frame) {
+    if (tier_carriers_[slot].session.get() != raw) {
+      return false;
+    }
+    if (!frame) {
+      DetachTierCarrier(slot);
+      return false;
+    }
+    HandleTierCarrierFrame(slot, *frame);
+    return true;
+  });
+  raw->SetClosedCallback([this, slot, raw](const ChannelEnd&) {
+    if (tier_carriers_[slot].session.get() == raw) {
+      DetachTierCarrier(slot);
+    }
+  });
+}
+
+void PeerLink::HandleTierCarrierFrame(const size_t slot, const std::span<const uint8_t> payload) {
+  auto& entry = tier_carriers_[slot];
+  const auto kind = AmpAdpCarrier::DecodeKind(payload);
+  if (!kind) {
+    return;
+  }
+  if (*kind == AmpAdpPayloadKind::Join) {
+    const auto join = AmpAdpCarrier::DecodeJoin(payload);
+    if (!join || join->tier != SlotTier(slot) || !JoinTagOpens(*join)) {
+      return;
+    }
+    if (!outbound_) {
+      SendJoin(slot); // our answer was lost: the dialing end sent its Join again
+    } else if (!entry.joined) {
+      entry.joined = true;
+      entry.join_at_ms = 0;
+      if (mux_) {
+        mux_->OnTransportCredit(); // the tier's window is this carrier's lane's now
+      }
+    }
+    return;
+  }
+  if (*kind == AmpAdpPayloadKind::LaneData || *kind == AmpAdpPayloadKind::LaneAck) {
+    HandleLaneFrame(*entry.lane, entry.session.get(), *kind, payload);
+    return;
+  }
+  if (phase_ == PeerLinkPhase::Connected && mux_ && AmpAdpCarrier::IsSealedKind(*kind)) {
+    DeliverSealedCarrierWire(payload);
+  }
+}
+
+void PeerLink::SendJoin(const size_t slot) {
+  auto& entry = tier_carriers_[slot];
+  if (!session_ || !entry.session) {
+    return;
+  }
+  const TrafficTier tier = SlotTier(slot);
+  const auto header = AmpAdpCarrier::EncodeJoinHeader(tier);
+  std::vector<uint8_t> wire(header.begin(), header.end());
+  // Number 0 of the tier's reliable space: never a packet's (they count from 1), and the tag proves the session.
+  if (!session_->SealPacket(CarrierSpace(tier, /*reliable=*/true), 0, header, {}, wire)) {
+    return;
+  }
+  (void)SendCarrierWireOn(entry.session.get(), std::move(wire));
+  if (outbound_) {
+    ++entry.join_attempts;
+    const int64_t wait =
+        std::min(kCarrierHandshakeResendMs << std::min(entry.join_attempts - 1, 4), kCarrierHandshakeResendMaxMs);
+    entry.join_at_ms = NowMs() + wait;
+  }
+}
+
+bool PeerLink::JoinTagOpens(const CarrierJoin& join) const {
+  return session_ && static_cast<bool>(session_->OpenPacket(CarrierSpace(join.tier, /*reliable=*/true), 0, join.header,
+                                                            join.tag, NowMs()));
+}
+
+void PeerLink::DetachTierCarrier(const size_t slot) {
+  auto& entry = tier_carriers_[slot];
+  if (!entry.session) {
+    return;
+  }
+  const std::shared_ptr<ChannelSession> session = std::move(entry.session);
+  const std::unique_ptr<CarrierLane> lane = std::move(entry.lane);
+  entry = TierCarrier{};
+  if (!session->IsClosed()) {
+    session->CloseQuiet(); // its bridge goes with it
+  }
+  // Sent there and not acked: through the first carrier now, past its window (they must not be lost). Their numbers
+  // are the tier's spaces', which the peer reads on any carrier.
+  if (lane && lane_ && phase_ == PeerLinkPhase::Connected) {
+    for (const auto& inner : lane->TakeUnacked()) {
+      if (auto laned = lane_->Wrap(inner, NowMs(), /*past_window=*/true)) {
+        (void)SendCarrierWire(std::move(*laned));
+      }
+    }
+  }
+  if (mux_) {
+    mux_->OnTransportCredit(); // the tier's window is the first carrier's again
+  }
+}
+
+void PeerLink::OnRemoteCapability() {
+  for (size_t slot = 0; slot < tier_carriers_.size(); ++slot) {
+    auto& entry = tier_carriers_[slot];
+    if (!entry.session || entry.joined || entry.join_attempts != 0) {
+      continue;
+    }
+    if (PeerTakesCarrierTiers()) {
+      SendJoin(slot);
+    } else {
+      DetachTierCarrier(slot); // the peer would not read it
+    }
+  }
+}
+
+void PeerLink::ReleaseCarrierHandlers() {
+  if (carrier_) {
+    carrier_->ReleaseHandlers();
+  }
+  for (auto& entry : tier_carriers_) {
+    if (entry.session) {
+      entry.session->ReleaseHandlers();
+    }
+  }
+}
+
+void PeerLink::OrphanCarriersOn(const ChannelMux* dying) {
+  if (carrier_ && ChannelSessionAccess::Mux(*carrier_) == dying) {
+    ChannelSessionAccess::OrphanFromMux(*carrier_);
+  }
+  for (auto& entry : tier_carriers_) {
+    if (entry.session && ChannelSessionAccess::Mux(*entry.session) == dying) {
+      ChannelSessionAccess::OrphanFromMux(*entry.session);
+    }
   }
 }
 
@@ -481,11 +754,18 @@ Roe<void> PeerLink::SendAdp(std::vector<uint8_t> payload, const adp::QosClass qo
 }
 
 PeerLink::LinkRoe PeerLink::SendCarrierWire(std::vector<uint8_t> payload) {
-  if (!carrier_ || carrier_->IsClosed()) {
+  return SendCarrierWireOn(carrier_.get(), std::move(payload));
+}
+
+PeerLink::LinkRoe PeerLink::SendCarrierWireOn(ChannelSession* carrier, std::vector<uint8_t> payload,
+                                              const std::optional<TrafficClass> cls) {
+  if (!carrier || carrier->IsClosed()) {
     return LinkRoe::error(Failure::Of(Err::CarrierClosed, "amp link: carrier closed"));
   }
-  // A write that fails closes the carrier, whose closed callback ends the link: only a closed one fails here.
-  if (auto sent = carrier_->Send(std::move(payload)); !sent && sent.error().GetCode() == ChannelSendErr::Closed) {
+  // A write that fails closes the carrier, whose closed callback ends the link (or the tier carrier): only a closed
+  // one fails here.
+  auto sent = cls ? carrier->Send(std::move(payload), *cls) : carrier->Send(std::move(payload));
+  if (!sent && sent.error().GetCode() == ChannelSendErr::Closed) {
     return LinkRoe::error(Failure::Of(Err::CarrierEnqueueFailed, "amp link: carrier enqueue failed"));
   }
   return LinkRoe();
@@ -706,7 +986,10 @@ void PeerLink::DemoteForScheduledDrop() {
 }
 
 void PeerLink::AttachMuxTransport() {
-  mux_->SetTransportCredits([this]() -> size_t {
+  mux_->SetTransportCredits([this](const TrafficTier tier) -> size_t {
+    if (const auto* own = IsCarrierBacked() ? JoinedTierCarrier(tier) : nullptr) {
+      return own->lane->Credits(); // the tier's own lane
+    }
     if (IsCarrierBacked() && lane_) {
       return lane_->Credits();
     }
@@ -717,19 +1000,26 @@ void PeerLink::AttachMuxTransport() {
   });
   mux_->SetTransport([this](const adp::QosClass qos, std::vector<uint8_t> frame) -> Roe<void> {
     if (IsCarrierBacked()) {
-      auto wire = SealCarrierFrame(qos, frame);
+      // Its tier's carrier when that has joined (numbered in its spaces, on its lane); else the first carrier. The
+      // outer link schedules it by its class either way.
+      const TrafficClass cls = mux_->LastSendClass();
+      const TrafficTier tier = TrafficPreset(cls).tier;
+      TierCarrier* own = JoinedTierCarrier(tier);
+      auto wire = SealCarrierFrame(qos, frame, own ? tier : TrafficTier::Shared);
       if (!wire) {
         return wire.error();
       }
       // Reliable-class frames ride the lane; best-effort (media) as is.
-      if (qos == adp::QosClass::Reliable && lane_) {
-        auto laned = lane_->Wrap(*wire, NowMs());
+      CarrierLane* lane = own ? own->lane.get() : lane_.get();
+      if (qos == adp::QosClass::Reliable && lane) {
+        auto laned = lane->Wrap(*wire, NowMs());
         if (!laned) {
           return Error("amp link: carrier lane window full");
         }
         wire = std::move(*laned);
       }
-      auto sent = SendCarrierWire(std::move(*wire));
+      ++carrier_frames_sent_[static_cast<size_t>(own ? tier : TrafficTier::Shared) - 1];
+      auto sent = SendCarrierWireOn(own ? own->session.get() : carrier_.get(), std::move(*wire), cls);
       if (!sent) {
         return Error(sent.error().message);
       }

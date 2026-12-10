@@ -55,5 +55,28 @@ TEST(ChannelBridgeTest, ForwardsBothWaysAndCountsTheBytes) {
   bridge.Stop();
 }
 
+// A hop splicing for two others (v9.2): each leg's bytes go in that leg's class, counted as forwarded at the hop.
+TEST(ChannelBridgeTest, AForwardingBridgeSendsInTheLegsClassAsForwarded) {
+  auto created = test::AmpTestRelayPath::Create("/test/circuit-relay/1.0.0", TunnelPolicy());
+  ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
+  auto& path = **created;
+  std::vector<uint8_t> at_target;
+  path.TargetMux().SetDataHandler(path.far_channel,
+                                  [&](uint32_t, std::vector<uint8_t> payload) { at_target = std::move(payload); });
+  ASSERT_TRUE(static_cast<bool>(path.relay_far->SetTrafficClass(TrafficClass::Background))); // a tier-3 carrier's leg
+  ChannelBridge bridge;
+  bridge.Attach(path.relay_near, path.relay_far, {}, {}, TrafficOrigin::Forwarded);
+  const uint64_t default_before =
+      path.far->initiator.mux.Counters().Snapshot().Of(TrafficClass::ForegroundTransfer).frames; // its OPEN
+
+  const std::vector<uint8_t> bulk = {'b', 'u', 'l', 'k'};
+  ASSERT_TRUE(static_cast<bool>(path.DialerMux().SendData(path.near_channel, bulk)));
+  EXPECT_EQ(at_target, bulk);
+  const TrafficStats at_hop = path.far->initiator.mux.Counters().Snapshot();
+  EXPECT_EQ(at_hop.Of(TrafficClass::Background).forwarded_frames, 1u);
+  EXPECT_EQ(at_hop.Of(TrafficClass::ForegroundTransfer).frames, default_before) << "not the channel's default class";
+  bridge.Stop();
+}
+
 } // namespace
 } // namespace pp::amp

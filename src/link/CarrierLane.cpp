@@ -13,8 +13,9 @@ constexpr uint32_t kSelectiveBits = 64;
 
 CarrierLane::CarrierLane(CarrierLaneConfig config) : config_(config), rto_ms_(config.initial_rto_ms) {}
 
-std::optional<std::vector<uint8_t>> CarrierLane::Wrap(const std::span<const uint8_t> inner, const int64_t now_ms) {
-  if (outstanding_.size() >= config_.window) {
+std::optional<std::vector<uint8_t>> CarrierLane::Wrap(const std::span<const uint8_t> inner, const int64_t now_ms,
+                                                      const bool past_window) {
+  if (outstanding_.size() >= config_.window && !past_window) {
     return std::nullopt;
   }
   Outstanding frame;
@@ -79,6 +80,18 @@ std::vector<std::vector<uint8_t>> CarrierLane::DueResends(const int64_t now_ms) 
   return out;
 }
 
+std::vector<std::vector<uint8_t>> CarrierLane::TakeUnacked() {
+  std::vector<std::vector<uint8_t>> inner;
+  inner.reserve(outstanding_.size());
+  for (const auto& frame : outstanding_) {
+    if (auto data = AmpAdpCarrier::DecodeLaneData(frame.wire)) {
+      inner.emplace_back(data->second.begin(), data->second.end());
+    }
+  }
+  outstanding_.clear();
+  return inner;
+}
+
 std::optional<int64_t> CarrierLane::NextResendMs() const {
   std::optional<int64_t> due;
   for (const auto& frame : outstanding_) {
@@ -91,11 +104,12 @@ std::optional<int64_t> CarrierLane::NextResendMs() const {
 
 CarrierLane::Received CarrierLane::OnData(const uint32_t seq, const std::span<const uint8_t> inner) {
   Received out;
-  if (seq > rx_cumulative_ && !rx_hold_.contains(seq) && seq - rx_cumulative_ <= config_.window) {
-    rx_hold_.emplace(seq, std::vector<uint8_t>(inner.begin(), inner.end()));
+  // Handed over as it comes (the mux orders each channel itself, v9): a lost frame holds back nothing behind it.
+  if (seq > rx_cumulative_ && !rx_seen_.contains(seq) && seq - rx_cumulative_ <= config_.window) {
+    rx_seen_.insert(seq);
+    out.deliver.emplace_back(inner.begin(), inner.end());
   }
-  for (auto it = rx_hold_.begin(); it != rx_hold_.end() && it->first == rx_cumulative_ + 1; it = rx_hold_.erase(it)) {
-    out.deliver.push_back(std::move(it->second));
+  for (auto it = rx_seen_.begin(); it != rx_seen_.end() && *it == rx_cumulative_ + 1; it = rx_seen_.erase(it)) {
     ++rx_cumulative_;
   }
   out.ack = CurrentAck();
@@ -105,7 +119,7 @@ CarrierLane::Received CarrierLane::OnData(const uint32_t seq, const std::span<co
 LaneAckFields CarrierLane::CurrentAck() const {
   LaneAckFields ack;
   ack.cumulative = rx_cumulative_;
-  for (const auto& [seq, _] : rx_hold_) {
+  for (const uint32_t seq : rx_seen_) {
     const uint32_t bit = seq - rx_cumulative_ - 2;
     if (bit >= kSelectiveBits) {
       break;

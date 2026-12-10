@@ -31,10 +31,12 @@ TEST(CarrierLaneTest, LaneFramesRoundTrip) {
   EXPECT_EQ(decoded->selective, 0x8000000000000001ULL);
 }
 
-TEST(CarrierLaneTest, OutOfOrderFramesAreReleasedInOrderOnce) {
+// Handed over as they come, each once (v9.2): the mux orders each channel, so a hole holds nothing back.
+TEST(CarrierLaneTest, OutOfOrderFramesAreHandedOverAsTheyComeOnce) {
   CarrierLane rx;
   auto r3 = rx.OnData(3, Bytes("c"));
-  EXPECT_TRUE(r3.deliver.empty());
+  ASSERT_EQ(r3.deliver.size(), 1U) << "not held behind the hole at 1 and 2";
+  EXPECT_EQ(r3.deliver[0], Bytes("c"));
   EXPECT_EQ(r3.ack.cumulative, 0U);
   EXPECT_EQ(r3.ack.selective, 0b10U) << "seq 3 = cumulative + 3 → bit 1";
   auto r1 = rx.OnData(1, Bytes("a"));
@@ -43,13 +45,30 @@ TEST(CarrierLaneTest, OutOfOrderFramesAreReleasedInOrderOnce) {
   EXPECT_EQ(r1.ack.cumulative, 1U);
   EXPECT_EQ(r1.ack.selective, 0b1U);
   auto r2 = rx.OnData(2, Bytes("b"));
-  ASSERT_EQ(r2.deliver.size(), 2U);
+  ASSERT_EQ(r2.deliver.size(), 1U);
   EXPECT_EQ(r2.deliver[0], Bytes("b"));
-  EXPECT_EQ(r2.deliver[1], Bytes("c"));
   EXPECT_EQ(r2.ack.cumulative, 3U);
   auto dup = rx.OnData(2, Bytes("b"));
   EXPECT_TRUE(dup.deliver.empty()) << "a duplicate is not delivered again";
   EXPECT_EQ(dup.ack.cumulative, 3U) << "but acked again (our last ack may be lost)";
+  auto late = rx.OnData(3, Bytes("c"));
+  EXPECT_TRUE(late.deliver.empty()) << "nor one taken before the hole closed";
+}
+
+// A lane whose carrier ended gives back what it sent and was not acked, for another lane to send.
+TEST(CarrierLaneTest, TakeUnackedGivesBackTheInnerWiresInOrder) {
+  CarrierLane tx(CarrierLaneConfig{.window = 2});
+  ASSERT_TRUE(tx.Wrap(Bytes("a"), 0).has_value());
+  ASSERT_TRUE(tx.Wrap(Bytes("b"), 0).has_value());
+  ASSERT_TRUE(tx.Wrap(Bytes("c"), 0).has_value() == false) << "the window is full";
+  tx.OnAck(LaneAckFields{1, 0}, 10);
+  const auto unacked = tx.TakeUnacked();
+  ASSERT_EQ(unacked.size(), 1U);
+  EXPECT_EQ(unacked[0], Bytes("b"));
+  EXPECT_EQ(tx.InFlight(), 0U);
+  CarrierLane other(CarrierLaneConfig{.window = 1});
+  ASSERT_TRUE(other.Wrap(Bytes("x"), 0).has_value());
+  EXPECT_TRUE(other.Wrap(unacked[0], 0, /*past_window=*/true).has_value()) << "moved frames go past a full window";
 }
 
 TEST(CarrierLaneTest, UnackedFrameIsResentAfterTheRtoWithBackoff) {

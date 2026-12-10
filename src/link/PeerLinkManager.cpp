@@ -96,14 +96,19 @@ PeerLinkManager::~PeerLinkManager() {
   // Nested carriers Bind to an outer link's Mux ([A024]). Unbind while every Mux still
   // exists — LinkTable Clear order is arbitrary and ~ChannelSession would UAF.
   table_.ForEach([](PeerLink& link) {
-    if (link.Carrier()) {
-      link.Carrier()->ReleaseHandlers();
-    }
+    link.ReleaseCarrierHandlers();
     // Endpoint may outlive us holding the Connection — drop the `this` capture.
     if (auto* conn = link.ConnectionOrNull()) {
       conn->OnPathChange({});
     }
   });
+  for (auto& pending : pending_carriers_) {
+    if (pending.session) {
+      pending.session->SetClosedCallback({});
+      pending.session->ReleaseHandlers(); // their handlers call into this manager
+    }
+  }
+  pending_carriers_.clear();
   table_.Clear();
 }
 
@@ -159,7 +164,8 @@ CapabilityPayload PeerLinkManager::LocalCapability() const {
   payload.amp_wire = adp::kWireVersion;
   payload.node_version = advertised_node_version_;
   payload.features = advertised_features_;
-  payload.amp_features = {adp::kReceiverReportsFeature}; // this side reads receiver reports (v8.2)
+  // This side reads receiver reports (v8.2) and takes carriers per tier on its nested links (v9.2).
+  payload.amp_features = {adp::kReceiverReportsFeature, kCarrierTiersFeature};
   return payload;
 }
 
@@ -411,10 +417,8 @@ void PeerLinkManager::DropLinkNow(PeerLink& live, const LinkDropReason reason) {
       }
     }
   }
-  if (link->Carrier()) {
-    // Nested link: unbind from outer Mux while that Mux is still alive.
-    link->Carrier()->ReleaseHandlers();
-  }
+  // Nested link: unbind from outer Mux while that Mux is still alive.
+  link->ReleaseCarrierHandlers();
   ChannelMux* dying_mux = link->Mux();
   if (dying_mux) {
     // Other nested carriers may still point at this Mux — orphan before it dies.
@@ -422,10 +426,13 @@ void PeerLinkManager::DropLinkNow(PeerLink& live, const LinkDropReason reason) {
       if (&other == link) {
         return;
       }
-      if (other.Carrier() && ChannelSessionAccess::Mux(*other.Carrier()) == dying_mux) {
-        ChannelSessionAccess::OrphanFromMux(*other.Carrier());
-      }
+      other.OrphanCarriersOn(dying_mux);
     });
+    for (auto& pending : pending_carriers_) {
+      if (pending.session && ChannelSessionAccess::Mux(*pending.session) == dying_mux) {
+        ChannelSessionAccess::OrphanFromMux(*pending.session);
+      }
+    }
     dying_mux->ClearProtocolHandlers();
   }
   // Channel sessions on the dying mux learn the channel ended — and drop their mux pointer —
@@ -568,9 +575,12 @@ bool PeerLinkManager::OnLinkEstablished(PeerLink& link) {
   ApplyPendingKeepaliveTier(link);
   WatchPathChanges(link);
   EmitLinkEvent(MakeLinkEvent(LinkEvent::Kind::Connected, link));
-  // Nested carrier links skip ch0 — reachability is already established over the outer link.
+  // Nested carrier links skip the full ch0 exchange — reachability is already established over the outer link; they
+  // trade Amp's own features only (carriers per tier, v9.2).
   if (!link.IsCarrierBacked()) {
     StartCapabilityExchange(link);
+  } else {
+    StartNestedFeatureExchange(link);
   }
   const std::string peer_id = link.RemotePeerId();
   if (!peer_id.empty()) {
@@ -1577,6 +1587,46 @@ void PeerLinkManager::OnCapabilityData(const std::string& peer_key, std::vector<
   }
 }
 
+CapabilityPayload PeerLinkManager::NestedCapability() {
+  CapabilityPayload payload; // Amp's features only: nothing of the node (addresses, roles) goes to the far end
+  payload.amp_features = LocalCapability().amp_features;
+  return payload;
+}
+
+void PeerLinkManager::StartNestedFeatureExchange(PeerLink& link) {
+  if (!link.Mux() || link.CapabilityExchangeStarted()) {
+    return;
+  }
+  link.MarkCapabilityExchangeStarted();
+  const LinkHandle handle = link.Handle();
+  // By handle: a nested link may share its dial key with a direct link to the same peer (A024).
+  link.Mux()->SetDataHandler(kCapabilityChannelId, [this, handle](uint32_t, std::vector<uint8_t> payload) {
+    std::lock_guard lock(strand_mu_);
+    auto* nested = table_.FindLive(handle);
+    if (!nested || !nested->Mux() || SessionControlCodec::LooksLike(payload) ||
+        adp::ReceiverReportCodec::LooksLike(payload)) {
+      return; // a nested link reads its peer's features only (as before v9.2: nothing on its ch0)
+    }
+    auto decoded = CapabilityCodec::Decode(payload);
+    if (!decoded) {
+      return;
+    }
+    nested->ApplyRemoteCapability(*decoded);
+    if (!nested->CapabilityOfferSent()) {
+      nested->MarkCapabilityOfferSent();
+      if (auto encoded = CapabilityCodec::Encode(NestedCapability());
+          encoded && nested->Mux()->State(kCapabilityChannelId) == ChannelState::Open) {
+        (void)nested->Mux()->SendData(kCapabilityChannelId, std::move(*encoded));
+      }
+    }
+  });
+  // The dialing end offers; an older peer reads no ch0 on a nested link and never answers (its tier stays unknown).
+  if (link.IsOutbound()) {
+    link.MarkCapabilityOfferSent();
+    (void)ChannelMux::SendCapabilityOffer(*link.Mux(), NestedCapability());
+  }
+}
+
 void PeerLinkManager::ReplyCapabilityOnce(PeerLink& link) {
   if (link.CapabilityOfferSent() || !link.Mux()) {
     return;
@@ -1879,6 +1929,7 @@ void PeerLinkManager::SweepLinksLocked(const int64_t now) {
   // Before eviction: a freshly warmed link announces its cadence (widening its liveness window)
   // before it is judged against the cold 5 s window.
   MaybeSendKeepalives(now);
+  SweepPendingCarriersLocked(now);
 
   std::vector<std::pair<LinkHandle, LinkDropReason>> evict;
   table_.ForEach([&](PeerLink& link) {
@@ -2208,12 +2259,64 @@ void PeerLinkManager::HandleInboundCarrierChannel(PeerLink& via_link, const uint
     return;
   }
   auto carrier = std::make_shared<ChannelSession>();
+  const LinkHandle via = via_link.Handle();
+  ChannelSession* raw = carrier.get();
+  // Its first frame says what it is: a Join (another tier's carrier of a nested link here) or a nested handshake.
   ChannelSessionAccess::Bind(*carrier, *via_link.Mux(), channel_id, CircuitCarrierChannelPolicy(),
-                             [](Roe<std::vector<uint8_t>>) { return true; });
+                             [this, via, channel_id, raw](Roe<std::vector<uint8_t>> frame) {
+                               if (!frame) {
+                                 return false;
+                               }
+                               OnFirstCarrierFrame(via, channel_id, raw, *frame);
+                               return true;
+                             });
+  if (pending_carriers_.size() >= kMaxPendingCarriers) {
+    carrier->Close(); // a hop opening carriers that say nothing
+    return;
+  }
+  carrier->SetClosedCallback([this, raw](const ChannelEnd&) { ForgetPendingCarrier(raw); });
+  pending_carriers_.push_back(PendingCarrier{std::move(carrier), endpoint_.GetClock().NowMs()});
+}
 
+std::shared_ptr<ChannelSession> PeerLinkManager::ForgetPendingCarrier(const ChannelSession* raw) {
+  const auto it = std::find_if(pending_carriers_.begin(), pending_carriers_.end(),
+                               [raw](const PendingCarrier& p) { return p.session.get() == raw; });
+  if (it == pending_carriers_.end()) {
+    return nullptr;
+  }
+  auto session = std::move(it->session);
+  pending_carriers_.erase(it);
+  return session;
+}
+
+void PeerLinkManager::OnFirstCarrierFrame(const LinkHandle via, const uint32_t channel_id, ChannelSession* raw,
+                                          const std::span<const uint8_t> frame) {
+  std::lock_guard lock(strand_mu_);
+  std::shared_ptr<ChannelSession> carrier = ForgetPendingCarrier(raw);
+  if (!carrier) {
+    return;
+  }
+  carrier->SetClosedCallback({});
+  if (const auto kind = AmpAdpCarrier::DecodeKind(frame); kind && *kind == AmpAdpPayloadKind::Join) {
+    bool taken = false;
+    table_.ForEach([&](PeerLink& link) {
+      if (!taken && link.Phase() == PeerLinkPhase::Connected && link.AcceptTierCarrier(carrier, frame)) {
+        taken = true;
+      }
+    });
+    if (!taken) {
+      carrier->Close(); // no link here it joins
+    }
+    return;
+  }
+  auto* via_link = table_.FindLive(via);
+  if (!via_link) {
+    carrier->Close();
+    return;
+  }
   // Provisional key until nested MSH authenticates the far peer.
   std::string provisional = "carrier:";
-  provisional += via_link.RemotePeerId().empty() ? via_link.PeerKey() : via_link.RemotePeerId();
+  provisional += via_link->RemotePeerId().empty() ? via_link->PeerKey() : via_link->RemotePeerId();
   provisional.push_back(':');
   provisional += std::to_string(channel_id);
   if (table_.ContainsDialKey(provisional)) {
@@ -2221,7 +2324,51 @@ void PeerLinkManager::HandleInboundCarrierChannel(PeerLink& via_link, const uint
     provisional += std::to_string(table_.size());
   }
 
-  EstablishNestedOverCarrier(provisional, std::move(carrier), false, {});
+  EstablishNestedOverCarrier(provisional, carrier, false, {});
+  // The link takes over the carrier's handlers; the frame that came first is its handshake's.
+  if (auto* link = FindNestedLinkForKey(provisional);
+      link && link->Phase() == PeerLinkPhase::Handshaking && link->Carrier() == carrier.get()) {
+    link->HandleFirstCarrierFrame(frame);
+  }
+}
+
+void PeerLinkManager::SweepPendingCarriersLocked(const int64_t now_ms) {
+  for (auto it = pending_carriers_.begin(); it != pending_carriers_.end();) {
+    if (it->session && !it->session->IsClosed() && now_ms - it->since_ms < kPendingCarrierMs) {
+      ++it;
+      continue;
+    }
+    auto session = std::move(it->session);
+    it = pending_carriers_.erase(it);
+    if (session && !session->IsClosed()) {
+      session->SetClosedCallback({});
+      session->Close(); // said nothing in time
+    }
+  }
+}
+
+LinkRoe PeerLinkManager::AddTierCarrier(const std::string& peer_key, const TrafficTier tier,
+                                        std::shared_ptr<ChannelSession> carrier) {
+  std::lock_guard lock(strand_mu_);
+  auto* link = FindNestedLinkForKey(peer_key);
+  if (!link) {
+    return LinkRoe::error(LinkFailure::Of(LinkErr::LinkNotFound, "amp link: no nested link for the tier carrier"));
+  }
+  if (auto added = link->AddTierCarrier(tier, std::move(carrier)); !added) {
+    return LinkRoe::error(LinkFailure::Of(
+        added.error().GetCode() == PeerLink::Err::NotConnected ? LinkErr::AssociationNotReady : LinkErr::Generic,
+        added.error().message));
+  }
+  return LinkRoe();
+}
+
+std::optional<bool> PeerLinkManager::NestedPeerTakesCarrierTiers(const std::string& peer_key) {
+  std::lock_guard lock(strand_mu_);
+  const auto* link = FindNestedLinkForKey(peer_key);
+  if (!link || !link->RemoteCapability()) {
+    return std::nullopt;
+  }
+  return link->PeerTakesCarrierTiers();
 }
 
 void PeerLinkManager::SetInboundAdmission(std::function<bool()> admit) {

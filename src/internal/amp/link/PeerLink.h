@@ -16,6 +16,7 @@
 #include "amp/L2/Session.h"
 #include "amp/L2/Types.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -207,6 +208,36 @@ public:
   /** Carrier-backed: a reliable-lane frame ran out of attempts — the path is gone. */
   bool CarrierLaneFailed() const { return lane_ && lane_->Failed(); }
 
+  /**
+   * Carriers per tier (pp-specs traffic-classes TC008; pp-cpp-amp v9.2). `carrier`, another bridge to the peer through
+   * the same hop, carries this link's `tier` (Immediate or Leftover) once it joins, with a lane and packet numbers of its
+   * own, so the hop can forward the tier as such and a loss in one tier holds no other back; the first carrier keeps
+   * the rest. The dialing end adds it once Connected. It joins once the peer's offer names kCarrierTiersFeature (a
+   * Join, sent until the peer answers with its own; closed after kTierCarrierJoinAttempts), and is closed if the offer
+   * does not. Until it joins, and once it ends, its tier rides the first carrier; what it sent and had no ack for is
+   * sent there.
+   */
+  LinkRoe AddTierCarrier(TrafficTier tier, std::shared_ptr<ChannelSession> carrier);
+  /**
+   * The answering end: `carrier` came through the hop of this link's first carrier with `join` as its first frame. True
+   * when the Join is this link's (its tag opens with this link's keys): the carrier is taken and the Join answered.
+   */
+  bool AcceptTierCarrier(const std::shared_ptr<ChannelSession>& carrier, std::span<const uint8_t> join);
+  /** Whether `tier` rides a carrier of its own now. */
+  bool TierCarrierJoined(TrafficTier tier) const;
+  /** Whether the peer's offer names kCarrierTiersFeature. */
+  bool PeerTakesCarrierTiers() const;
+  /** Inner frames sent on the carrier of `tier` (Shared: the first carrier). */
+  uint64_t CarrierFramesSent(TrafficTier tier) const { return carrier_frames_sent_[static_cast<size_t>(tier) - 1]; }
+  /** Joins the dialing end sends before it gives a carrier up. */
+  static constexpr int kTierCarrierJoinAttempts = 5;
+  /** Unbind every carrier from its outer mux (the link goes while that mux still lives). */
+  void ReleaseCarrierHandlers();
+  /** Orphan the carriers bound to `dying`, an outer link's mux about to go. */
+  void OrphanCarriersOn(const ChannelMux* dying);
+  /** A carrier's first frame, taken by the manager before this link existed (it looked for a Join first). */
+  void HandleFirstCarrierFrame(std::span<const uint8_t> payload) { HandleCarrierFrame(payload); }
+
   int64_t HandshakeStartedMs() const { return handshake_started_ms_; }
   void FailHandshakeTimeout();
   /**
@@ -249,6 +280,7 @@ public:
   void ApplyRemoteCapability(CapabilityPayload payload) {
     remote_capability_ = std::move(payload);
     unreadable_capability_.reset();
+    OnRemoteCapability();
   }
   /** The peer's offer did not decode: what its first byte was and why. */
   void NoteUnreadableCapability(UnreadableCapabilityOffer offer) { unreadable_capability_ = std::move(offer); }
@@ -270,6 +302,9 @@ private:
   Roe<void> SendAdp(std::vector<uint8_t> payload, adp::QosClass qos);
   LinkRoe SendAdpLink(std::vector<uint8_t> payload, adp::QosClass qos);
   LinkRoe SendCarrierWire(std::vector<uint8_t> payload);
+  /** On `carrier` (the first or a tier's), with `cls` for the outer link's scheduler (else the carrier's own class). */
+  LinkRoe SendCarrierWireOn(ChannelSession* carrier, std::vector<uint8_t> payload,
+                            std::optional<TrafficClass> cls = std::nullopt);
   void OnHandshakeComplete(Roe<MshAdpEstablished> established);
   void FinishEstablishment(MshAdpEstablished established);
   void FailAssociation(const Failure& failure);
@@ -279,12 +314,17 @@ private:
   void HandleCarrierFrame(std::span<const uint8_t> payload);
   /** A carrier handshake message's piece (MshChunk): kept across resends until its message is whole. */
   void HandleCarrierMshChunk(std::span<const uint8_t> payload);
-  void HandleLaneFrame(AmpAdpPayloadKind kind, std::span<const uint8_t> payload);
+  void HandleLaneFrame(CarrierLane& lane, ChannelSession* via, AmpAdpPayloadKind kind,
+                       std::span<const uint8_t> payload);
   void DeliverSealedCarrierWire(std::span<const uint8_t> wire);
   /** An opened frame to the mux, once Connected (a sealed packet before then is dropped; reliable ones resend). */
   void DeliverFrame(std::span<const uint8_t> frame);
-  /** A carrier-backed link's packet: [kind][number] then `frame` sealed with the session's keys (A029 H1). */
-  Roe<std::vector<uint8_t>> SealCarrierFrame(adp::QosClass qos, std::span<const uint8_t> frame);
+  /**
+   * A carrier-backed link's packet: [kind][number] then `frame` sealed with the session's keys (A029 H1), numbered in
+   * the spaces of `spaces`' carrier (Shared: the first's).
+   */
+  Roe<std::vector<uint8_t>> SealCarrierFrame(adp::QosClass qos, std::span<const uint8_t> frame,
+                                             TrafficTier spaces = TrafficTier::Shared);
   /** A carrier-backed link's frame budget: what one outer DATA frame carries, less the inner packet's wrapping. */
   size_t CarrierMaxFrameBytes() const;
   void FlushLaneBacklog();
@@ -292,6 +332,30 @@ private:
   void StartHandshakeCommon(MshAdpHandshake::Role role, CompleteCb on_established);
 
   static Failure WrapConnectionFailure(const adp::Connection::Failure& child);
+
+  /** A tier's carrier (carriers per tier): its session and lane; the dialing end's Join state until it joins. */
+  struct TierCarrier {
+    std::shared_ptr<ChannelSession> session;
+    std::unique_ptr<CarrierLane> lane;
+    bool joined = false;
+    /** The dialing end: when its Join goes again (0: not now — joined, or waiting for the peer's offer). */
+    int64_t join_at_ms = 0;
+    int join_attempts = 0;
+  };
+  static size_t TierSlot(TrafficTier tier) { return tier == TrafficTier::Immediate ? 0 : 1; }
+  static TrafficTier SlotTier(size_t slot) { return slot == 0 ? TrafficTier::Immediate : TrafficTier::Leftover; }
+  /** `tier`'s carrier when it has joined; nullptr: the tier rides the first carrier. */
+  TierCarrier* JoinedTierCarrier(TrafficTier tier);
+  const TierCarrier* JoinedTierCarrier(TrafficTier tier) const;
+  void AttachTierCarrierHandlers(size_t slot);
+  void HandleTierCarrierFrame(size_t slot, std::span<const uint8_t> payload);
+  /** Our Join on `slot`'s carrier; the dialing end counts it and sets when the next goes. */
+  void SendJoin(size_t slot);
+  bool JoinTagOpens(const CarrierJoin& join) const;
+  /** `slot`'s carrier ends (closed, failed, or refused): its unacked frames go through the first carrier. */
+  void DetachTierCarrier(size_t slot);
+  /** The peer's offer came: tier carriers waiting for it join, or close when it names no kCarrierTiersFeature. */
+  void OnRemoteCapability();
 
   /**
    * A carrier-backed link's replay windows: a hop between the two ends could replay an inner packet, and only the
@@ -344,6 +408,17 @@ private:
   uint32_t carrier_tx_rel_ = 0;
   adp::ReplayWindow carrier_rx_be_{kCarrierBestEffortReplayWindow, /*slide_on_gap=*/true};
   adp::ReplayWindow carrier_rx_rel_{kCarrierReliableReplayWindow, /*slide_on_gap=*/true};
+  /** Carriers per tier: tier 1's and tier 3's (TierSlot). */
+  std::array<TierCarrier, 2> tier_carriers_;
+  /** Their packet spaces, kept past a carrier: what it sent may still come, late or through the first carrier. */
+  struct TierSpaces {
+    uint32_t tx_be = 0;
+    uint32_t tx_rel = 0;
+    adp::ReplayWindow rx_be{kCarrierBestEffortReplayWindow, /*slide_on_gap=*/true};
+    adp::ReplayWindow rx_rel{kCarrierReliableReplayWindow, /*slide_on_gap=*/true};
+  };
+  std::array<TierSpaces, 2> tier_spaces_;
+  std::array<uint64_t, 3> carrier_frames_sent_{};
   std::unique_ptr<ChannelMux> mux_;
   ByteVector master_ikm_;
   ByteVector transcript_hash_;

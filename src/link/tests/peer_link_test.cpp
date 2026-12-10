@@ -1713,6 +1713,154 @@ TEST(PeerLinkTest, ConnectedNestedLinkIsDroppedWhenItsCarrierCloses) {
   EXPECT_NE(fixture->mgr_a->FindLink("bob"), nullptr) << "the outer link is untouched";
 }
 
+/** Another carrier channel from A to B on the outer link, bound at A (a second bridge through the same hop). */
+std::shared_ptr<ChannelSession> OpenCarrierChannel(PeerLinkFixture& f) {
+  std::optional<uint32_t> channel_id;
+  f.mgr_a->OpenChannel("bob", kAmpCircuitCarrierProtocolId, CircuitCarrierChannelPolicy(), [&](ChannelRoe ch) {
+    if (ch.isOk()) {
+      channel_id = ch.value();
+    }
+  });
+  PumpAdvancing(f, [&] {
+    auto* outbound = f.mgr_a->FindLink("bob");
+    return channel_id && outbound && outbound->Mux() && outbound->Mux()->State(*channel_id) == ChannelState::Open;
+  });
+  if (!channel_id) {
+    return nullptr;
+  }
+  auto carrier = std::make_shared<ChannelSession>();
+  pp::amp::ChannelSessionAccess::Bind(*carrier, *f.mgr_a->FindLink("bob")->Mux(), *channel_id,
+                                      CircuitCarrierChannelPolicy(), [](Roe<std::vector<uint8_t>>) { return true; });
+  return carrier;
+}
+
+/** A tier-1 carrier joined to A's nested link: both ends say so. */
+std::shared_ptr<ChannelSession> JoinTierCarrier(PeerLinkFixture& f, const ConnectedNested& nested,
+                                                const NestedReliableChannel& channel, const TrafficTier tier) {
+  PumpAdvancing(f,
+                [&] { return f.mgr_a->NestedPeerTakesCarrierTiers(nested.nested_key) == std::optional<bool>(true); });
+  auto carrier = OpenCarrierChannel(f);
+  if (!carrier || !f.mgr_a->AddTierCarrier(nested.nested_key, tier, carrier)) {
+    return nullptr;
+  }
+  bool b_joined = false;
+  PumpAdvancing(f, [&] {
+    auto* nested_a = FindNestedLink(f, nested.nested_key);
+    f.mgr_b->WithLiveLink(*channel.nested_b, [&](PeerLink& link) { b_joined = link.TierCarrierJoined(tier); });
+    return nested_a && nested_a->TierCarrierJoined(tier) && b_joined;
+  });
+  return b_joined ? carrier : nullptr;
+}
+
+// Carriers per tier (pp-specs traffic-classes TC008; v9.2): a second carrier through the same hop joins the nested link
+// for tier 1, and from then that tier's frames ride it — the hop can forward them first — while the rest stay on the
+// first carrier.
+TEST(PeerLinkTest, ATierCarrierJoinsAndCarriesItsTierOnly) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  auto nested = BringUpConnectedNested(*fixture);
+  ASSERT_TRUE(nested.has_value());
+  auto channel = OpenNestedReliableChannel(*fixture, nested->nested_key); // Control: tier 1
+  ASSERT_TRUE(channel.has_value());
+  auto tier1 = JoinTierCarrier(*fixture, *nested, *channel, TrafficTier::Immediate);
+  ASSERT_NE(tier1, nullptr);
+  auto* nested_a = FindNestedLink(*fixture, nested->nested_key);
+  ASSERT_NE(nested_a, nullptr);
+  EXPECT_FALSE(nested_a->TierCarrierJoined(TrafficTier::Leftover));
+  const uint64_t first_before = nested_a->CarrierFramesSent(TrafficTier::Shared);
+  const uint64_t tier1_before = nested_a->CarrierFramesSent(TrafficTier::Immediate);
+
+  std::vector<std::string> sent;
+  for (int i = 0; i < 10; ++i) {
+    sent.push_back("ctl-" + std::to_string(i));
+    const std::vector<uint8_t> bytes(sent.back().begin(), sent.back().end());
+    ASSERT_TRUE(
+        static_cast<bool>(FindNestedLink(*fixture, nested->nested_key)->Mux()->SendData(channel->channel_id, bytes)));
+  }
+  PumpAdvancing(*fixture, [&] { return channel->received->size() >= sent.size(); });
+  EXPECT_EQ(*channel->received, sent);
+  nested_a = FindNestedLink(*fixture, nested->nested_key);
+  ASSERT_NE(nested_a, nullptr);
+  EXPECT_GE(nested_a->CarrierFramesSent(TrafficTier::Immediate) - tier1_before, sent.size());
+  EXPECT_EQ(nested_a->CarrierFramesSent(TrafficTier::Shared), first_before) << "tier 1 left the first carrier";
+}
+
+// A tier carrier that ends takes nothing with it: what it sent and had no ack for goes through the first carrier (in
+// the tier's packet spaces, which the peer reads on any carrier), and the tier rides the first again.
+TEST(PeerLinkTest, ATierCarrierThatEndsLeavesItsUnackedFramesToTheFirst) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(/*lossy=*/true);
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  auto nested = BringUpConnectedNested(*fixture);
+  ASSERT_TRUE(nested.has_value());
+  auto channel = OpenNestedReliableChannel(*fixture, nested->nested_key);
+  ASSERT_TRUE(channel.has_value());
+  auto tier1 = JoinTierCarrier(*fixture, *nested, *channel, TrafficTier::Immediate);
+  ASSERT_NE(tier1, nullptr);
+
+  fixture->lossy_a->SetDropRate(1.0); // what A sends now is lost
+  std::vector<std::string> sent;
+  for (int i = 0; i < 5; ++i) {
+    sent.push_back("lost-" + std::to_string(i));
+    const std::vector<uint8_t> bytes(sent.back().begin(), sent.back().end());
+    ASSERT_TRUE(
+        static_cast<bool>(FindNestedLink(*fixture, nested->nested_key)->Mux()->SendData(channel->channel_id, bytes)));
+  }
+  fixture->PumpBoth();
+  fixture->lossy_a->SetDropRate(0.0);
+  tier1->Close(); // the hop's bridge for tier 1 went
+  auto* nested_a = FindNestedLink(*fixture, nested->nested_key);
+  ASSERT_NE(nested_a, nullptr);
+  EXPECT_FALSE(nested_a->TierCarrierJoined(TrafficTier::Immediate));
+  PumpAdvancing(*fixture, [&] { return channel->received->size() >= sent.size(); });
+  EXPECT_EQ(*channel->received, sent) << "each once, in order";
+  nested_a = FindNestedLink(*fixture, nested->nested_key);
+  ASSERT_NE(nested_a, nullptr) << "the link stays";
+  EXPECT_EQ(nested_a->Phase(), PeerLinkPhase::Connected);
+}
+
+// A Join the peer cannot open (not sealed with its link's keys) joins nothing: the carrier is closed.
+TEST(PeerLinkTest, AJoinNoLinkCanOpenIsClosed) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  auto nested = BringUpConnectedNested(*fixture);
+  ASSERT_TRUE(nested.has_value());
+  auto carrier = OpenCarrierChannel(*fixture);
+  ASSERT_NE(carrier, nullptr);
+  const auto header = AmpAdpCarrier::EncodeJoinHeader(TrafficTier::Immediate);
+  std::vector<uint8_t> forged(header.begin(), header.end());
+  forged.resize(forged.size() + adp::kPacketTagBytes, 0x42);
+  ASSERT_TRUE(static_cast<bool>(carrier->Send(forged)));
+  PumpAdvancing(*fixture, [&] { return carrier->IsClosed(); }, 200);
+  EXPECT_TRUE(carrier->IsClosed());
+  auto* nested_a = FindNestedLink(*fixture, nested->nested_key);
+  ASSERT_NE(nested_a, nullptr);
+  EXPECT_EQ(nested_a->Phase(), PeerLinkPhase::Connected) << "the nested link is untouched";
+}
+
+// The dialing end adds a tier carrier only for a peer whose offer names carriers per tier (an older peer would not
+// read the Join).
+TEST(PeerLinkTest, ATierCarrierIsRefusedForAPeerThatTakesNone) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  auto nested = BringUpConnectedNested(*fixture);
+  ASSERT_TRUE(nested.has_value());
+  PumpAdvancing(*fixture, [&] {
+    return fixture->mgr_a->NestedPeerTakesCarrierTiers(nested->nested_key) == std::optional<bool>(true);
+  });
+  auto* nested_a = FindNestedLink(*fixture, nested->nested_key);
+  ASSERT_NE(nested_a, nullptr);
+  nested_a->ApplyRemoteCapability(CapabilityPayload{}); // as an older peer offers
+  EXPECT_EQ(fixture->mgr_a->NestedPeerTakesCarrierTiers(nested->nested_key), std::optional<bool>(false));
+  auto carrier = OpenCarrierChannel(*fixture);
+  ASSERT_NE(carrier, nullptr);
+  EXPECT_FALSE(static_cast<bool>(fixture->mgr_a->AddTierCarrier(nested->nested_key, TrafficTier::Immediate, carrier)));
+  EXPECT_FALSE(static_cast<bool>(fixture->mgr_a->AddTierCarrier(nested->nested_key, TrafficTier::Shared, carrier)));
+}
+
 // An inbound link whose handshake failed stayed in Backoff under its
 // `inbound:` key until something displaced it. It must be dropped (HandshakeFailed).
 TEST(PeerLinkTest, InboundLinkIsDroppedWhenItsHandshakeFails) {

@@ -20,6 +20,11 @@ enum class PacketSpace : uint8_t {
   Reliable = 1,
   CarrierBestEffort = 2,
   CarrierReliable = 3,
+  /** A nested link's tier-1 and tier-3 carriers (carriers per tier, pp-cpp-amp v9.2): their own numbers. */
+  CarrierBestEffortTier1 = 4,
+  CarrierReliableTier1 = 5,
+  CarrierBestEffortTier3 = 6,
+  CarrierReliableTier3 = 7,
 };
 
 /** The AEAD tag a sealed packet ends with. */
