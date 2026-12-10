@@ -94,6 +94,9 @@ time); a best-effort frame past its class's deadline is dropped there, never sen
 second's worth (at least two full packets). The paths' congestion controllers lower it while they see congestion
 (`congestion_control`, default on: HOST_API § Congestion control); `uplink_bytes_per_s` stays the ceiling.
 
+`forwarded_share` (default 1: no bound) is the share of the uplink's rate what this side relays for others may take
+while the uplink is limited (HOST_API § Forwarded traffic); its own traffic of a tier goes first.
+
 `host_resolution_ttl` (default 60 s) is how long a hostname multiaddr's resolved
 address is reused before the name is looked up again (a failed dial drops it at
 once).

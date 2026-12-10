@@ -34,6 +34,8 @@ public:
     int64_t queued_ms = 0;
     /** An unreliable stream's (it goes best effort). */
     bool lossy = false;
+    /** Relayed for another (TrafficOrigin::Forwarded). */
+    bool forwarded = false;
   };
 
   /** Deficit round-robin's quantum per unit of weight: about one full packet. */
@@ -43,12 +45,13 @@ public:
    * Queue `wire` for `stream`, behind the stream's frames already waiting. `cls` updates the stream's class. `lossy`: an
    * unreliable stream's (best effort), which needs no window credit and is dropped once older than its class's deadline.
    */
-  void Push(uint32_t stream, TrafficClass cls, std::vector<uint8_t> wire, int64_t now_ms, bool lossy = false);
+  void Push(uint32_t stream, TrafficClass cls, std::vector<uint8_t> wire, int64_t now_ms, bool lossy = false,
+            bool forwarded = false);
   /**
    * The next frame to send at `now_ms`; nullopt when nothing that may go waits. Without `credit` (the link's reliable
    * window is full) only lossy streams' frames may go. Lossy frames past their deadline are dropped first (DrainDropped).
    */
-  std::optional<Taken> Take(int64_t now_ms, bool credit = true);
+  std::optional<Taken> Take(int64_t now_ms, bool credit = true, bool forwarded_ok = true);
 
   /** How urgent the frame Take would give next is, for choosing between links (an uplink shared by several). */
   struct Head {
@@ -57,9 +60,11 @@ public:
     int64_t due_ms = 0;
     /** When it was queued: equal ranks go to the one waiting longest. */
     int64_t queued_ms = 0;
+    /** Its frame was relayed for another: it goes after this side's own of its tier. */
+    bool forwarded = false;
   };
   /** The head Take would choose among (the best tier with a frame that may go, its earliest due); nullopt: none. */
-  std::optional<Head> Peek(int64_t now_ms, bool credit = true);
+  std::optional<Head> Peek(int64_t now_ms, bool credit = true, bool forwarded_ok = true);
   /** Lossy frames dropped past their deadline since the last call, by class (then zeroed). */
   std::array<uint64_t, kTrafficClassCount> DrainDropped();
 
@@ -86,6 +91,7 @@ private:
   struct Item {
     std::vector<uint8_t> wire;
     int64_t queued_ms = 0;
+    bool forwarded = false;
   };
   struct Stream {
     TrafficClass cls = TrafficClass::Messages;
@@ -107,8 +113,13 @@ private:
   static double BurstBytes(const TrafficAttributes& attrs);
   void Refill(Stream& s, int64_t now_ms) const;
   bool Eligible(Stream& s, int64_t now_ms) const;
-  /** May go at all now: lossy, or the window has room (credit_, set by Take and Peek). */
-  bool MayGo(const Stream& s) const { return s.lossy || credit_; }
+  /**
+   * May go at all now: lossy, or the window has room (credit_, set by Take and Peek); and its head is this side's own,
+   * or forwarded frames may go (forwarded_ok_: the uplink's forwarding share has room).
+   */
+  bool MayGo(const Stream& s) const {
+    return (s.lossy || credit_) && (forwarded_ok_ || s.items.empty() || !s.items.front().forwarded);
+  }
   /** Drop lossy frames older than their deadline (counted in dropped_). */
   void DropExpired(int64_t now_ms);
   Stream& StreamFor(uint32_t stream, TrafficClass cls);
@@ -126,6 +137,7 @@ private:
   size_t frames_ = 0;
   size_t bytes_ = 0;
   bool credit_ = true;
+  bool forwarded_ok_ = true;
   std::array<uint64_t, kTrafficClassCount> dropped_{};
 };
 

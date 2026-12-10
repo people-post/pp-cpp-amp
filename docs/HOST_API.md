@@ -417,6 +417,19 @@ struct ChannelEnd {
 A callback that matched strings switches on `reason`; one that logged the reason logs `text`. `DescribeChannelEnd(text)`
 stays: it reads a reason's text (one a host kept, or logged) as a `ChannelEnd`.
 
+## Forwarded traffic (v9.1)
+
+Phase 4's first step (pp-specs traffic-classes TC008): what a relay forwards keeps its class. **`ChannelSession::Send(body,
+cls, TrafficOrigin::Forwarded)`** (and the mux's `SendData`) marks a message as relayed for another:
+
+- it is scheduled by its own class — a relayed call's audio before relayed video, as for this side's own;
+- at a tier, this side's own frames go before what it relays;
+- while the uplink is limited, relayed bytes take at most **`PeerLinkConfig::forwarded_share`** of its rate (0–1;
+  1, the default, is no bound): a user's device bounds it, a relaying node sets its service's;
+- `TrafficClassStats::forwarded_frames` and `forwarded_bytes` count them within their class.
+
+`TrafficClass::Forwarded` stays for a relay that cannot tell what it carries.
+
 ## v9: each channel keeps its own order
 
 The one breaking change of v9.0.0 (pp-specs traffic-classes phase 3; AMP-CHANNEL § Order): reliable messages on

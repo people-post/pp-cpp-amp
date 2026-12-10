@@ -867,6 +867,22 @@ TEST(ChannelMuxTest, AMessageNamesItsClass) {
   EXPECT_TRUE(TrafficBudgetFor(TrafficClass::Background, stats, 6'000).paused) << "audio is flowing";
 }
 
+// A relay's message keeps its class and is counted as forwarded too (v9.1).
+TEST(ChannelMuxTest, AForwardedMessageKeepsItsClassAndIsCountedAsForwarded) {
+  auto link_result = test::AmpTestLink::Create();
+  ASSERT_TRUE(static_cast<bool>(link_result));
+  auto& link = **link_result;
+  auto media = link.initiator.mux.OpenOutbound("/test/call-media/1.0.0", TestRealtimePolicy());
+  ASSERT_TRUE(static_cast<bool>(media));
+  ASSERT_TRUE(static_cast<bool>(
+      link.initiator.mux.SendData(*media, std::vector<uint8_t>{'a'}, TrafficClass::Audio, TrafficOrigin::Forwarded)));
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*media, std::vector<uint8_t>{'b'}, TrafficClass::Audio)));
+  const TrafficStats stats = link.initiator.mux.Counters().Snapshot();
+  EXPECT_EQ(stats.Of(TrafficClass::Audio).frames, 2u);
+  EXPECT_EQ(stats.Of(TrafficClass::Audio).forwarded_frames, 1u);
+  EXPECT_EQ(stats.Of(TrafficClass::Forwarded).frames, 0u) << "its class, not the catch-all";
+}
+
 // A full send queue's refusals are counted by class.
 TEST(ChannelMuxTest, RefusalsOfAFullQueueAreCounted) {
   auto link_result = test::AmpTestLink::Create();

@@ -219,6 +219,12 @@ struct PeerLinkConfig {
    * uplink_bytes_per_s limits.
    */
   bool congestion_control = true;
+  /**
+   * The share of the uplink's rate (0–1) what this side relays for others may take while the uplink is limited
+   * (pp-specs traffic-classes TC008, v9.1): relayed frames keep their class and go after this side's own of their
+   * tier. 1 (the default): no bound. A user's device sets a bounded share; a relaying node its service's.
+   */
+  double forwarded_share = 1.0;
 };
 
 /**

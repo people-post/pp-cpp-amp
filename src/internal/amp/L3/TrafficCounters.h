@@ -17,7 +17,8 @@ namespace pp::amp {
 class TrafficCounters {
 public:
   /** A frame handed to the link after waiting `delay_ms` in the queue (0 and `waited` false: it went at once). */
-  void NoteSent(TrafficClass cls, size_t bytes, int64_t delay_ms, bool waited, int64_t now_ms);
+  void NoteSent(TrafficClass cls, size_t bytes, int64_t delay_ms, bool waited, int64_t now_ms,
+                TrafficOrigin origin = TrafficOrigin::Own);
   void NoteRefused(TrafficClass cls);
   void NoteDeadlineDrops(TrafficClass cls, uint64_t frames);
   TrafficStats Snapshot() const;
@@ -30,6 +31,8 @@ private:
     std::atomic<uint64_t> refused{0};
     std::atomic<uint64_t> deadline_drops{0};
     std::atomic<int64_t> last_sent_ms{-1};
+    std::atomic<uint64_t> forwarded_frames{0};
+    std::atomic<uint64_t> forwarded_bytes{0};
     std::array<std::atomic<uint64_t>, kTrafficDelayBucketCount> delay_buckets{};
   };
   std::array<Class, kTrafficClassCount> classes_{};

@@ -41,13 +41,25 @@ void UplinkPacer::Refill(const int64_t now_ms) {
     return;
   }
   if (now_ms > refilled_ms_) {
-    tokens_ = std::min(BurstBytes(rate_),
-                       tokens_ + static_cast<double>(rate_) * static_cast<double>(now_ms - refilled_ms_) / 1000.0);
+    const double elapsed_s = static_cast<double>(now_ms - refilled_ms_) / 1000.0;
+    tokens_ = std::min(BurstBytes(rate_), tokens_ + static_cast<double>(rate_) * elapsed_s);
+    if (ForwardedBounded()) {
+      const double fwd_rate = static_cast<double>(rate_) * forwarded_share_;
+      forwarded_tokens_ =
+          std::min(BurstBytes(static_cast<uint64_t>(fwd_rate)), forwarded_tokens_ + fwd_rate * elapsed_s);
+    }
     refilled_ms_ = now_ms;
   }
 }
 
-bool UplinkPacer::MaySendNow(const int64_t now_ms, const TrafficTier tier) {
+void UplinkPacer::SetForwardedShare(const double share, const int64_t now_ms) {
+  Refill(now_ms);
+  forwarded_share_ = std::clamp(share, 0.0, 1.0);
+  forwarded_tokens_ =
+      ForwardedBounded() ? BurstBytes(static_cast<uint64_t>(static_cast<double>(rate_) * forwarded_share_)) : 0;
+}
+
+bool UplinkPacer::MaySendNow(const int64_t now_ms, const TrafficTier tier, const bool forwarded) {
   if (leftover_held_ && tier == TrafficTier::Leftover) {
     return false;
   }
@@ -55,12 +67,15 @@ bool UplinkPacer::MaySendNow(const int64_t now_ms, const TrafficTier tier) {
     return true; // only tier 3 is ever held without a rate, and its frames never jump ahead of the waiting ones
   }
   Refill(now_ms);
-  return waiters_.empty() && tokens_ > 0;
+  return waiters_.empty() && tokens_ > 0 && (!forwarded || !ForwardedBounded() || forwarded_tokens_ > 0);
 }
 
-void UplinkPacer::Charge(const size_t bytes) {
+void UplinkPacer::Charge(const size_t bytes, const bool forwarded) {
   if (rate_ > 0) {
     tokens_ -= static_cast<double>(bytes); // may go below zero by one frame: a frame is never split
+  }
+  if (forwarded && ForwardedBounded()) {
+    forwarded_tokens_ -= static_cast<double>(bytes);
   }
 }
 
@@ -88,22 +103,33 @@ void UplinkPacer::Forget(PacedSender* sender) {
 size_t UplinkPacer::Release(const int64_t now_ms) {
   Refill(now_ms);
   only_leftover_waiting_ = false;
+  only_forwarded_waiting_ = false;
   size_t sent = 0;
   while (!waiters_.empty() && (rate_ == 0 || tokens_ > 0)) {
     // Each waiting link's head; one with nothing that may go (its window full, or drained) stops waiting: it waits
-    // again when it has.
+    // again when it has. Frames relayed for others go only while the forwarding share has room; a link with only
+    // those keeps waiting (it is looked at again as the share refills).
+    const bool forwarded_ok = !ForwardedBounded() || forwarded_tokens_ > 0;
     std::vector<PacedSender*> still;
+    std::vector<PacedSender*> candidates;
     std::vector<SendScheduler::Head> heads;
     for (size_t k = 0; k < waiters_.size(); ++k) {
       PacedSender* sender = waiters_[(next_ + k) % waiters_.size()]; // round-robin order from the last one served
-      if (const auto head = sender->PacedHead(now_ms)) {
+      if (const auto head = sender->PacedHead(now_ms, forwarded_ok)) {
         still.push_back(sender);
+        candidates.push_back(sender);
         heads.push_back(*head);
+      } else if (!forwarded_ok && sender->PacedHead(now_ms, true)) {
+        still.push_back(sender); // only forwarded frames, the share spent: still waiting
       }
     }
     waiters_ = std::move(still);
     next_ = 0;
     if (waiters_.empty()) {
+      break;
+    }
+    if (candidates.empty()) {
+      only_forwarded_waiting_ = true;
       break;
     }
     if (leftover_held_ && std::all_of(heads.begin(), heads.end(),
@@ -116,18 +142,23 @@ size_t UplinkPacer::Release(const int64_t now_ms) {
     for (size_t i = 1; i < heads.size(); ++i) {
       const auto& h = heads[i];
       const auto& b = heads[best];
-      if (h.tier < b.tier || (h.tier == b.tier && h.tier == TrafficTier::Immediate && h.due_ms < b.due_ms)) {
+      // The best tier; at a tier, this side's own before what it relays; then (tier 1) the earliest due.
+      if (h.tier < b.tier || (h.tier == b.tier && !h.forwarded && b.forwarded) ||
+          (h.tier == b.tier && h.forwarded == b.forwarded && h.tier == TrafficTier::Immediate && h.due_ms < b.due_ms)) {
         best = i;
       }
     }
-    const size_t bytes = waiters_[best]->PacedSend(now_ms);
+    bool forwarded = false;
+    PacedSender* chosen = candidates[best];
+    const size_t bytes = chosen->PacedSend(now_ms, forwarded_ok, forwarded);
+    const auto at = std::find(waiters_.begin(), waiters_.end(), chosen);
     if (bytes == 0) {
-      waiters_.erase(waiters_.begin() + static_cast<std::ptrdiff_t>(best));
+      waiters_.erase(at);
       continue;
     }
-    Charge(bytes);
+    Charge(bytes, forwarded);
     sent += bytes;
-    next_ = (best + 1) % waiters_.size();
+    next_ = (static_cast<size_t>(at - waiters_.begin()) + 1) % waiters_.size();
   }
   return sent;
 }
@@ -141,6 +172,18 @@ std::optional<int64_t> UplinkPacer::NextDueMs(const int64_t now_ms) const {
   }
   if (rate_ == 0) {
     return now_ms;
+  }
+  if (only_forwarded_waiting_ && ForwardedBounded()) {
+    // When the forwarding share has room again.
+    const double fwd_rate = static_cast<double>(rate_) * forwarded_share_;
+    if (fwd_rate <= 0) {
+      return now_ms + kHeldLookAgainMs;
+    }
+    const double fwd =
+        forwarded_tokens_ + fwd_rate * static_cast<double>(std::max<int64_t>(0, now_ms - refilled_ms_)) / 1000.0;
+    if (fwd <= 0) {
+      return now_ms + std::max<int64_t>(1, static_cast<int64_t>(std::ceil((-fwd + 1.0) * 1000.0 / fwd_rate)));
+    }
   }
   const double tokens = std::min(
       BurstBytes(rate_),

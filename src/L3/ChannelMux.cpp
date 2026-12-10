@@ -256,33 +256,35 @@ Roe<void> ChannelMux::SendWire(const uint32_t channel_id, const adp::QosClass qo
                                const std::optional<TrafficClass> message_cls) {
   const bool lossy = qos != adp::QosClass::Reliable;
   const TrafficClass cls = lossy ? message_cls.value_or(TrafficClassOf(channel_id)) : TrafficClassOf(channel_id);
+  const TrafficOrigin origin = sending_origin_;
+  const bool forwarded = origin == TrafficOrigin::Forwarded;
   const int64_t now = NowMs();
   if (lossy) {
     if (!UplinkLimited()) {
       FlushQueued(); // what waited under a limit since lifted goes first, in order
-      counters_->NoteSent(cls, wire.size(), 0, false, now);
+      counters_->NoteSent(cls, wire.size(), 0, false, now, origin);
       return Transport(qos, wire);
     }
     // At once while the uplink has room and none of this channel's frames waits (they keep their order); else it waits
     // for the uplink, and goes only while its deadline holds.
-    if (!scheduler_.Waiting(channel_id) && uplink_->MaySendNow(now, TrafficPreset(cls).tier)) {
-      uplink_->Charge(wire.size());
-      counters_->NoteSent(cls, wire.size(), 0, false, now);
+    if (!scheduler_.Waiting(channel_id) && uplink_->MaySendNow(now, TrafficPreset(cls).tier, forwarded)) {
+      uplink_->Charge(wire.size(), forwarded);
+      counters_->NoteSent(cls, wire.size(), 0, false, now, origin);
       return Transport(qos, wire);
     }
-    scheduler_.Push(channel_id, cls, std::move(wire), now, /*lossy=*/true);
+    scheduler_.Push(channel_id, cls, std::move(wire), now, /*lossy=*/true, forwarded);
     uplink_->Wait(this);
     return Roe<void>();
   }
   FlushQueued();
   // FlushQueued sent all it could: with window left, nothing else waits (caps never hold the link idle).
   if (!scheduler_.Waiting(channel_id) && HasReliableCredit() &&
-      (!uplink_ || uplink_->MaySendNow(now, TrafficPreset(cls).tier))) {
+      (!uplink_ || uplink_->MaySendNow(now, TrafficPreset(cls).tier, forwarded))) {
     scheduler_.Charge(channel_id, cls, wire.size(), now);
     if (uplink_) {
-      uplink_->Charge(wire.size());
+      uplink_->Charge(wire.size(), forwarded);
     }
-    counters_->NoteSent(cls, wire.size(), 0, false, now);
+    counters_->NoteSent(cls, wire.size(), 0, false, now, origin);
     return Transport(qos, wire);
   }
   // Window full, the uplink spent, or this channel already waiting: hold it, in order.
@@ -290,7 +292,7 @@ Roe<void> ChannelMux::SendWire(const uint32_t channel_id, const adp::QosClass qo
     counters_->NoteRefused(cls);
     return Error("amp mux: send queue full");
   }
-  scheduler_.Push(channel_id, cls, std::move(wire), now);
+  scheduler_.Push(channel_id, cls, std::move(wire), now, /*lossy=*/false, forwarded);
   if (UplinkLimited()) {
     uplink_->Wait(this);
   }
@@ -313,7 +315,8 @@ void ChannelMux::FlushQueued() {
     if (!taken) {
       break;
     }
-    counters_->NoteSent(taken->cls, taken->wire.size(), std::max<int64_t>(0, now - taken->queued_ms), true, now);
+    counters_->NoteSent(taken->cls, taken->wire.size(), std::max<int64_t>(0, now - taken->queued_ms), true, now,
+                        taken->forwarded ? TrafficOrigin::Forwarded : TrafficOrigin::Own);
     // A transport failure here has no caller to report to; the link layer
     // handles a dead connection, and the peer's reassembly times out.
     (void)Transport(taken->lossy ? adp::QosClass::BestEffort : adp::QosClass::Reliable, taken->wire);
@@ -321,20 +324,22 @@ void ChannelMux::FlushQueued() {
   CountDrops();
 }
 
-std::optional<SendScheduler::Head> ChannelMux::PacedHead(const int64_t now_ms) {
-  auto head = scheduler_.Peek(now_ms, HasReliableCredit());
+std::optional<SendScheduler::Head> ChannelMux::PacedHead(const int64_t now_ms, const bool forwarded_ok) {
+  auto head = scheduler_.Peek(now_ms, HasReliableCredit(), forwarded_ok);
   CountDrops();
   return head;
 }
 
-size_t ChannelMux::PacedSend(const int64_t now_ms) {
-  auto taken = scheduler_.Take(now_ms, HasReliableCredit());
+size_t ChannelMux::PacedSend(const int64_t now_ms, const bool forwarded_ok, bool& forwarded) {
+  auto taken = scheduler_.Take(now_ms, HasReliableCredit(), forwarded_ok);
   CountDrops();
   if (!taken) {
     return 0;
   }
+  forwarded = taken->forwarded;
   const size_t bytes = taken->wire.size();
-  counters_->NoteSent(taken->cls, bytes, std::max<int64_t>(0, now_ms - taken->queued_ms), true, now_ms);
+  counters_->NoteSent(taken->cls, bytes, std::max<int64_t>(0, now_ms - taken->queued_ms), true, now_ms,
+                      taken->forwarded ? TrafficOrigin::Forwarded : TrafficOrigin::Own);
   (void)Transport(taken->lossy ? adp::QosClass::BestEffort : adp::QosClass::Reliable, taken->wire);
   return bytes;
 }
@@ -897,8 +902,26 @@ void ChannelMux::AdvanceTxSeq(const uint32_t channel_id) {
   }
 }
 
+namespace {
+
+/** The origin of the message being sent, for its frames (ChannelMux::sending_origin_); the one before, after. */
+class OriginScope {
+public:
+  OriginScope(TrafficOrigin& slot, const TrafficOrigin origin) : slot_(slot), before_(slot) { slot_ = origin; }
+  ~OriginScope() { slot_ = before_; }
+  OriginScope(const OriginScope&) = delete;
+  OriginScope& operator=(const OriginScope&) = delete;
+
+private:
+  TrafficOrigin& slot_;
+  TrafficOrigin before_;
+};
+
+} // namespace
+
 Roe<void> ChannelMux::SendData(const uint32_t channel_id, const std::span<const uint8_t> payload,
-                               const std::optional<TrafficClass> cls) {
+                               const std::optional<TrafficClass> cls, const TrafficOrigin origin) {
+  const OriginScope scope(sending_origin_, origin);
   auto* channel = ChannelById(channel_id);
   if (!channel || channel->state != ChannelState::Open) {
     return Error("amp mux: send on closed channel");
@@ -907,7 +930,7 @@ Roe<void> ChannelMux::SendData(const uint32_t channel_id, const std::span<const 
     return Error("amp mux: payload too large");
   }
   if (payload.size() > max_frame_bytes_ - kChannelHeaderBytes || !transport_) {
-    return SendData(channel_id, std::vector<uint8_t>(payload.begin(), payload.end()), cls); // fragments
+    return SendData(channel_id, std::vector<uint8_t>(payload.begin(), payload.end()), cls, origin); // fragments
   }
   ChannelHeader header;
   header.frame_type = ChannelFrameType::Data;
@@ -923,7 +946,8 @@ Roe<void> ChannelMux::SendData(const uint32_t channel_id, const std::span<const 
 }
 
 Roe<void> ChannelMux::SendData(const uint32_t channel_id, std::vector<uint8_t> payload,
-                               const std::optional<TrafficClass> cls) {
+                               const std::optional<TrafficClass> cls, const TrafficOrigin origin) {
+  const OriginScope scope(sending_origin_, origin);
   auto* channel = ChannelById(channel_id);
   if (!channel || channel->state != ChannelState::Open) {
     return Error("amp mux: send on closed channel");

@@ -57,7 +57,7 @@ void SendScheduler::Deactivate(const uint32_t id, const TrafficTier tier) {
 }
 
 void SendScheduler::Push(const uint32_t stream, const TrafficClass cls, std::vector<uint8_t> wire, const int64_t now_ms,
-                         const bool lossy) {
+                         const bool lossy, const bool forwarded) {
   Stream& s = StreamFor(stream, cls);
   s.lossy = lossy;
   if (s.items.empty()) {
@@ -66,7 +66,7 @@ void SendScheduler::Push(const uint32_t stream, const TrafficClass cls, std::vec
   }
   bytes_ += wire.size();
   ++frames_;
-  s.items.push_back(Item{std::move(wire), now_ms});
+  s.items.push_back(Item{std::move(wire), now_ms, forwarded});
 }
 
 bool SendScheduler::Waiting(const uint32_t stream) const {
@@ -154,7 +154,7 @@ SendScheduler::Taken SendScheduler::TakeFrom(const uint32_t id, Stream& s) {
     s.tokens -= static_cast<double>(item.wire.size());
   }
   s.served += item.wire.size();
-  Taken taken{id, s.cls, std::move(item.wire), item.queued_ms, s.lossy};
+  Taken taken{id, s.cls, std::move(item.wire), item.queued_ms, s.lossy, item.forwarded};
   if (s.items.empty()) {
     s.deficit = 0;
     Deactivate(id, s.attrs.tier);
@@ -240,11 +240,13 @@ std::array<uint64_t, kTrafficClassCount> SendScheduler::DrainDropped() {
   return std::exchange(dropped_, {});
 }
 
-std::optional<SendScheduler::Head> SendScheduler::Peek(const int64_t now_ms, const bool credit) {
+std::optional<SendScheduler::Head> SendScheduler::Peek(const int64_t now_ms, const bool credit,
+                                                       const bool forwarded_ok) {
   if (frames_ == 0) {
     return std::nullopt;
   }
   credit_ = credit;
+  forwarded_ok_ = forwarded_ok;
   DropExpired(now_ms);
   // Within caps first, then anything that may go (caps are work-conserving).
   for (const bool within_cap : {true, false}) {
@@ -258,7 +260,7 @@ std::optional<SendScheduler::Head> SendScheduler::Peek(const int64_t now_ms, con
         const Item& head = s.items.front();
         const int64_t due = head.queued_ms + s.attrs.deadline_ms;
         if (!best || due < best->due_ms || (due == best->due_ms && head.queued_ms < best->queued_ms)) {
-          best = Head{s.attrs.tier, due, head.queued_ms};
+          best = Head{s.attrs.tier, due, head.queued_ms, head.forwarded};
         }
       }
       if (best) {
@@ -269,11 +271,13 @@ std::optional<SendScheduler::Head> SendScheduler::Peek(const int64_t now_ms, con
   return std::nullopt;
 }
 
-std::optional<SendScheduler::Taken> SendScheduler::Take(const int64_t now_ms, const bool credit) {
+std::optional<SendScheduler::Taken> SendScheduler::Take(const int64_t now_ms, const bool credit,
+                                                        const bool forwarded_ok) {
   if (frames_ == 0) {
     return std::nullopt;
   }
   credit_ = credit;
+  forwarded_ok_ = forwarded_ok;
   DropExpired(now_ms);
   if (frames_ == 0) {
     return std::nullopt;

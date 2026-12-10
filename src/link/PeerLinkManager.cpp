@@ -63,6 +63,7 @@ PeerLinkManager::PeerLinkManager(adp::Endpoint& endpoint, MshIdentity local_iden
       book_(std::move(config)),
       strand_mu_(owned_mu_) {
   uplink_.SetRate(book_.Config().uplink_bytes_per_s, endpoint_.GetClock().NowMs());
+  uplink_.SetForwardedShare(book_.Config().forwarded_share, endpoint_.GetClock().NowMs());
   ApplyConfigToEndpoint();
   InstallAcceptHandler();
 }
@@ -75,6 +76,7 @@ PeerLinkManager::PeerLinkManager(adp::Endpoint& endpoint, MshIdentity local_iden
       book_(std::move(config)),
       strand_mu_(strand_mu) {
   uplink_.SetRate(book_.Config().uplink_bytes_per_s, endpoint_.GetClock().NowMs());
+  uplink_.SetForwardedShare(book_.Config().forwarded_share, endpoint_.GetClock().NowMs());
   ApplyConfigToEndpoint();
   InstallAcceptHandler();
 }
