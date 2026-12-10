@@ -23,7 +23,7 @@ struct ParsedAdpMultiaddr {
 /**
  * Parse `/ip4|ip6|dns|dns4|dns6/<host>/udp/<port>/adp/<wire>/p2p/<PeerId>`. `<wire>` must be our wire version: an
  * address of another one, or one that says none (`/adp/1.0.0/`, from before addresses said it), is refused, so every
- * caller skips it as it skips an unparsable one (N032). A hostname is checked as a DNS name (labels of letters,
+ * caller skips it as it skips an unparsable one. A hostname is checked as a DNS name (labels of letters,
  * digits and hyphens, at most 253 characters), not resolved.
  */
 Roe<ParsedAdpMultiaddr> ParseAdpMultiaddr(std::string_view multiaddr);

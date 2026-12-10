@@ -82,7 +82,7 @@ ChannelFrame Control(const ChannelFrameType type, const uint32_t channel_id) {
   return frame;
 }
 
-// Release compatibility T9: OPEN, OpenAck, CLOSE and RESET read the fields they know and ignore what a later release
+// Release compatibility: OPEN, OpenAck, CLOSE and RESET read the fields they know and ignore what a later release
 // appends (before, the frame was refused and dropped silently: the opener waited out its deadline).
 TEST(ChannelWireTest, ControlFramesIgnoreTrailingBytes) {
   const std::vector<uint8_t> later = {0xA1, 0xB2, 0xC3};

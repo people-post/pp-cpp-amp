@@ -2,7 +2,7 @@
 #include "amp/link/AmpGuest.h"
 #include "amp/link/AmpRuntime.h"
 #include "amp/link/RuntimeAccess.h"
-#include "support/mesh_test_harness.h"
+#include "support/amp_test_harness.h"
 
 #include <gtest/gtest.h>
 #include <sodium.h>
@@ -26,14 +26,14 @@ using pp::amp::LinkSnapshotEx;
 using pp::amp::PeerLinkPhase;
 using pp::amp::TransportClass;
 
-std::unique_ptr<AmpMeshHarness> Harness() {
+std::unique_ptr<AmpTestHarness> Harness() {
   EXPECT_GE(sodium_init(), 0);
-  auto created = AmpMeshHarness::Create();
+  auto created = AmpTestHarness::Create();
   EXPECT_TRUE(created.isOk());
   return std::move(created.value());
 }
 
-void Turns(AmpMeshHarness& h, const int n = 10, const int64_t ms = 20) {
+void Turns(AmpTestHarness& h, const int n = 10, const int64_t ms = 20) {
   for (int i = 0; i < n; ++i) {
     (void)h.runtime_a->Drive();
     (void)h.runtime_b->Drive();
@@ -41,7 +41,7 @@ void Turns(AmpMeshHarness& h, const int n = 10, const int64_t ms = 20) {
   }
 }
 
-bool Associate(AmpMeshHarness& h) {
+bool Associate(AmpTestHarness& h) {
   bool done = false;
   bool ok = false;
   h.runtime_a->EnsureAssociation("b", [&](pp::amp::LinkRoe r) {

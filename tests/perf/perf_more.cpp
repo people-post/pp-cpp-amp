@@ -14,7 +14,7 @@
 #include "perf_report.h"
 #include "perf_stack.h"
 #include "support/amp_integration_harness.h"
-#include "support/mesh_harness_support.h"
+#include "support/amp_harness_support.h"
 
 #include <algorithm>
 #include <chrono>
@@ -283,7 +283,7 @@ bool RunOsUdp(const int warmup, const int iters) {
 }
 
 bool RunE1(const int warmup, const int iters) {
-  std::printf("\n== E1 Paced ledger-sized bulk (512 KiB, harness) ==\n");
+  std::printf("\n== E1 Paced 512 KiB bulk (harness) ==\n");
   constexpr size_t kTotal = 512 * 1024;
   constexpr size_t kChunk = 900; // single DATA frames — WindowFull retries at SendData level
   const int case_warmup = std::min(warmup, 1);
@@ -298,7 +298,7 @@ bool RunE1(const int warmup, const int iters) {
       return false;
     }
     auto& h = **created;
-    const auto ch = h.OpenChannel(HarnessSide::A, "b", "/pp-ledger/rpc/1.0.0", pp::amp::BulkChannelPolicy());
+    const auto ch = h.OpenChannel(HarnessSide::A, "b", "/test/bulk/1.0.0", pp::amp::BulkChannelPolicy());
     if (!ch) {
       std::fprintf(stderr, "E1 OpenChannel failed\n");
       return false;
@@ -549,7 +549,7 @@ bool RunD1Multi(const int warmup, const int drive_iters) {
     if (!hub_peer) {
       return false;
     }
-    auto cfg = amp_test::AmpMeshTestLinkConfig();
+    auto cfg = amp_test::AmpTestLinkConfig();
     cfg.max_links = 48;
     auto hub_stack = pp::amp::perf::MakePerfStack(hub_io, clock, hub_id, *hub_peer, cfg);
     if (!hub_stack) {
@@ -836,7 +836,7 @@ bool RunD2(const int warmup, const int iters) {
     if (!hub_peer) {
       return false;
     }
-    auto cfg = amp_test::AmpMeshTestLinkConfig();
+    auto cfg = amp_test::AmpTestLinkConfig();
     cfg.max_links = 48;
     auto hub_stack = pp::amp::perf::MakePerfStack(hub_io, clock, hub_id, *hub_peer, cfg);
     if (!hub_stack) {

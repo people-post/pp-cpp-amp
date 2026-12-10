@@ -135,7 +135,7 @@ Roe<void> DialBook::RegisterEndpoint(const DialKey& peer_key, const std::string&
     existing->dial_index = 0;
     SyncActiveFromIndex(*existing);
   }
-  // Fresh dial target must not stay blocked by a prior miss on a stale address (B14).
+  // Fresh dial target must not stay blocked by a prior miss on a stale address.
   if (prev_preferred != multiaddr) {
     ClearBackoff(peer_key);
   }

@@ -14,20 +14,20 @@
 namespace pp::amp {
 
 /**
- * The driver's thread (AmpDriver; from pp-cpp-mesh's EndpointPumpThread, CR031 step 3e): the AmpRuntime::Drive loop —
+ * The driver's thread (AmpDriver; from a host's pump thread, step 3e): the AmpRuntime::Drive loop —
  * the runtime's only driver: `on_thread_start` claims it (AmpRuntime::ClaimDriver), `on_thread_exit` releases it.
  *
  * A tick that says more is waiting (its drain used the whole budget) is followed by the next at once; only an idle
  * one waits. A fixed wait after every tick capped what a node could take in — the kernel dropped the rest of a busy
- * socket's datagrams while the pump slept (pp-dude stress lab, 2026-11-06). An idle pump waits until the tick's
+ * socket's datagrams while the pump slept (a stress lab, 2026-11-06). An idle pump waits until the tick's
  * next deadline (Turn::next_due — timers, resends, the walks; at most `max_wait`), a datagram (SetIdleWait: the
  * socket's readiness) or a Wake (work another thread put on the lane). It waited 5 ms at a time before: an idle
- * phone woke 200 times a second for nothing (pp-browser #596).
+ * phone woke 200 times a second for nothing.
  *
  * It never spins: a wait that ended early followed by a tick that neither read nor worked was woken for nothing;
  * after kSpuriousLimit of those in a row the pump waits plainly (no socket poll, Wake still ends it; at least
  * kGuardMinWait) for kGuardSpan, then polls again. Before, a socket that polled "ready" for ever with nothing to read
- * held a phone's core at 100 % (#596).
+ * held a phone's core at 100 %.
  */
 class DriverThread {
 public:

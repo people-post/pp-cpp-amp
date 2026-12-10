@@ -1,6 +1,6 @@
 #include "amp/link/LinkStatsView.h"
 #include "amp/link/RuntimeAccess.h"
-#include "support/mesh_test_harness.h"
+#include "support/amp_test_harness.h"
 
 #include <gtest/gtest.h>
 #include <sodium.h>
@@ -10,7 +10,7 @@
 #include <memory>
 #include <thread>
 
-// Each link's connection stats as the lane publishes them (pp-browser #816, step 5b): a call's counters and hop health
+// Each link's connection stats as the lane publishes them: a call's counters and hop health
 // are read after every task of its owner, with no io lock.
 
 namespace amp_test {
@@ -19,14 +19,14 @@ namespace {
 using pp::amp::kDefaultHousekeepingInterval;
 using pp::amp::LinkHandle;
 
-std::unique_ptr<AmpMeshHarness> Harness() {
+std::unique_ptr<AmpTestHarness> Harness() {
   EXPECT_GE(sodium_init(), 0);
-  auto created = AmpMeshHarness::Create();
+  auto created = AmpTestHarness::Create();
   EXPECT_TRUE(created.isOk());
   return std::move(created.value());
 }
 
-void Walks(AmpMeshHarness& h, const int walks = 3) {
+void Walks(AmpTestHarness& h, const int walks = 3) {
   for (int i = 0; i < walks; ++i) {
     for (int round = 0; round < 20; ++round) {
       const auto a = h.runtime_a->Drive();
@@ -39,7 +39,7 @@ void Walks(AmpMeshHarness& h, const int walks = 3) {
   }
 }
 
-bool Associate(AmpMeshHarness& h) {
+bool Associate(AmpTestHarness& h) {
   if (!h.runtime_a->RegisterEndpoint("b", h.ma_b)) {
     return false;
   }

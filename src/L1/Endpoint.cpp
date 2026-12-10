@@ -209,7 +209,7 @@ size_t Endpoint::Pump(const size_t budget) {
       });
   if (!received) {
     // Not "nothing ready" (that is a count of 0): the socket failed. Dropped here, a socket the OS killed kept
-    // failing every round unnoticed (pp-browser #596).
+    // failing every round unnoticed.
     rx_errors_.fetch_add(1, std::memory_order_relaxed);
     if (receive_error_observer_) {
       receive_error_observer_(received.error());

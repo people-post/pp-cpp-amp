@@ -224,7 +224,7 @@ std::vector<uint8_t> WithHelloVersion(std::vector<uint8_t> wire, const uint8_t v
   return wire;
 }
 
-// Release compatibility U4 / U5: a ServerHello of another MSH version fails the initiator at once as a version
+// Release compatibility: a ServerHello of another MSH version fails the initiator at once as a version
 // mismatch (its own code, the peer's version kept), not as a generic handshake failure.
 TEST(MshAdpHandshakeTest, AServerHelloOfAnotherVersionFailsAsUnsupportedVersion) {
   Pump pump;
@@ -266,7 +266,7 @@ TEST(MshAdpHandshakeTest, AClientHelloOfAnotherVersionFailsTheResponderAsUnsuppo
   EXPECT_EQ(server.RemoteHelloVersion(), std::optional<uint8_t>(0));
 }
 
-// Release compatibility T9: an MSH message type this release does not know fails the handshake at once, with a
+// Release compatibility: an MSH message type this release does not know fails the handshake at once, with a
 // code, instead of being ignored until the handshake times out.
 TEST(MshAdpHandshakeTest, AnUnknownMessageTypeFailsTheHandshakeAtOnce) {
   for (const auto role : {MshAdpHandshake::Role::Initiator, MshAdpHandshake::Role::Responder}) {

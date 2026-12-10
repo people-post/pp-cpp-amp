@@ -1,6 +1,6 @@
 #include "amp/link/IoLaneMutex.h"
 #include "amp/link/NamedTask.h"
-#include "support/mesh_test_harness.h"
+#include "support/amp_test_harness.h"
 
 #include <gtest/gtest.h>
 #include <sodium.h>
@@ -12,7 +12,7 @@
 #include <string>
 #include <thread>
 
-// The two rules that keep the io lane safe (pp-browser #816), as hooks a host can turn on: a lock probe that tells the
+// The two rules that keep the io lane safe, as hooks a host can turn on: a lock probe that tells the
 // host when a thread takes the io lock where the host forbids it, and a report of any drive turn that ran long.
 
 namespace amp_test {
@@ -22,9 +22,9 @@ using pp::amp::AmpRuntime;
 using pp::amp::IoLaneMutex;
 using std::chrono::milliseconds;
 
-std::unique_ptr<AmpMeshHarness> Harness() {
+std::unique_ptr<AmpTestHarness> Harness() {
   EXPECT_GE(sodium_init(), 0);
-  auto created = AmpMeshHarness::Create();
+  auto created = AmpTestHarness::Create();
   EXPECT_TRUE(created.isOk());
   return std::move(created.value());
 }

@@ -1,7 +1,7 @@
 #include "amp/link/AdpMultiaddr.h"
 #include "amp/link/DialBook.h"
 #include "amp/link/LinkStateView.h"
-#include "support/mesh_test_harness.h"
+#include "support/amp_test_harness.h"
 
 #include <gtest/gtest.h>
 #include <sodium.h>
@@ -13,8 +13,8 @@
 #include <thread>
 #include <vector>
 
-// The link plane's state as the lane publishes it (AmpRuntime::PublishLinkState): read on any thread with no io lock
-// (pp-browser #816), the same answers a direct read gives, and a listener told only when something changed.
+// The link plane's state as the lane publishes it (AmpRuntime::PublishLinkState): read on any thread with no io lock,
+// the same answers a direct read gives, and a listener told only when something changed.
 
 namespace amp_test {
 namespace {
@@ -26,15 +26,15 @@ using pp::amp::LinkStateView;
 using pp::amp::PeerLinkPhase;
 using std::chrono::milliseconds;
 
-std::unique_ptr<AmpMeshHarness> Harness() {
+std::unique_ptr<AmpTestHarness> Harness() {
   EXPECT_GE(sodium_init(), 0);
-  auto created = AmpMeshHarness::Create();
+  auto created = AmpTestHarness::Create();
   EXPECT_TRUE(created.isOk());
   return std::move(created.value());
 }
 
 /** Both sides through a few walks: each a housekeeping interval apart on the Amp clock. */
-void Walks(AmpMeshHarness& h, const int walks = 3) {
+void Walks(AmpTestHarness& h, const int walks = 3) {
   for (int i = 0; i < walks; ++i) {
     for (int round = 0; round < 20; ++round) {
       const DriveResult a = h.runtime_a->Drive();
@@ -47,7 +47,7 @@ void Walks(AmpMeshHarness& h, const int walks = 3) {
   }
 }
 
-bool Associate(AmpMeshHarness& h) {
+bool Associate(AmpTestHarness& h) {
   if (!h.runtime_a->RegisterEndpoint("b", h.ma_b)) {
     return false;
   }

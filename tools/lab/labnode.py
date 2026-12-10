@@ -1,8 +1,8 @@
-"""Drive a lab node (pp-amp-lab-node, pp-mesh-lab-node, …): one JSON object per line in and out. A lab subclasses it
+"""Drive a lab node (pp-amp-lab-node, a host's lab node, …): one JSON object per line in and out. A lab subclasses it
 with its own commands.
 
 The lab's scenarios start nodes (in network namespaces, through `prefix`), send them commands and assert on what they
-answer. Each node's stderr (the mesh's log) goes to `log_path` for when a scenario fails.
+answer. Each node's stderr (its log) goes to `log_path` for when a scenario fails.
 """
 
 import json

@@ -199,7 +199,7 @@ bool Connection::AcceptSkew(uint32_t ts, int64_t now_ms) const {
 }
 
 void Connection::MaybeLearnPath(const IpEndpoint& from) {
-  // Unspecified address (0.0.0.0 / ::) is never dialable regardless of port (A4 / B3).
+  // Unspecified address (0.0.0.0 / ::) is never dialable regardless of port.
   const size_t n = peer_.family == IpEndpoint::Family::V4 ? 4 : 16;
   bool unspecified = true;
   for (size_t i = 0; i < n; ++i) {

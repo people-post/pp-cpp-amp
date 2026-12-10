@@ -1,7 +1,7 @@
 #include "amp/L3/ChannelPolicy.h"
 #include "amp/link/AmpGuest.h"
 #include "amp/link/AmpRuntime.h"
-#include "support/mesh_test_harness.h"
+#include "support/amp_test_harness.h"
 
 #include <gtest/gtest.h>
 #include <sodium.h>
@@ -42,14 +42,14 @@ static_assert(!kDrives<AmpGuest> && !kRefuses<AmpGuest> && !kAdvertises<AmpGuest
                   !kAdmits<AmpGuest>,
               "a guest has none of the host's controls");
 
-std::unique_ptr<AmpMeshHarness> Harness() {
+std::unique_ptr<AmpTestHarness> Harness() {
   EXPECT_GE(sodium_init(), 0);
-  auto created = AmpMeshHarness::Create();
+  auto created = AmpTestHarness::Create();
   EXPECT_TRUE(created.isOk());
   return std::move(created.value());
 }
 
-void RunUntil(AmpMeshHarness& h, const std::function<bool()>& done, const int64_t budget_ms = 20000) {
+void RunUntil(AmpTestHarness& h, const std::function<bool()>& done, const int64_t budget_ms = 20000) {
   for (int64_t t = 0; t < budget_ms && !done(); t += 10) {
     h.runtime_a->Drive();
     h.runtime_b->Drive();

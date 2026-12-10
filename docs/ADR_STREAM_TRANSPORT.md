@@ -9,7 +9,7 @@
 Amp links run on ADP over UDP. Some networks block UDP outright (many corporate,
 hotel, campus and some mobile networks); some allow only HTTPS on 443, and some
 only through an HTTP proxy or with TLS inspection. A peer on such a network cannot
-reach the mesh at all today.
+reach Amp's other nodes at all today.
 
 **Goal: getting through those networks.** Not security — MSH already authenticates
 peers and encrypts with ML-KEM / ML-DSA and AEAD — and not hiding from a censor
@@ -103,7 +103,7 @@ TLS is a wrapper for middleboxes only:
 - **Never trusted for identity.** The client accepts any certificate — MSH
   authenticates the peer inside. A TLS-inspecting proxy that substitutes its own
   certificate therefore does not weaken anything.
-- TLS library: BoringSSL (pp-dude already vendors it) or the platform stack,
+- TLS library: BoringSSL (a host may already vendor it) or the platform stack,
   behind a small interface so Amp keeps `pp-cpp-common` + `pp-cpp-crypto` as its
   only required dependencies; the stream transport builds without TLS.
 
@@ -167,7 +167,7 @@ Nodes listen on both UDP and TCP 443; only the dialer decides.
 `PeerLinkManager` dial / accept / presence / drop reasons, link events with
 `path=stream`, multiaddr) ~2–3 weeks with tests; TLS ~1 week; WebSocket ~1 week.
 
-**Product (pp-dude, ~1 week):** `MeshHost` opens a TCP listener; nodes advertise
+**Host (~1 week):** the host opens a TCP listener; nodes advertise
 stream multiaddrs (listen-address ranking, address disclosure); fallback policy
 wiring; metrics labels. L4 protocols and UI unchanged.
 
@@ -177,7 +177,7 @@ wiring; metrics labels. L4 protocols and UI unchanged.
 
 1. Where a Bluetooth link ranks against ADP and TCP stream links (§4), and whether
    calls may use one.
-2. Whether mesh's own address records (directory, DHT, address disclosure) skip forms
+2. Whether a host's own address records (directory, DHT, address disclosure) skip forms
    they cannot parse as amp does, or refuse the whole record — decides whether
    advertising stream / Bluetooth addresses needs a coordinated release.
 3. Multiaddr tokens: `amp/1.0.0` for streams vs reusing `adp/1.0.0`; `/wss` vs `/tls/ws`.

@@ -26,7 +26,7 @@ inline constexpr uint8_t kWireVersion = 2;
 /** The MSH handshake's version this build speaks (the session layer above ADP; a host reports it beside kWireVersion). */
 inline constexpr uint8_t kMshWireVersion = 1;
 /**
- * Version negotiation (N032): the first-byte high nibble reserved for it in every wire version, never a wire version.
+ * Version negotiation: the first-byte high nibble reserved for it in every wire version, never a wire version.
  * A node that receives a datagram of a version it does not speak answers with
  *   [0xF0][the first kVersionNegotiationEchoBytes of that datagram, zero padded][count u8][versions u8...]
  * so the dialer stops at once instead of timing out. Fixed across all wire versions: a dialer of any version finds its
@@ -162,9 +162,9 @@ enum class PacketType : uint8_t {
 inline constexpr uint8_t kMaxPacketType = static_cast<uint8_t>(PacketType::PlainReliable);
 
 /**
- * Why an association was closed: the first byte of a Close packet's payload (release compatibility U4). A v6.0.0
- * node sends its Close with no payload and ignores the payload of a Close it receives, so a reason is additive in
- * both directions: an empty payload reads as Unspecified. Fields after the reason byte append (readers ignore bytes
+ * Why an association was closed: the first byte of a Close packet's payload (STACK.md § Release compatibility). A
+ * v6.0.0 node sends its Close with no payload and ignores the payload of a Close it receives, so a reason is additive
+ * in both directions: an empty payload reads as Unspecified. Fields after the reason byte append (readers ignore bytes
  * past the ones they know), and a reason byte this release does not know reads as a refusal without a reason.
  */
 enum class CloseReason : uint8_t {

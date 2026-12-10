@@ -10,8 +10,8 @@ class AmpRuntime;
 class DriverThread;
 
 /**
- * A AmpRuntime's one driver, as a thread (docs/HOST_API.md, "One driver"; CR031 step 3e — pp-cpp-mesh's pump thread,
- * moved down so every host, a mesh or pp-ledger's standalone node, drives Amp the same way).
+ * A AmpRuntime's one driver, as a thread (docs/HOST_API.md, "One driver"; step 3e — a host's pump thread, moved down
+ * so every host, an app or a standalone node, drives Amp the same way).
  *
  * Start claims the runtime (ClaimDriver) on the driver's thread and drives it there until Stop. A turn that drained a
  * full budget is followed by the next at once; an idle driver waits on the socket until the runtime's next deadline

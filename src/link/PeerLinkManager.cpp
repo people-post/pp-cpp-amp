@@ -104,25 +104,25 @@ PeerLinkManager::~PeerLinkManager() {
 }
 
 void PeerLinkManager::SetLocalListenMultiaddrs(std::vector<std::string> multiaddrs) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(strand_mu_);
   local_listen_multiaddrs_ = std::move(multiaddrs);
 }
 
 void PeerLinkManager::SetAdvertisedProtocols(std::vector<std::string> protocols) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(strand_mu_);
   advertised_protocols_ = std::move(protocols);
 }
 
 void PeerLinkManager::SetCapabilityHandler(CapabilityHandler handler) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(strand_mu_);
   capability_handler_ = std::move(handler);
 }
 
 void PeerLinkManager::SetAdvertisedNodeInfo(std::string node_version, std::vector<std::string> features) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(strand_mu_);
   advertised_node_version_ = std::move(node_version);
   advertised_features_ = std::move(features);
@@ -159,7 +159,7 @@ CapabilityPayload PeerLinkManager::LocalCapability() const {
 }
 
 void PeerLinkManager::SetListenAddrDisclosure(ListenAddrDisclosure disclosure) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(strand_mu_);
   listen_addr_disclosure_ = std::move(disclosure);
 }
@@ -298,7 +298,7 @@ const PeerLink* PeerLinkManager::ResolveConnectedLink(const std::string& peer_ke
       return occupant;
     }
     // Relayed under the key: a direct link to the same peer that has since come up (a punch, a dial) takes new
-    // traffic (pp-cpp-mesh's lab, L4). One rule for every open, bind and read by key (v8; the port's since v7.5).
+    // traffic (a host's lab). One rule for every open, bind and read by key (v8; the port's since v7.5).
     const PeerLink* direct = nullptr;
     table_.ForEach([&](const PeerLink& link) {
       if (!direct && link.Phase() == PeerLinkPhase::Connected && !link.IsCarrierBacked() &&
@@ -395,7 +395,7 @@ void PeerLinkManager::DropLinkNow(PeerLink& live, const LinkDropReason reason) {
     conn->OnPathChange({});
   }
   // Tell the peer to evict too — silent local-only drop left the far side holding a zombie
-  // inbound that rejected redial as "ESTABLISH rejected (duplicate)" (LAN B21).
+  // inbound that rejected redial as "ESTABLISH rejected (duplicate)" (on a LAN).
   // Clear OnMessage before Close/erase so Endpoint/Pump cannot UAF into a dying PeerLink
   // (Windows SEH 0xc0000005 in punch blackhole / dial-timeout teardown).
   if (!link->IsCarrierBacked()) {
@@ -559,7 +559,7 @@ bool PeerLinkManager::OnLinkEstablished(PeerLink& link) {
   ApplyPendingKeepaliveTier(link);
   WatchPathChanges(link);
   EmitLinkEvent(MakeLinkEvent(LinkEvent::Kind::Connected, link));
-  // Nested carrier links skip ch0 — product reachability already established via outer mesh.
+  // Nested carrier links skip ch0 — reachability is already established over the outer link.
   if (!link.IsCarrierBacked()) {
     StartCapabilityExchange(link);
   }
@@ -609,7 +609,7 @@ bool PeerLinkManager::AdoptInboundOrDropDuplicate(PeerLink& candidate) {
     if (!candidate.IsOutbound()) {
       for (const auto& [alias, rec] : book_.Endpoints()) {
         // Skip BurstDial leftovers: an aborted punch's amp:burst:* record once named a relay
-        // carrier link (pp-dude dogfood 2026-09-24 16:17).
+        // carrier link (dogfooding, 2026-09-24).
         if (rec.peer_id == remote && !IsEphemeralDialKey(alias) && !table_.ContainsDialKey(alias)) {
           BindDialAlias(candidate.Id(), alias);
           return true;
@@ -1061,7 +1061,7 @@ void PeerLinkManager::OpenChannel(const std::string& peer_key, const std::string
                                   ChannelCb on_complete) {
   std::lock_guard lock(strand_mu_);
   // Any Connected link to the peer carries the channel, by Amp's one rule for a key (ResolveConnectedLink: a direct
-  // link over a relayed one); only with none up do we dial (#235).
+  // link over a relayed one); only with none up do we dial.
   if (auto* live = ResolveConnectedLink(peer_key)) {
     OpenChannelOnLink(*live, protocol_id, std::move(policy), std::move(on_complete));
     return;
@@ -1087,14 +1087,14 @@ void PeerLinkManager::OpenChannel(const std::string& peer_key, const std::string
 }
 
 void PeerLinkManager::SetProtocolHandler(const std::string& protocol_id, ProtocolHandler handler) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(strand_mu_);
   protocol_handlers_[protocol_id] = std::move(handler);
   table_.ForEach([&](PeerLink& link) { ApplyProtocolHandlers(link); });
 }
 
 void PeerLinkManager::SetRefuseUnhandledOpens(const bool refuse) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(strand_mu_);
   refuse_unhandled_opens_ = refuse;
   table_.ForEach([&](PeerLink& link) {
@@ -1105,7 +1105,7 @@ void PeerLinkManager::SetRefuseUnhandledOpens(const bool refuse) {
 }
 
 void PeerLinkManager::RemoveProtocolHandler(const std::string& protocol_id) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(strand_mu_);
   protocol_handlers_.erase(protocol_id);
   table_.ForEach([&](PeerLink& link) {
@@ -1161,7 +1161,7 @@ void PeerLinkManager::FinishDial(const std::string& peer_key, const LinkHandle h
       last_error_[peer_key] = result.error();
       book_.ForgetResolution(peer_key); // a hostname's address may be stale: resolve it again
       const LinkDropReason reason = suppress_backoff ? LinkDropReason::DialAborted : DropReasonFor(result.error());
-      // B15/B28: try the next DialBook candidate before arming long backoff / failing waiters.
+      // Try the next DialBook candidate before arming long backoff / failing waiters.
       // Defer DropLink + redial to Tick — destroying the PeerLink inside its handshake cb segfaults.
       if (!suppress_backoff && book_.AdvanceDialCandidate(peer_key)) {
         ScheduleDropLink(handle, reason);
@@ -1288,7 +1288,7 @@ bool PeerLinkManager::EvictIdleInboundLocked() {
 }
 
 size_t PeerLinkManager::CloseAllLinks() {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(strand_mu_);
   std::vector<LinkHandle> nested;
   std::vector<LinkHandle> adp;
@@ -1428,7 +1428,7 @@ void PeerLinkManager::OnInboundConnection(std::shared_ptr<adp::Connection> conne
   // of cheap forged-source connection attempts must not fill the whole table before any of them
   // authenticates, starving outbound dials and already-Connected links of a slot.
   // The inbound links still handshaking, from the short list of those started (a walk over every link here, per
-  // new connection, was a busy node's largest cost: pp-dude STRESS_LAB, 2026-11-07).
+  // new connection, was a busy node's largest cost: a stress lab, 2026-11-07).
   std::erase_if(pending_inbound_, [this](const LinkHandle handle) {
     const PeerLink* link = table_.FindLive(handle);
     return !link || link->Phase() != PeerLinkPhase::Handshaking;
@@ -1537,7 +1537,7 @@ void PeerLinkManager::OnCapabilityData(const std::string& peer_key, std::vector<
   }
   auto decoded = CapabilityCodec::Decode(payload);
   if (!decoded) {
-    // Most likely a later release's offer (U6): note what it was, and still answer with ours, so the peer learns
+    // Most likely a later release's offer: note what it was, and still answer with ours, so the peer learns
     // what this side runs (before, neither side learned anything).
     if (!link->RemoteCapability()) {
       link->NoteUnreadableCapability(
@@ -1633,7 +1633,7 @@ void PeerLinkManager::ApplyPendingKeepaliveTier(PeerLink& link) {
 void PeerLinkManager::UpdateCarriedKeepaliveTiersLocked() {
   // Nested links send no keepalives: the link whose mux carries one keeps the cadence it wants (a chat peer
   // reached through a relay stays warm, a call's path through it hot). Without it the relay link fell to the
-  // cold window once the call's media stopped and took the carrier with it (pp-browser #577).
+  // cold window once the call's media stopped and took the carrier with it.
   std::unordered_map<const ChannelMux*, KeepaliveTier> carried;
   table_.ForEach([&](PeerLink& link) {
     if (!link.IsCarrierBacked() || link.Phase() != PeerLinkPhase::Connected || !link.Carrier()) {
@@ -1728,7 +1728,7 @@ int64_t PeerLinkManager::HandshakeBudgetMsLocked(const PeerLink& link) const {
   const bool heard = conn && conn->LastAuthRxMs() > 0;
   // A nested handshake is not one of the record's address candidates: it keeps the full budget even when the
   // peer's record has untried addresses (its key is the peer's id, so book_.Find hits). On two long legs through
-  // a relay the short budget ran out before the first answer (a US <-> China call, pp-browser #502).
+  // a relay the short budget ran out before the first answer (a US <-> China call).
   if (const auto* rec = book_.Find(link.PeerKey());
       !link.IsCarrierBacked() && !heard && rec && rec->dial_index + 1 < rec->candidates.size() && dial_attempt_ms > 0) {
     budget = std::min(budget, dial_attempt_ms);
@@ -1773,7 +1773,7 @@ void PeerLinkManager::SweepLinksLocked(const int64_t now) {
   // A dialer whose handshake found no route fails now (a send queued in a corked round, Endpoint::FlushSends,
   // reports it on the connection): otherwise the walk below evicted the handshaking link without finishing its dial,
   // its slot leaked and its waiters were never told — after a few network changes every dial was "too many
-  // concurrent dials" (pp-dude app lab group_call_on_the_road, 2026-11-11). Before corking the send failed in
+  // concurrent dials" (an app lab: a group call on the road, 2026-11-11). Before corking the send failed in
   // the handshake's own call.
   std::vector<LinkHandle> unreachable;
   table_.ForEach([&](PeerLink& link) {
@@ -1789,7 +1789,7 @@ void PeerLinkManager::SweepLinksLocked(const int64_t now) {
       link->FailUnreachable(); // → establish_cb → FinishDial
     }
   }
-  // A dialer whose peer speaks another wire version fails now too (its version negotiation reply, N032).
+  // A dialer whose peer speaks another wire version fails now too (its version negotiation reply).
   std::vector<std::pair<LinkHandle, std::vector<uint8_t>>> mismatched;
   table_.ForEach([&](PeerLink& link) {
     const auto phase = link.Phase();
@@ -1860,13 +1860,13 @@ void PeerLinkManager::SweepLinksLocked(const int64_t now) {
     }
     // Closed, or silent past its liveness window. Warm/hot links are no longer exempt: their
     // keepalives request an echo and widen the window to 5/2 × cadence, so silence past it
-    // means the peer / path is dead (B25 + dead-peer detection, docs/KEEPALIVE.md).
+    // means the peer / path is dead (dead-peer detection, docs/KEEPALIVE.md).
     if (conn && link.Phase() == PeerLinkPhase::Connected && (conn->IsClosed() || !conn->LooksAlive(now))) {
       evict.emplace_back(link.Handle(),
                          conn->IsClosed() ? LinkDropReason::ConnectionClosed : LinkDropReason::ConnectionDead);
     } else if (conn && conn->PeerUnreachable()) {
       // The OS said there is no route to this peer (host / network unreachable or down): drop now
-      // rather than after the liveness window (#215 B39 a). A redial picks the next path.
+      // rather than after the liveness window. A redial picks the next path.
       evict.emplace_back(link.Handle(), LinkDropReason::TransportFailed);
     }
   });
@@ -2016,7 +2016,7 @@ void PeerLinkManager::TickChannelOpenWaitersLocked(const int64_t now) {
 }
 
 void PeerLinkManager::EnableNestedCarrierAccept(const bool enable, std::string protocol_id) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(strand_mu_);
   if (!nested_carrier_protocol_id_.empty()) {
     RemoveProtocolHandler(nested_carrier_protocol_id_);
@@ -2156,7 +2156,7 @@ void PeerLinkManager::HandleInboundCarrierChannel(PeerLink& via_link, const uint
 }
 
 void PeerLinkManager::SetInboundAdmission(std::function<bool()> admit) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(strand_mu_);
   inbound_admission_ = std::move(admit);
 }
@@ -2275,7 +2275,7 @@ void PeerLinkManager::SetCompletionPoster(CompletionPoster poster) {
 }
 
 PeerConnectedListenerId PeerLinkManager::AddPeerConnectedListener(PeerConnectedListener listener) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(strand_mu_);
   const auto id = next_peer_connected_listener_id_.fetch_add(1, std::memory_order_relaxed);
   if (listener) {
@@ -2285,7 +2285,7 @@ PeerConnectedListenerId PeerLinkManager::AddPeerConnectedListener(PeerConnectedL
 }
 
 void PeerLinkManager::RemovePeerConnectedListener(const PeerConnectedListenerId id) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(strand_mu_);
   peer_connected_listeners_.erase(id);
 }
@@ -2317,7 +2317,7 @@ void PeerLinkManager::PostCompletion(std::function<void()> fn) {
 }
 
 LinkEventListenerId PeerLinkManager::AddLinkEventListener(LinkEventListener listener) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(strand_mu_);
   const auto id = next_link_event_listener_id_.fetch_add(1, std::memory_order_relaxed);
   if (listener) {
@@ -2327,7 +2327,7 @@ LinkEventListenerId PeerLinkManager::AddLinkEventListener(LinkEventListener list
 }
 
 void PeerLinkManager::RemoveLinkEventListener(const LinkEventListenerId id) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(strand_mu_);
   link_event_listeners_.erase(id);
 }
@@ -2418,7 +2418,7 @@ bool PeerLinkManager::HasBurstDialFor(const std::string& peer_id) const {
 }
 
 void PeerLinkManager::CloseWithReason(adp::Connection& conn, const PeerLink& link, const LinkDropReason reason) {
-  // The reason rides the Close's payload (U4); a v6.0.0 peer ignores it and reads a plain Close.
+  // The reason rides the Close's payload; a v6.0.0 peer ignores it and reads a plain Close.
   switch (reason) {
     case LinkDropReason::LocalShutdown:
       conn.Close(adp::CloseReason::Shutdown);
@@ -2671,7 +2671,7 @@ std::shared_ptr<ChannelSession> PeerLinkManager::BindChannel(const DialKey& peer
                                                              ChannelPolicy policy,
                                                              ChannelSession::FrameHandler on_frame,
                                                              ChannelSession::ClosedCallback on_closed) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(strand_mu_);
   auto* link = ResolveConnectedLink(peer_key);
   if (!link || !link->Mux()) {
@@ -2687,7 +2687,7 @@ std::shared_ptr<ChannelSession> PeerLinkManager::BindChannelOnLink(LinkHandle li
                                                                    ChannelPolicy policy,
                                                                    ChannelSession::FrameHandler on_frame,
                                                                    ChannelSession::ClosedCallback on_closed) {
-  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane (#816 step 5)
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(strand_mu_);
   auto* link = table_.FindLive(link_handle);
   if (!link || link->Phase() != PeerLinkPhase::Connected || !link->Mux()) {

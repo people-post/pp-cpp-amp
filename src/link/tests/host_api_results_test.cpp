@@ -3,7 +3,7 @@
 #include "amp/link/AdpMultiaddr.h"
 #include "amp/link/CodedFailure.h"
 #include "amp/link/AmpRuntime.h"
-#include "support/mesh_test_harness.h"
+#include "support/amp_test_harness.h"
 
 #include <gtest/gtest.h>
 #include <sodium.h>
@@ -44,15 +44,15 @@ static_assert(std::is_same_v<pp::amp::CodedRoe<int, SampleErr>, pp::CodedRoe<int
 constexpr const char* kServed = "/test/host-results/served/1";
 constexpr const char* kUnserved = "/test/host-results/unserved/1";
 
-std::unique_ptr<AmpMeshHarness> Harness() {
+std::unique_ptr<AmpTestHarness> Harness() {
   EXPECT_GE(sodium_init(), 0);
-  auto created = AmpMeshHarness::Create();
+  auto created = AmpTestHarness::Create();
   EXPECT_TRUE(created.isOk());
   return std::move(created.value());
 }
 
 /** Drive both runtimes, moving the virtual clock 10 ms a round, until `done` or `budget_ms` of virtual time. */
-void RunUntil(AmpMeshHarness& h, const std::function<bool()>& done, const int64_t budget_ms = 9000) {
+void RunUntil(AmpTestHarness& h, const std::function<bool()>& done, const int64_t budget_ms = 9000) {
   for (int64_t t = 0; t < budget_ms && !done(); t += 10) {
     h.runtime_a->Drive();
     h.runtime_b->Drive();
@@ -60,7 +60,7 @@ void RunUntil(AmpMeshHarness& h, const std::function<bool()>& done, const int64_
   }
 }
 
-void Connect(AmpMeshHarness& h) {
+void Connect(AmpTestHarness& h) {
   ASSERT_TRUE(h.runtime_a->RegisterEndpoint("b", h.ma_b));
   auto ok = std::make_shared<std::optional<bool>>(); // a late answer lands here, never in a returned frame
   h.runtime_a->EnsureAssociation("b", [ok](LinkRoe r) { *ok = static_cast<bool>(r); });
@@ -69,7 +69,7 @@ void Connect(AmpMeshHarness& h) {
 }
 
 /** A opens `protocol` on B and returns the channel's id (the open is sent; whether B takes it is AwaitChannelOpen's). */
-uint32_t Open(AmpMeshHarness& h, const std::string& protocol) {
+uint32_t Open(AmpTestHarness& h, const std::string& protocol) {
   auto channel = std::make_shared<std::optional<uint32_t>>();
   h.runtime_a->OpenChannel("b", protocol, ControlJsonChannelPolicy(), [channel](ChannelRoe r) {
     if (r) {
@@ -82,12 +82,12 @@ uint32_t Open(AmpMeshHarness& h, const std::string& protocol) {
 }
 
 /** B serves kServed (and refuses what it does not serve). */
-void Serve(AmpMeshHarness& h) {
+void Serve(AmpTestHarness& h) {
   h.runtime_b->SetRefuseUnhandledOpens(true);
   h.runtime_b->SetProtocolHandler(kServed, [](LinkHandle, const std::string&, uint32_t) {});
 }
 
-std::optional<ChannelOpenRoe> Await(AmpMeshHarness& h, const std::function<void(pp::amp::ChannelOpenCb)>& start) {
+std::optional<ChannelOpenRoe> Await(AmpTestHarness& h, const std::function<void(pp::amp::ChannelOpenCb)>& start) {
   auto result = std::make_shared<std::optional<ChannelOpenRoe>>();
   start([result](ChannelOpenRoe r) { *result = std::move(r); });
   RunUntil(h, [&] { return result->has_value(); });

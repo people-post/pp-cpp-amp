@@ -2,7 +2,7 @@
 # Run a lab: tools/lab/run.sh <path to the lab node> [--repeat N] [scenario ...] (all scenarios when none named).
 # Needs Docker. The node runs inside the container, so the image uses this machine's distribution (LAB_BASE_IMAGE to
 # choose another). Logs and summary.json: LAB_OUT (default ./lab-out). LAB_LIB: where netlab.py and labnode.py are
-# (default: beside this script — pp-cpp-mesh's lab points it at Amp's, which it fetches anyway).
+# (default: beside this script — a host's lab points it at Amp's, which it fetches anyway).
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 lib="$(realpath "${LAB_LIB:-${here}}")"

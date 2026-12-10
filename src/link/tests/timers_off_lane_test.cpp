@@ -1,4 +1,4 @@
-#include "support/mesh_test_harness.h"
+#include "support/amp_test_harness.h"
 
 #include <gtest/gtest.h>
 #include <sodium.h>
@@ -10,7 +10,7 @@
 #include <thread>
 #include <vector>
 
-// Arming a timer never waits for a drive turn off the lane (pp-browser #816, step 5c): it is armed by the next turn,
+// Arming a timer never waits for a drive turn off the lane: it is armed by the next turn,
 // as a post is. Cancelling still takes the io lock: once CancelTimer returns, the timer never fires.
 
 namespace amp_test {
@@ -19,9 +19,9 @@ namespace {
 using pp::amp::AmpRuntime;
 using std::chrono::milliseconds;
 
-std::unique_ptr<AmpMeshHarness> Harness() {
+std::unique_ptr<AmpTestHarness> Harness() {
   EXPECT_GE(sodium_init(), 0);
-  auto created = AmpMeshHarness::Create();
+  auto created = AmpTestHarness::Create();
   EXPECT_TRUE(created.isOk());
   return std::move(created.value());
 }

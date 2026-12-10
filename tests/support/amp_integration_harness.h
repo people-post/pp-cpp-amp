@@ -10,8 +10,8 @@
 #include "amp/link/AmpAdpCarrier.h"
 #include "crypto/MlDsa.h"
 #include "amp/link/AdpMultiaddr.h"
-#include "support/mesh_harness_support.h"
-#include "support/mesh_test_harness.h"
+#include "support/amp_harness_support.h"
+#include "support/amp_test_harness.h"
 
 #include <algorithm>
 #include <functional>
@@ -24,7 +24,7 @@ namespace amp_test {
 enum class HarnessSide { A, B };
 
 /** Helpers for AMP L1–L3 integration tests (Track A). */
-struct AmpIntegrationHarness : AmpMeshHarness {
+struct AmpIntegrationHarness : AmpTestHarness {
   pp::amp::PeerLinkManager& Mgr(const HarnessSide side) { return side == HarnessSide::A ? mgr_a() : mgr_b(); }
 
   pp::adp::Endpoint& Ep(const HarnessSide side) { return side == HarnessSide::A ? *ep_a : *ep_b; }

@@ -31,8 +31,7 @@ struct PortChannel {
 
 /**
  * A port's policies, one per channel class (v7.7): control and media of one protocol id, told apart by the class each
- * open carries (pp-dude CR031 step 8). Each class at most once; the first is the default an open without a class
- * takes.
+ * open carries. Each class at most once; the first is the default an open without a class takes.
  */
 using PortPolicies = std::vector<ChannelPolicy>;
 
@@ -78,9 +77,9 @@ struct PortHandlers {
 };
 
 /**
- * A protocol on a link: Amp's half of the protocol port (docs/HOST_API.md § Step 3e; pp-dude CR031). Serve a protocol
- * id, open it on a peer's link, warm a peer — built only from AmpRuntime's supported surface. The mesh's port is the
- * same shape for a protocol to a peer (it reaches the peer, then opens through this one).
+ * A protocol on a link: Amp's half of the protocol port (docs/HOST_API.md § Step 3e). Serve a protocol id, open it on a
+ * peer's link, warm a peer — built only from AmpRuntime's supported surface. A host's port may be the same shape for a
+ * protocol to a peer (it reaches the peer, then opens through this one).
  *
  * Made by AmpRuntime::Port. The runtime must outlive its ports. Callbacks run on the runtime's io lane; Open, Warm
  * and ClearWarm may be called from any thread; Serve and StopServing are setup and teardown (as SetProtocolHandler).

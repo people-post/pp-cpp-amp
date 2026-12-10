@@ -9,7 +9,7 @@
 namespace pp::amp {
 
 /**
- * For `PeerLinkConfig::peer_id_from_identity`: the mesh PeerId of an authenticated MSH identity key
+ * For `PeerLinkConfig::peer_id_from_identity`: the PeerId of an authenticated MSH identity key
  * (pp-cpp-crypto's `crypto::PeerIdFromMlDsaPublicKey`), or "" when it is not an ML-DSA-65 key (the link
  * then falls back to its key fingerprint).
  */

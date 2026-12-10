@@ -14,7 +14,7 @@
 #include "perf_report.h"
 #include "perf_stack.h"
 #include "support/amp_integration_harness.h"
-#include "support/mesh_harness_support.h"
+#include "support/amp_harness_support.h"
 
 #include "L3/tests/amp_test_link.h"
 
@@ -110,7 +110,7 @@ bool RunD3(const int warmup, const int iters) {
   std::printf("\n== D3 Keepalive hot budget (simulated 1 hour) ==\n");
   (void)warmup;
   (void)iters;
-  auto cfg = amp_test::AmpMeshTestLinkConfig();
+  auto cfg = amp_test::AmpTestLinkConfig();
   cfg.keepalive_hot_interval = std::chrono::milliseconds{20'000};
   cfg.keepalive_warm_interval = std::chrono::milliseconds{60'000};
   auto created = amp_test::MakeAmpIntegrationHarness(cfg);
@@ -119,8 +119,8 @@ bool RunD3(const int warmup, const int iters) {
     return false;
   }
   auto& h = **created;
-  // Keep both ends hot: cold idle DropLink sends ADP Close (B21); B25 then evicts a
-  // hot/warm link whose Connection is already closed — keepalives would stop after ~1 slot.
+  // Keep both ends hot: cold idle DropLink sends ADP Close, and a hot/warm link whose Connection is already closed is
+  // evicted at once — keepalives would stop after ~1 slot.
   h.mgr_a().MarkHot("b");
   h.mgr_b().MarkHot("a");
   auto* link = h.mgr_a().FindLink("b");
@@ -415,7 +415,7 @@ bool RunOsUdpAmp(const int warmup, const int iters) {
       std::fprintf(stderr, "OsUdpAmp peer id failed\n");
       return false;
     }
-    auto cfg = amp_test::AmpMeshTestLinkConfig();
+    auto cfg = amp_test::AmpTestLinkConfig();
     auto stack_a = pp::amp::perf::MakePerfStack(io_a, clock, alice, *peer_a, cfg);
     auto stack_b = pp::amp::perf::MakePerfStack(io_b, clock, bob, *peer_b, cfg);
     if (!stack_a || !stack_b) {

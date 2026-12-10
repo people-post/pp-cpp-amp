@@ -100,7 +100,7 @@ public:
   bool PeerUnreachable() const { return peer_unreachable_; }
   /** A send queued for later (Endpoint::FlushSends) found no route to the peer. */
   void MarkPeerUnreachable() { peer_unreachable_ = true; }
-  /** A dialer's peer answered with version negotiation: it speaks none of our wire version (N032). */
+  /** A dialer's peer answered with version negotiation: it speaks none of our wire version. */
   bool PeerVersionMismatch() const { return peer_version_mismatch_; }
   /** The wire versions that peer said it speaks (empty unless PeerVersionMismatch). */
   const std::vector<uint8_t>& PeerWireVersions() const { return peer_wire_versions_; }

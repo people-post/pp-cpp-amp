@@ -4,7 +4,7 @@ namespace pp::amp {
 
 bool DualDialElector::CandidateWins(const Facts& facts) {
   // A silent existing link lost its peer: a stale outbound link kept every redial of a restarted peer out until its
-  // liveness window ended (pp-dude app lab caller_restarts_mid_call, 2026-11-11).
+  // liveness window ended (an app lab: a caller restarting mid call, 2026-11-11).
   if (facts.existing_silent) {
     return true;
   }
@@ -23,7 +23,7 @@ bool DualDialElector::CandidateWins(const Facts& facts) {
     return false;
   }
   // Both inbound (or both outbound without keep-out): prefer the newer candidate so a redial
-  // after silent peer eviction can replace a stale inbound link (LAN B21 / field duplicate ESTABLISH).
+  // after silent peer eviction can replace a stale inbound link (on a LAN; a duplicate ESTABLISH in the field).
   return !facts.existing_outbound && !facts.candidate_outbound;
 }
 

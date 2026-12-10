@@ -7,7 +7,7 @@
 #include "amp/L2/SessionControl.h"
 #include "amp/L1/HmacBinder.h"
 #include "amp/L1/MemoryDatagramIo.h"
-#include "support/mesh_harness_support.h"
+#include "support/amp_harness_support.h"
 
 #include <gtest/gtest.h>
 #include <sodium.h>
@@ -573,7 +573,7 @@ TEST_F(AmpIntegrationTest, PathMigrateSurvivesLoss) {
 }
 
 TEST_F(AmpIntegrationTest, AdversarialDialTimeoutAdv04) {
-  pp::amp::PeerLinkConfig cfg = AmpMeshTestLinkConfig();
+  pp::amp::PeerLinkConfig cfg = AmpTestLinkConfig();
   cfg.dial_timeout = std::chrono::milliseconds(200);
   auto created = MakeAmpIntegrationHarness(cfg);
   ASSERT_TRUE(static_cast<bool>(created));
@@ -599,7 +599,7 @@ TEST_F(AmpIntegrationTest, AdversarialDialTimeoutAdv04) {
 }
 
 TEST_F(AmpIntegrationTest, AdversarialMaxLinksAdv02) {
-  pp::amp::PeerLinkConfig cfg = AmpMeshTestLinkConfig();
+  pp::amp::PeerLinkConfig cfg = AmpTestLinkConfig();
   cfg.max_links = 1;
   auto created = MakeAmpIntegrationHarness(cfg);
   ASSERT_TRUE(static_cast<bool>(created));
@@ -645,7 +645,7 @@ TEST_F(AmpIntegrationTest, AdversarialMaxLinksAdv02) {
 // Regression: a flood of half-open inbound associations (forged sources, never completing MSH)
 // must not fill the whole link table — max_pending_inbound reserves room for real dials/links.
 TEST_F(AmpIntegrationTest, AdversarialPendingInboundQuotaAdv10) {
-  pp::amp::PeerLinkConfig cfg = AmpMeshTestLinkConfig();
+  pp::amp::PeerLinkConfig cfg = AmpTestLinkConfig();
   cfg.max_links = 50;
   cfg.max_pending_inbound = 3;
   cfg.dial_timeout = std::chrono::milliseconds(200);
@@ -743,7 +743,7 @@ TEST_F(AmpIntegrationTest, AdversarialGarbageMshMidHandshakeAdv03) {
   EXPECT_TRUE(h.mgr_a().IsConnected("b"));
 }
 
-// N10, release compatibility T9 / U4: an MSH message of a type the responder does not know (here 0xFF) fails its
+// N10, release compatibility: an MSH message of a type the responder does not know (here 0xFF) fails its
 // handshake at once — "dial fail clean" — instead of being ignored until the dial timed out, and its Close tells the
 // dialer why (a handshake failure, not "its link table is full").
 TEST_F(AmpIntegrationTest, AnUnknownMshMessageTypeFailsTheDialCleanlyAdv03b) {
@@ -834,7 +834,7 @@ TEST_F(AmpIntegrationTest, AdversarialFragPartialBombAdv08) {
 
 /** A config with the budgets a test sets. */
 pp::amp::PeerLinkConfig BudgetedConfig(const std::function<void(pp::amp::PeerLinkBudgets&)>& set) {
-  auto config = AmpMeshTestLinkConfig();
+  auto config = AmpTestLinkConfig();
   set(config.budgets);
   return config;
 }
@@ -1140,8 +1140,8 @@ TEST_F(AmpIntegrationTest, OutboundWarmKeepaliveRefreshesAssociation) {
   ASSERT_TRUE(static_cast<bool>(created));
   auto& h = **created;
   ASSERT_TRUE(h.Associate());
-  // Both ends must be warm: cold idle DropLink now sends ADP Close (B21), and B25
-  // evicts a warm link whose Connection is already closed.
+  // Both ends must be warm: cold idle DropLink now sends ADP Close, and a warm link whose Connection is already closed
+  // is evicted at once.
   h.mgr_a().MarkWarm("b");
   h.mgr_b().MarkWarm("a");
   auto* outbound = h.mgr_a().FindLink("b");

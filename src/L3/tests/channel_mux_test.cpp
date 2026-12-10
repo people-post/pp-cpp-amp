@@ -153,7 +153,7 @@ TEST(ChannelMuxTest, OpenCarriesMaxMessageBytesForBlob) {
   link.responder.mux.SetDataHandler(*ch,
                                     [&](uint32_t, std::vector<uint8_t> payload) { received = std::move(payload); });
 
-  // Ledger-sized (512 KiB) and beyond the prior responder default (256 KiB).
+  // A large bulk payload (512 KiB) and beyond the prior responder default (256 KiB).
   std::vector<uint8_t> large(512 * 1024, 0xCD);
   ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*ch, large)));
   ASSERT_EQ(received.size(), large.size());
@@ -329,7 +329,7 @@ TEST(ChannelSessionTest, ReadOnceClosesAfterFirstFrame) {
 
 // A session's handlers often capture the session itself (a holder the handler reads). Once it
 // closes, by whatever route, it drops them — otherwise session -> handler -> session kept every
-// such session alive for the process's lifetime (pp-dude servers leaked one per request).
+// such session alive for the process's lifetime (a server leaked one per request).
 TEST(ChannelSessionTest, ClosedSessionDropsHandlersThatOwnIt) {
   enum class Route { LocalClose, CloseQuiet, LocalReset, PeerClose, PeerReset, ReadOnce };
   for (const Route route :
@@ -419,7 +419,7 @@ TEST(ChannelSessionTest, AMuxDestroyedWithItsOwnerEndsTheSessionsBoundToIt) {
 
 // A closed session forgets its mux: the mux notifies only open channels when its link drops, so a
 // pointer kept past close dangled, and destroying the session afterwards called into the freed
-// mux (pp-node crashed when a dial-back timer released a probe's session after the link dropped).
+// mux (a serving node crashed when a dial-back timer released a probe's session after the link dropped).
 TEST(ChannelSessionTest, ClosedSessionForgetsItsMuxAndOutlivesIt) {
   enum class Route { LocalClose, CloseQuiet, LocalReset, PeerClose, PeerReset };
   for (const Route route :
@@ -1214,7 +1214,7 @@ std::vector<uint8_t> UnknownTypeFrame(const uint32_t channel_id, const uint8_t t
           0xAB};
 }
 
-// Release compatibility T9: a frame type the reader does not know gets a RESET with a code (before: dropped
+// Release compatibility: a frame type the reader does not know gets a RESET with a code (before: dropped
 // silently, and a reliable channel stalled if the frame had taken a seq). Both ends' sessions learn why.
 TEST(ChannelMuxTest, AnUnknownFrameTypeIsAnsweredWithACodedReset) {
   auto link_result = test::AmpTestLink::Create();
@@ -1289,7 +1289,7 @@ TEST(ChannelMuxTest, AnUnknownFrameTypeOnChannelZeroIsDropped) {
   EXPECT_EQ(link.responder.mux.State(kCapabilityChannelId), ChannelState::Open);
 }
 
-// Release compatibility T9: the RESET code reaches the terminal reason. The default code keeps the reason every
+// Release compatibility: the RESET code reaches the terminal reason. The default code keeps the reason every
 // v6.0.0 reset gave ("peer_reset"), so products matching it see no change.
 TEST(ChannelMuxTest, TheResetCodeReachesTheTerminalReason) {
   auto link_result = test::AmpTestLink::Create();

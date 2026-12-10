@@ -22,11 +22,11 @@ namespace pp::amp {
 class AmpRuntime;
 
 /**
- * What a library hosted on another's Amp node uses (pp-dude capability-repos CR031, step 6; docs/HOST_API.md § The
- * guest view): ports, the lane (posts, timers, the executor), the Amp clock, dial registration, and counts and
- * snapshots to read. Not the node's: the driver, admission, advertising, listen addresses, the refuse-unhandled switch
- * or stopping — those stay with the host that runs the node. A library that runs its own node too (pp-ledger
- * standalone) does the host's part itself, then takes its own runtime's guest, so it has one way in either way.
+ * What a library hosted on another's Amp node uses (docs/HOST_API.md § The guest view): ports, the lane (posts,
+ * timers, the executor), the Amp clock, dial registration, and counts and snapshots to read. Not the node's: the
+ * driver, admission, advertising, listen addresses, the refuse-unhandled switch or stopping — those stay with the host
+ * that runs the node. A library that runs its own node too (standalone) does the host's part itself, then takes its
+ * own runtime's guest, so it has one way in either way.
  *
  * `AmpRuntime::Guest()` makes one; a value, cheap to copy, from any thread. The runtime must outlive it and every port
  * it made, as for `AmpRuntime::Port`: a host stops its guests before it stops the node.

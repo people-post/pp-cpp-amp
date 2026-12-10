@@ -84,16 +84,16 @@ public:
 
   void SetLocalListenMultiaddrs(std::vector<std::string> multiaddrs);
   void SetAdvertisedProtocols(std::vector<std::string> protocols);
-  /** What the capability offer tells each peer it runs (N032): the node's version and features; amp adds its wire. */
+  /** What the capability offer tells each peer it runs: the node's version and features; amp adds its wire. */
   void SetAdvertisedNodeInfo(std::string node_version, std::vector<std::string> features);
   /** A connected peer's capability offer, or nullopt (not connected, or its offer not arrived yet). */
   std::optional<CapabilityPayload> RemoteCapability(const std::string& peer_id) const;
   /**
-   * A connected peer's offer that did not decode (U6: most likely a newer release's), or nullopt. This side
+   * A connected peer's offer that did not decode (most likely a newer release's), or nullopt. This side
    * answered it with its own offer all the same; RemoteCapability stays nullopt for that peer.
    */
   std::optional<UnreadableCapabilityOffer> UnreadableCapability(const std::string& peer_id) const;
-  /** Test hook: what this side sends as a dialer's offer on channel 0 instead of its own (a later release's, U6). */
+  /** Test hook: what this side sends as a dialer's offer on channel 0 instead of its own (a later release's). */
   void SetCapabilityOfferBytesForTest(std::vector<uint8_t> raw) { capability_offer_bytes_for_test_ = std::move(raw); }
   void SetCapabilityHandler(CapabilityHandler handler);
   CapabilityPayload LocalCapability() const;
@@ -106,7 +106,7 @@ public:
 
   std::optional<std::string> PreferredMultiaddr(const std::string& peer_id) const;
   Roe<void> RegisterEndpoint(const std::string& peer_key, const std::string& multiaddr);
-  /** Best-first candidate list (B15/B28). Preferred = first entry. */
+  /** Best-first candidate list. Preferred = first entry. */
   Roe<void> RegisterEndpoints(const std::string& peer_key, const std::vector<std::string>& multiaddrs);
   /**
    * Forget a dial key registered for one job (probe, punch, bridge target): its endpoints and
@@ -286,7 +286,7 @@ public:
    * relayed (carrier-backed) while a direct (ADP) link to the same peer is up: then the direct one
    * (a channel open on the relayed link stays there; a new one goes direct). Else the best Connected
    * link to the key's peer (ADP, then carrier) — a dial in flight or backing off under the key does
-   * not hide a live link (#235). Null when nothing to that peer is Connected. OpenChannel,
+   * not hide a live link. Null when nothing to that peer is Connected. OpenChannel,
    * AwaitChannelOpen, BindChannel, ConnectedLinkFor, IsConnected, VerifyLink and GetLinkSnapshot
    * resolve through this; dial state (EnsureAssociation, DropLink, backoff) stays on the key's own link.
    */
@@ -306,7 +306,7 @@ public:
    * A gate on new inbound associations, asked before any handshake work (the MSH signature and its checks): when it
    * says no, the newcomer is refused at once (a Close its dialer takes as a refusal, like a TCP reset). A host whose
    * pump is saturated keeps its CPU for the links it has — parked phones' keepalives and renewals — instead of
-   * spending it on newcomers it would refuse anyway (pp-dude STRESS_LAB: clients that ignore "full"). Empty: every
+   * spending it on newcomers it would refuse anyway (a stress lab: clients that ignore "full"). Empty: every
    * newcomer goes on to the handshake. Any thread; the gate runs on the io lane.
    */
   void SetInboundAdmission(std::function<bool()> admit);
@@ -383,9 +383,9 @@ private:
   void OnCapabilityData(const std::string& peer_key, std::vector<uint8_t> payload);
   void OnCh0Data(const std::string& peer_key, std::vector<uint8_t> payload);
   void IngestRemoteCapabilityAddrs(PeerLink& link, const CapabilityPayload& remote);
-  /** The responder's one reply on channel 0: its own offer, whether or not the dialer's decoded (U6). */
+  /** The responder's one reply on channel 0: its own offer, whether or not the dialer's decoded. */
   void ReplyCapabilityOnce(PeerLink& link);
-  /** DropLinkNow's Close to the peer, carrying the reason the drop gives it (U4). */
+  /** DropLinkNow's Close to the peer, carrying the reason the drop gives it. */
   static void CloseWithReason(adp::Connection& conn, const PeerLink& link, LinkDropReason reason);
   /** Once per link, on an open channel 0 (the mux queues only one message while it opens). */
   void FinishDial(const std::string& peer_key, LinkHandle handle, LinkRoe result);

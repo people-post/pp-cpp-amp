@@ -31,7 +31,7 @@ class PeerLink;
 /**
  * Host ports PeerLink needs — owned by the consumer (PeerLink), installed by the
  * composition root (PeerLinkManager). Speaks link needs, not manager types.
- * Same idea as pp-dude COMPOSITION_VOCABULARY: lower peer must not `#include` higher.
+ * A lower peer must not `#include` a higher one.
  */
 struct PeerLinkHostPorts {
   /** Wall/clock for handshake start and mux timers. */
@@ -70,7 +70,7 @@ public:
     NotConnected,
     RekeyInFlight,
     Ch0NotOpen,
-    /** The peer answered with version negotiation: it speaks another wire version (N032). */
+    /** The peer answered with version negotiation: it speaks another wire version. */
     VersionMismatch,
     Generic,
   };
@@ -193,7 +193,7 @@ public:
   /**
    * Carrier-backed initiator: resend the last handshake message when no reply came (Tick). A carrier is BestEffort
    * and nothing below resends: one lost message used to end the handshake at its dial budget (two lossy long legs
-   * through a relay, pp-browser #502).
+   * through a relay).
    */
   void TickCarrierHandshake(int64_t now_ms);
   /** First resend of a carrier handshake message after this; each next one waits twice as long, up to the max. */
@@ -210,7 +210,7 @@ public:
   int64_t HandshakeStartedMs() const { return handshake_started_ms_; }
   void FailHandshakeTimeout();
   /**
-   * The peer closed the association during our handshake: it refused us, for the reason its Close gives (U4). No
+   * The peer closed the association during our handshake: it refused us, for the reason its Close gives. No
    * reason (a v6.0.0 peer) reads as before: refused, its link table most likely full (TransportFailed).
    */
   void FailRefused(const adp::ClosePayload& close = {});
@@ -220,7 +220,7 @@ public:
   void FailVersionMismatch(const std::vector<uint8_t>& versions);
   /** The peer speaks none of our MSH version (`versions` from its hello or its Close; `source` says which). */
   void FailMshVersionMismatch(std::vector<uint8_t> versions, const char* source);
-  /** The last version mismatch this link failed on (wire or MSH, with who must update — U5); unset otherwise. */
+  /** The last version mismatch this link failed on (wire or MSH, with who must update); unset otherwise. */
   const std::optional<VersionMismatchInfo>& LastVersionMismatch() const { return version_mismatch_; }
   void DemoteForScheduledDrop();
 
@@ -235,7 +235,7 @@ public:
     remote_capability_ = std::move(payload);
     unreadable_capability_.reset();
   }
-  /** The peer's offer did not decode (U6): what its first byte was and why. */
+  /** The peer's offer did not decode: what its first byte was and why. */
   void NoteUnreadableCapability(UnreadableCapabilityOffer offer) { unreadable_capability_ = std::move(offer); }
   const UnreadableCapabilityOffer* UnreadableCapability() const {
     return unreadable_capability_ ? &*unreadable_capability_ : nullptr;

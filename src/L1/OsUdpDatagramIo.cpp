@@ -162,7 +162,7 @@ bool UdpSegmentSupported(const int fd) {
 #if defined(__linux__)
   // A kernel before 4.18 sends a run as one datagram nobody can read: it takes the UDP_SEGMENT cmsg
   // without a word (ip_cmsg_send skips a level it does not know), so a failed send never told
-  // (pp-browser #597: Android, kernel 4.9). It refuses the option by name here (ENOPROTOOPT).
+  // (seen on Android, kernel 4.9). It refuses the option by name here (ENOPROTOOPT).
   int size = 0;
   socklen_t len = sizeof(size);
   return fd >= 0 && ::getsockopt(fd, SOL_UDP, UDP_SEGMENT, &size, &len) == 0;

@@ -1,6 +1,6 @@
 #include "amp/link/AmpDriver.h"
 #include "amp/link/AmpRuntime.h"
-#include "support/mesh_test_harness.h"
+#include "support/amp_test_harness.h"
 
 #include <gtest/gtest.h>
 #include <sodium.h>
@@ -10,16 +10,16 @@
 #include <memory>
 #include <thread>
 
-// AmpDriver (docs/HOST_API.md, "One driver"): a runtime's one driver as a thread, as pp-cpp-mesh's pump was.
+// AmpDriver (docs/HOST_API.md, "One driver"): a runtime's one driver as a thread, as a host's pump was.
 
 namespace amp_test {
 namespace {
 
 using namespace std::chrono_literals;
 
-std::unique_ptr<AmpMeshHarness> Harness() {
+std::unique_ptr<AmpTestHarness> Harness() {
   EXPECT_GE(sodium_init(), 0);
-  auto created = AmpMeshHarness::Create();
+  auto created = AmpTestHarness::Create();
   EXPECT_TRUE(created.isOk());
   return std::move(created.value());
 }

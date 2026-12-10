@@ -23,7 +23,7 @@ public:
   /** Told, before the lock is taken, when a thread takes it where ForbiddenHere said it must not (it may abort). */
   using ForbiddenReport = void (*)();
   /**
-   * Process-wide, any thread: every lock asks `forbidden` first and calls `report` when it says yes (pp-browser #816: a
+   * Process-wide, any thread: every lock asks `forbidden` first and calls `report` when it says yes (a
    * thread holding the UI's lock that waits for the io lane deadlocks against the lane posting to the UI). Null: none.
    */
   static void SetLockProbe(ForbiddenHere forbidden, ForbiddenReport report) {
@@ -38,7 +38,7 @@ public:
   };
   /**
    * Told, before the lock is taken, when a thread that drives no lane takes it outside a SetupScope: it waits for the
-   * lane's whole turn (pp-browser #816, step 5). Process-wide; null: none (the default).
+   * lane's whole turn. Process-wide; null: none (the default).
    */
   using OffLaneReport = void (*)(CallSite where);
   static void SetOffLaneReporter(OffLaneReport report) { off_lane_report_.store(report, std::memory_order_release); }

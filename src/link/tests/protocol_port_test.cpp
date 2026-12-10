@@ -5,7 +5,7 @@
 #include "amp/link/AmpRuntime.h"
 #include "amp/link/ProtocolPort.h"
 #include "amp/L3/ChannelSessionAccess.h"
-#include "support/mesh_test_harness.h"
+#include "support/amp_test_harness.h"
 
 #include <gtest/gtest.h>
 #include <sodium.h>
@@ -17,7 +17,7 @@
 #include <vector>
 
 // Amp's port (docs/HOST_API.md § Step 3e): a protocol on a link — serve it, open it, warm a peer — from AmpRuntime
-// alone. The mesh's port is the same shape for a protocol to a peer.
+// alone. A host's port may be the same shape for a protocol to a peer.
 
 namespace amp_test {
 namespace {
@@ -33,15 +33,15 @@ using pp::amp::ProtocolPort;
 
 constexpr const char* kEcho = "/test/port/echo/1";
 
-std::unique_ptr<AmpMeshHarness> Harness() {
+std::unique_ptr<AmpTestHarness> Harness() {
   EXPECT_GE(sodium_init(), 0);
-  auto created = AmpMeshHarness::Create();
+  auto created = AmpTestHarness::Create();
   EXPECT_TRUE(created.isOk());
   return std::move(created.value());
 }
 
 /** Drive A (and B unless `b_silent`), the virtual clock 10 ms a round, until `done` or `budget_ms`. */
-void RunUntil(AmpMeshHarness& h, const std::function<bool()>& done, const int64_t budget_ms = 20000,
+void RunUntil(AmpTestHarness& h, const std::function<bool()>& done, const int64_t budget_ms = 20000,
               const bool b_silent = false) {
   for (int64_t t = 0; t < budget_ms && !done(); t += 10) {
     h.runtime_a->Drive();
@@ -54,7 +54,7 @@ void RunUntil(AmpMeshHarness& h, const std::function<bool()>& done, const int64_
 
 /** B serves kEcho: each frame comes back. Keeps B's sessions alive in `held`. */
 std::shared_ptr<ProtocolPort> ServeEcho(
-    AmpMeshHarness& h, const std::shared_ptr<std::vector<std::shared_ptr<pp::amp::ChannelSession>>>& held) {
+    AmpTestHarness& h, const std::shared_ptr<std::vector<std::shared_ptr<pp::amp::ChannelSession>>>& held) {
   h.runtime_b->SetRefuseUnhandledOpens(true);
   auto port = h.runtime_b->Port(kEcho, ControlJsonChannelPolicy());
   EXPECT_TRUE(port->Serve([held](PortChannel ch) {
@@ -70,7 +70,7 @@ std::shared_ptr<ProtocolPort> ServeEcho(
   return port;
 }
 
-std::optional<PortOpenRoe> Open(AmpMeshHarness& h, ProtocolPort& port, const std::string& peer,
+std::optional<PortOpenRoe> Open(AmpTestHarness& h, ProtocolPort& port, const std::string& peer,
                                 const std::chrono::milliseconds within, pp::amp::PortHandlers handlers = {},
                                 const bool b_silent = false) {
   auto result = std::make_shared<std::optional<PortOpenRoe>>();
@@ -255,8 +255,8 @@ TEST(ProtocolPortTest, OpenChannelsAreCountedByProtocol) {
 
 // A direct link to "b" and, over a carrier channel on it, a nested (relayed) link to the same peer under its own key
 // "nested:b". Returns the direct link and the relayed one.
-std::optional<std::pair<LinkHandle, LinkHandle>> DirectAndRelayed(AmpMeshHarness& harness) {
-  AmpMeshHarness* h = &harness;
+std::optional<std::pair<LinkHandle, LinkHandle>> DirectAndRelayed(AmpTestHarness& harness) {
+  AmpTestHarness* h = &harness;
   h->runtime_b->EnableNestedCarrierAccept(true);
   if (!h->runtime_a->RegisterEndpoint("b", h->ma_b)) {
     ADD_FAILURE() << "RegisterEndpoint";
@@ -305,7 +305,7 @@ std::optional<std::pair<LinkHandle, LinkHandle>> DirectAndRelayed(AmpMeshHarness
   return std::make_pair(*direct, relayed.handle);
 }
 
-// Relayed first, then direct (pp-cpp-mesh's lab, L4): with a nested (carrier) link to the peer under the key and a
+// Relayed first, then direct (a host's lab): with a nested (carrier) link to the peer under the key and a
 // direct link to the same peer up beside it, a port's open by that key takes the direct link.
 TEST(ProtocolPortTest, AnOpenByAKeyWhoseLinkIsRelayedTakesADirectLinkToTheSamePeer) {
   auto h = Harness();
@@ -322,8 +322,8 @@ TEST(ProtocolPortTest, AnOpenByAKeyWhoseLinkIsRelayedTakesADirectLinkToTheSamePe
   EXPECT_EQ(opened->value().link, direct) << "a new channel goes direct";
 }
 
-// v8: OpenChannel by key takes the port's rule — #235's key-own-link-first goes. Opened, bound and awaited by the key,
-// the channel is on the direct link; the relayed link stays (a channel on it stays where it is).
+// v8: OpenChannel by key takes the port's rule — the key-own-link-first rule goes. Opened, bound and awaited by the
+// key, the channel is on the direct link; the relayed link stays (a channel on it stays where it is).
 TEST(ProtocolPortTest, OpenChannelByAKeyWhoseLinkIsRelayedTakesTheDirectLinkToo) {
   auto h = Harness();
   auto held = std::make_shared<std::vector<std::shared_ptr<pp::amp::ChannelSession>>>();
@@ -402,7 +402,7 @@ TEST(ProtocolPortTest, EveryDialReasonHasAPortCode) {
 namespace amp_test {
 namespace {
 
-// A port with a policy per class (v7.7; pp-dude CR031 step 8): a call's control and media on one protocol id. B binds
+// A port with a policy per class (v7.7): a call's control and media on one protocol id. B binds
 // each inbound channel with its own class's policy — before, every one took the port's single policy, so the media
 // went reliable (or the control lost its class).
 TEST(ProtocolPortTest, APortWithAPolicyPerClassBindsEachChannelWithItsOwn) {

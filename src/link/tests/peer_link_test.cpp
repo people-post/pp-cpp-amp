@@ -13,8 +13,8 @@
 #include "amp/link/EndpointPump.h"
 #include "amp/link/AmpRuntime.h"
 #include "amp/link/PeerLinkManager.h"
-#include "support/mesh_test_harness.h"
-#include "support/mesh_harness_support.h"
+#include "support/amp_test_harness.h"
+#include "support/amp_harness_support.h"
 
 #include "amp/link/DualDialElector.h"
 #include "amp/L3/ChannelSessionAccess.h"
@@ -34,7 +34,7 @@
 namespace pp::amp {
 namespace {
 
-struct MeshLinkFixture {
+struct PeerLinkFixture {
   std::shared_ptr<adp::VirtualClock> clock;
   std::shared_ptr<adp::MemoryDatagramHub> hub;
   std::shared_ptr<adp::MemoryDatagramIo> io_a;
@@ -55,11 +55,11 @@ struct MeshLinkFixture {
 
   /** `tune` applies to both sides, then `tune_b` to bob's only (a server under test). */
   /** `wrap_b`, if set, wraps bob's datagram IO (a test's filter on what bob sends). */
-  static Roe<MeshLinkFixture> Create(
+  static Roe<PeerLinkFixture> Create(
       const bool lossy = false, const std::function<void(PeerLinkConfig&)>& tune = {},
       const std::function<void(PeerLinkConfig&)>& tune_b = {},
       const std::function<std::shared_ptr<adp::DatagramIo>(std::shared_ptr<adp::DatagramIo>)>& wrap_b = {}) {
-    MeshLinkFixture f;
+    PeerLinkFixture f;
     f.clock = std::make_shared<adp::VirtualClock>(1'000'000);
     f.hub = adp::MemoryDatagramIo::MakeHub();
     f.addr_a = adp::IpEndpoint::V4(10, 0, 0, 1, 1000);
@@ -80,7 +80,7 @@ struct MeshLinkFixture {
     auto alice_keys = crypto::MlDsa::GenerateKeyPair();
     auto bob_keys = crypto::MlDsa::GenerateKeyPair();
     if (!alice_keys || !bob_keys) {
-      return Error("mesh link test: keygen failed");
+      return Error("peer link test: keygen failed");
     }
     f.alice.ml_dsa_secret_key = std::move(alice_keys->secret_key);
     f.alice.ml_dsa_public_key = std::move(alice_keys->public_key);
@@ -172,10 +172,10 @@ bool IsMshFinished(const std::span<const uint8_t> datagram) {
 // Dogfood 2026-11-03: the first two in a group call hardly connected. The hop answers a dial, finishes first and
 // upgrades its key; when its Finished was lost, the resend went out under the new key, the dialer still checked the
 // pre-session key, and the dial timed out. Lost once, the link must still come up well inside the dial timeout.
-TEST(MeshLinkTest, ALostFinishedFromTheAnsweringSideStillConnects) {
+TEST(PeerLinkTest, ALostFinishedFromTheAnsweringSideStillConnects) {
   ASSERT_GE(sodium_init(), 0);
   std::shared_ptr<DropFirstMatchingIo> filter;
-  auto fixture = MeshLinkFixture::Create(false, {}, {}, [&](std::shared_ptr<adp::DatagramIo> io) {
+  auto fixture = PeerLinkFixture::Create(false, {}, {}, [&](std::shared_ptr<adp::DatagramIo> io) {
     filter = std::make_shared<DropFirstMatchingIo>(std::move(io), IsMshFinished);
     return filter;
   });
@@ -192,7 +192,7 @@ TEST(MeshLinkTest, ALostFinishedFromTheAnsweringSideStillConnects) {
   EXPECT_LT(took, 3000) << "connected only after " << took << " ms";
 }
 
-/** A long-lived channel that keeps its link hot while open (a call's standby path, call-path-resilience K008). */
+/** A long-lived channel that keeps its link hot while open (a call's standby path). */
 ChannelPolicy HotChannelPolicy() {
   ChannelPolicy policy = ControlJsonChannelPolicy(std::chrono::milliseconds{0});
   policy.read_once = false;
@@ -209,7 +209,7 @@ struct HotChannelLink {
   PeerLink* b = nullptr;
 };
 
-std::optional<HotChannelLink> OpenHotChannel(MeshLinkFixture& f) {
+std::optional<HotChannelLink> OpenHotChannel(PeerLinkFixture& f) {
   auto bob_addr = FormatAdpMultiaddr(f.addr_b, "QmBob");
   if (!bob_addr || !f.mgr_a->RegisterEndpoint("bob", *bob_addr)) {
     return std::nullopt;
@@ -241,12 +241,12 @@ std::optional<HotChannelLink> OpenHotChannel(MeshLinkFixture& f) {
   return out;
 }
 
-// call-path-resilience K008: a call's standby path carries nothing until a failover, and a cold link is
+// A call's standby path carries nothing until a failover, and a cold link is
 // evicted after 5 s of silence. Its channels keep the link hot — at both ends, since both bind them — so it
 // survives the silence; the tier goes with the channel.
-TEST(MeshLinkTest, AnOpenHotChannelKeepsItsSilentLinkAliveAndTheTierGoesWithIt) {
+TEST(PeerLinkTest, AnOpenHotChannelKeepsItsSilentLinkAliveAndTheTierGoesWithIt) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   auto hot = OpenHotChannel(*fixture);
   ASSERT_TRUE(hot.has_value());
@@ -276,13 +276,13 @@ TEST(MeshLinkTest, AnOpenHotChannelKeepsItsSilentLinkAliveAndTheTierGoesWithIt) 
   EXPECT_EQ(b->ConnectionOrNull()->PeerKeepaliveIntervalMs(), 0u) << "bob heard A stop";
 }
 
-// pp-browser #577: a peer reached through a relay rides a nested link over the relay link, and a nested link
+// A peer reached through a relay rides a nested link over the relay link, and a nested link
 // sends no keepalives. The tier wanted of it (chat's warm mark, a call's hot channel) keeps the relay link
 // below it up, so a quiet spell after a call does not take the carrier with it; once nothing wants it, the relay
 // link is cold again and the carrier goes with it.
-TEST(MeshLinkTest, ANestedLinksTierKeepsTheLinkCarryingItAlive) {
+TEST(PeerLinkTest, ANestedLinksTierKeepsTheLinkCarryingItAlive) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   fixture->mgr_b->EnableNestedCarrierAccept(true);
   auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
@@ -345,9 +345,9 @@ TEST(MeshLinkTest, ANestedLinksTierKeepsTheLinkCarryingItAlive) {
 
 // Messaging and calls share links: chat warms a peer, a call's channel makes the same link hot. The call
 // ending (its channel closing) leaves chat's warm tier, and chat's ClearWarm leaves the call's hot one.
-TEST(MeshLinkTest, ChatsWarmMarkAndACallsHotChannelShareALink) {
+TEST(PeerLinkTest, ChatsWarmMarkAndACallsHotChannelShareALink) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   fixture->mgr_a->MarkWarm("bob");
   auto hot = OpenHotChannel(*fixture);
@@ -369,9 +369,9 @@ TEST(MeshLinkTest, ChatsWarmMarkAndACallsHotChannelShareALink) {
   EXPECT_GT(a->ConnectionOrNull()->LocalKeepaliveIntervalMs(), 0u);
 }
 
-TEST(MeshLinkTest, EnsureAssociationOverMemoryIo) {
+TEST(PeerLinkTest, EnsureAssociationOverMemoryIo) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
 
   auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
@@ -421,9 +421,9 @@ struct ManualResolver {
 
 // A /dns4 candidate is resolved before it is dialed, off the strand; a dial joins one waiting on
 // the resolution; the resolved address is then dialed.
-TEST(MeshLinkTest, AHostnameCandidateIsResolvedThenDialed) {
+TEST(PeerLinkTest, AHostnameCandidateIsResolvedThenDialed) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   ManualResolver resolver;
   fixture->mgr_a->SetHostResolver(resolver.fn());
@@ -456,9 +456,9 @@ TEST(MeshLinkTest, AHostnameCandidateIsResolvedThenDialed) {
 
 // A name that does not resolve fails the candidate like a failed dial: the next candidate, or the
 // waiters fail and the key backs off.
-TEST(MeshLinkTest, AHostnameThatDoesNotResolveFailsLikeADial) {
+TEST(PeerLinkTest, AHostnameThatDoesNotResolveFailsLikeADial) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   ManualResolver resolver;
   fixture->mgr_a->SetHostResolver(resolver.fn());
@@ -480,10 +480,10 @@ TEST(MeshLinkTest, AHostnameThatDoesNotResolveFailsLikeADial) {
 
 // A dial to a resolved name that fails drops the address: the host may have moved, so the next
 // dial asks the resolver again rather than reusing it until the TTL ends.
-TEST(MeshLinkTest, AFailedDialResolvesTheHostnameAgain) {
+TEST(PeerLinkTest, AFailedDialResolvesTheHostnameAgain) {
   ASSERT_GE(sodium_init(), 0);
   auto fixture =
-      MeshLinkFixture::Create(false, [](PeerLinkConfig& c) { c.dial_failure_backoff = std::chrono::milliseconds(0); });
+      PeerLinkFixture::Create(false, [](PeerLinkConfig& c) { c.dial_failure_backoff = std::chrono::milliseconds(0); });
   ASSERT_TRUE(static_cast<bool>(fixture));
   ManualResolver resolver;
   fixture->mgr_a->SetHostResolver(resolver.fn());
@@ -507,7 +507,7 @@ TEST(MeshLinkTest, AFailedDialResolvesTheHostnameAgain) {
   EXPECT_TRUE(second->isOk()) << second->error().message;
 }
 
-// LR005: a key's dial backoff starts small and doubles with each failure in a row, up to the cap,
+// A key's dial backoff starts small and doubles with each failure in a row, up to the cap,
 // jittered so a herd refused together does not come back together; a success starts it over.
 TEST(DialBookTest, TheBackoffGrowsWithFailuresInARowAndJitters) {
   PeerLinkConfig config;
@@ -537,11 +537,11 @@ TEST(DialBookTest, TheBackoffGrowsWithFailuresInARowAndJitters) {
   EXPECT_GT(spread.size(), 3u) << "jittered";
 }
 
-// LR005: a node whose link table is full (nothing idle to evict) refuses at once, and the dialer
+// A node whose link table is full (nothing idle to evict) refuses at once, and the dialer
 // takes the refusal like a TCP reset — not at its 8 s dial timeout.
-TEST(MeshLinkTest, AFullTableRefusesADialerAtOnce) {
+TEST(PeerLinkTest, AFullTableRefusesADialerAtOnce) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create(false, {}, [](PeerLinkConfig& c) { c.max_links = 0; });
+  auto fixture = PeerLinkFixture::Create(false, {}, [](PeerLinkConfig& c) { c.max_links = 0; });
   ASSERT_TRUE(static_cast<bool>(fixture));
   ASSERT_TRUE(
       static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *FormatAdpMultiaddr(fixture->addr_b, "QmBob"))));
@@ -577,11 +577,11 @@ private:
   std::shared_ptr<adp::DatagramIo> inner_;
 };
 
-// N032: a dialer whose peer speaks another wire version stops at its version negotiation reply, not at the dial
+// A dialer whose peer speaks another wire version stops at its version negotiation reply, not at the dial
 // timeout, and the attempt is a version mismatch (what the product's node ranking reads).
-TEST(MeshLinkTest, ADialToAnotherWireVersionFailsAtOnceAsAVersionMismatch) {
+TEST(PeerLinkTest, ADialToAnotherWireVersionFailsAtOnceAsAVersionMismatch) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create(false, {}, {}, [](std::shared_ptr<adp::DatagramIo> io) {
+  auto fixture = PeerLinkFixture::Create(false, {}, {}, [](std::shared_ptr<adp::DatagramIo> io) {
     return std::make_shared<OtherWireVersionIo>(std::move(io));
   });
   ASSERT_TRUE(static_cast<bool>(fixture));
@@ -603,10 +603,10 @@ TEST(MeshLinkTest, ADialToAnotherWireVersionFailsAtOnceAsAVersionMismatch) {
   EXPECT_TRUE(reported) << "the link event names the mismatch";
 }
 
-// LR005: a hello lost (or dropped by a full backlog) is resent on a doubling interval, like a SYN.
-TEST(MeshLinkTest, TheDialerResendsItsHelloOnADoublingInterval) {
+// A hello lost (or dropped by a full backlog) is resent on a doubling interval, like a SYN.
+TEST(PeerLinkTest, TheDialerResendsItsHelloOnADoublingInterval) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create(/*lossy=*/true);
+  auto fixture = PeerLinkFixture::Create(/*lossy=*/true);
   ASSERT_TRUE(static_cast<bool>(fixture));
   ASSERT_TRUE(
       static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *FormatAdpMultiaddr(fixture->addr_b, "QmBob"))));
@@ -619,10 +619,10 @@ TEST(MeshLinkTest, TheDialerResendsItsHelloOnADoublingInterval) {
   EXPECT_GE(took, 50 + 100 + 200 + 400) << "the resends wait longer each time";
 }
 
-// LR005: a full handshake backlog drops the hello silently — no refusal; the dialer keeps resending.
-TEST(MeshLinkTest, AFullBacklogDropsTheHelloSilently) {
+// A full handshake backlog drops the hello silently — no refusal; the dialer keeps resending.
+TEST(PeerLinkTest, AFullBacklogDropsTheHelloSilently) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create(false, {}, [](PeerLinkConfig& c) { c.max_pending_inbound = 0; });
+  auto fixture = PeerLinkFixture::Create(false, {}, [](PeerLinkConfig& c) { c.max_pending_inbound = 0; });
   ASSERT_TRUE(static_cast<bool>(fixture));
   ASSERT_TRUE(
       static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *FormatAdpMultiaddr(fixture->addr_b, "QmBob"))));
@@ -635,10 +635,10 @@ TEST(MeshLinkTest, AFullBacklogDropsTheHelloSilently) {
   EXPECT_NE(result->error().message.find("dial timeout"), std::string::npos) << result->error().message;
 }
 
-// LR005: a full table makes room by closing its longest-idle inbound link (its peer is told).
-TEST(MeshLinkTest, AFullTableEvictsItsLongestIdleInboundLink) {
+// A full table makes room by closing its longest-idle inbound link (its peer is told).
+TEST(PeerLinkTest, AFullTableEvictsItsLongestIdleInboundLink) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create(false, {}, [](PeerLinkConfig& c) { c.max_links = 1; });
+  auto fixture = PeerLinkFixture::Create(false, {}, [](PeerLinkConfig& c) { c.max_links = 1; });
   ASSERT_TRUE(static_cast<bool>(fixture));
   const std::string bob = *FormatAdpMultiaddr(fixture->addr_b, "QmBob");
   // Carol: a second client, with her own identity and address, on the same network.
@@ -682,9 +682,9 @@ TEST(MeshLinkTest, AFullTableEvictsItsLongestIdleInboundLink) {
   EXPECT_EQ(fixture->mgr_b->CountLinks(), 1u);
 }
 
-TEST(MeshLinkTest, OpenChannelDataRoundTrip) {
+TEST(PeerLinkTest, OpenChannelDataRoundTrip) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
 
   auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
@@ -734,9 +734,9 @@ TEST(MeshLinkTest, OpenChannelDataRoundTrip) {
 
 // A peer that does not serve a protocol refuses the open: the opener's WhenChannelOpen fails at
 // once instead of seeing an "open" channel whose requests vanish until its own timeout.
-TEST(MeshLinkTest, UnservedProtocolOpenIsRefusedPromptly) {
+TEST(PeerLinkTest, UnservedProtocolOpenIsRefusedPromptly) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
   ASSERT_TRUE(static_cast<bool>(bob_addr));
@@ -777,10 +777,10 @@ TEST(MeshLinkTest, UnservedProtocolOpenIsRefusedPromptly) {
 }
 
 // A channel opened on one link is awaited on that link: it opens there, and the link's drop fails
-// the wait at once (#235 — a call leg opened on the relay carrier while a dial holds the key).
-TEST(MeshLinkTest, WhenChannelOpenOnLinkFollowsTheBoundLink) {
+// the wait at once (a call leg opened on the relay carrier while a dial holds the key).
+TEST(PeerLinkTest, WhenChannelOpenOnLinkFollowsTheBoundLink) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
   ASSERT_TRUE(static_cast<bool>(bob_addr));
@@ -830,9 +830,9 @@ TEST(MeshLinkTest, WhenChannelOpenOnLinkFollowsTheBoundLink) {
 // Dogfood SIGSEGV: far end resets the carrier while the nested handshake is in flight. The failure
 // runs inside the nested link's carrier closed-callback → establish_cb_; the drop must be deferred to
 // Tick, not free the PeerLink (and the running callbacks) synchronously.
-TEST(MeshLinkTest, NestedCarrierResetDuringHandshakeDefersDrop) {
+TEST(PeerLinkTest, NestedCarrierResetDuringHandshakeDefersDrop) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
 
   auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
@@ -898,9 +898,9 @@ TEST(MeshLinkTest, NestedCarrierResetDuringHandshakeDefersDrop) {
 
 // Per-link figures: an ADP link reports its own association; a carrier-backed (nested) link reports
 // the association of the link carrying it.
-TEST(MeshLinkTest, LinkConnectionStatsFollowACarrierDownToItsAssociation) {
+TEST(PeerLinkTest, LinkConnectionStatsFollowACarrierDownToItsAssociation) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
 
   auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
@@ -949,9 +949,9 @@ TEST(MeshLinkTest, LinkConnectionStatsFollowACarrierDownToItsAssociation) {
 
 // Regression: a nested handshake the peer never answers must time out like any other dial
 // (previously excluded from the dial_timeout sweep entirely, so it stayed Handshaking forever).
-TEST(MeshLinkTest, NestedHandshakeTimesOutWhenPeerNeverAnswers) {
+TEST(PeerLinkTest, NestedHandshakeTimesOutWhenPeerNeverAnswers) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
 
   auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
@@ -999,12 +999,12 @@ TEST(MeshLinkTest, NestedHandshakeTimesOutWhenPeerNeverAnswers) {
   EXPECT_EQ(fixture->mgr_a->FindLink("nested:bob"), nullptr);
 }
 
-// pp-browser #502: a nested handshake under a peer's id, whose record still has untried addresses, keeps the full
+// A nested handshake under a peer's id, whose record still has untried addresses, keeps the full
 // dial budget. It used to get the short per-candidate one (800 ms), which ran out before the first answer on two
 // long legs through a relay (a US <-> China call): every relayed call between the two phones failed.
-TEST(MeshLinkTest, NestedHandshakeKeepsTheFullDialBudgetWhenThePeerHasUntriedAddresses) {
+TEST(PeerLinkTest, NestedHandshakeKeepsTheFullDialBudgetWhenThePeerHasUntriedAddresses) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
   ASSERT_TRUE(static_cast<bool>(bob_addr));
@@ -1054,11 +1054,11 @@ TEST(MeshLinkTest, NestedHandshakeKeepsTheFullDialBudgetWhenThePeerHasUntriedAdd
   fixture->pump_a->Tick();
 }
 
-// k1 (call-path-resilience): a drop scheduled for a failed link must not hit the link that took
+// A drop scheduled for a failed link must not hit the link that took
 // its dial key before Tick — and the failed one, no longer holding a key, must still be dropped.
-TEST(MeshLinkTest, ScheduledDropHitsTheFailedLinkNotItsReplacement) {
+TEST(PeerLinkTest, ScheduledDropHitsTheFailedLinkNotItsReplacement) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
   ASSERT_TRUE(static_cast<bool>(bob_addr));
@@ -1119,13 +1119,13 @@ TEST(MeshLinkTest, ScheduledDropHitsTheFailedLinkNotItsReplacement) {
   EXPECT_EQ(now->Id(), second.id);
 }
 
-// pp-dude COLD dual-NAT: circuit reach aborts the direct ADP dial to the target's PeerId and
+// A cold dual-NAT reach: the circuit reach aborts the direct ADP dial to the target's PeerId and
 // establishes the nested link under that same key (A024: both may exist). The aborted ADP link's
 // drop is still pending when the nested link takes the key: at Tick it must hit the ADP link — not
 // "whatever holds the key" — and must not take the key's index with it.
-TEST(MeshLinkTest, FailedAdpDialUnderASharedKeyLeavesTheNestedLinkAlone) {
+TEST(PeerLinkTest, FailedAdpDialUnderASharedKeyLeavesTheNestedLinkAlone) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   fixture->mgr_b->EnableNestedCarrierAccept(true);
   auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
@@ -1191,9 +1191,9 @@ TEST(MeshLinkTest, FailedAdpDialUnderASharedKeyLeavesTheNestedLinkAlone) {
 // A024: a nested establish to a key must not wait on an ADP dial under the same key. Hard lab
 // (B-HARD-CALL-NAT-COLD): a cold ADP dial to the NAT'd answerer ran its full dial timeout and the
 // nested link over the relay — which would answer at once — failed with it.
-TEST(MeshLinkTest, NestedEstablishDoesNotWaitOnAnAdpDialUnderTheSameKey) {
+TEST(PeerLinkTest, NestedEstablishDoesNotWaitOnAnAdpDialUnderTheSameKey) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   fixture->mgr_b->EnableNestedCarrierAccept(true);
   auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
@@ -1250,7 +1250,7 @@ struct ConnectedNested {
   std::string nested_key = "nested:bob";
 };
 
-std::optional<ConnectedNested> BringUpConnectedNested(MeshLinkFixture& f,
+std::optional<ConnectedNested> BringUpConnectedNested(PeerLinkFixture& f,
                                                       const std::string& nested_key = "nested:bob") {
   f.mgr_b->EnableNestedCarrierAccept(true);
   auto bob_addr = FormatAdpMultiaddr(f.addr_b, "QmBob");
@@ -1295,13 +1295,13 @@ std::optional<ConnectedNested> BringUpConnectedNested(MeshLinkFixture& f,
 }
 
 /** The carrier-backed link on A under `key`, if any. */
-PeerLink* FindNestedLink(MeshLinkFixture& f, const std::string& key) {
+PeerLink* FindNestedLink(PeerLinkFixture& f, const std::string& key) {
   auto* link = f.mgr_a->FindLink(key);
   return link && link->IsCarrierBacked() ? link : nullptr;
 }
 
 /** Pump both sides while virtual time moves, so resend timers fire. */
-void PumpAdvancing(MeshLinkFixture& f, const std::function<bool()>& done, const int rounds = 2000,
+void PumpAdvancing(PeerLinkFixture& f, const std::function<bool()>& done, const int rounds = 2000,
                    const int64_t step_ms = 10) {
   for (int i = 0; i < rounds && !done(); ++i) {
     f.clock->Advance(step_ms);
@@ -1314,7 +1314,7 @@ void PumpAdvancing(MeshLinkFixture& f, const std::function<bool()>& done, const 
  * datagrams are reordered within a round (10 ms) but never parked until later traffic pushes them
  * out — a quiet link would otherwise hold its last few datagrams indefinitely.
  */
-void PumpLossy(MeshLinkFixture& f, const std::function<bool()>& done, const int rounds = 2000) {
+void PumpLossy(PeerLinkFixture& f, const std::function<bool()>& done, const int rounds = 2000) {
   for (int i = 0; i < rounds && !done(); ++i) {
     f.clock->Advance(10);
     f.PumpBoth();
@@ -1339,7 +1339,7 @@ ChannelPolicy NestedReliablePolicy() {
   return policy;
 }
 
-std::optional<NestedReliableChannel> OpenNestedReliableChannel(MeshLinkFixture& f, const std::string& nested_key) {
+std::optional<NestedReliableChannel> OpenNestedReliableChannel(PeerLinkFixture& f, const std::string& nested_key) {
   NestedReliableChannel out;
   f.mgr_b->SetProtocolHandler(kNestedReliableProtocol, [&f, received = out.received, nested_b = out.nested_b](
                                                            LinkHandle link, const std::string&, uint32_t ch) {
@@ -1373,9 +1373,9 @@ std::optional<NestedReliableChannel> OpenNestedReliableChannel(MeshLinkFixture& 
 }
 
 // A029 H1: once connected, both ends' associations seal their data with the session's keys.
-TEST(MeshLinkTest, AConnectedLinkSealsItsDataAtBothEnds) {
+TEST(PeerLinkTest, AConnectedLinkSealsItsDataAtBothEnds) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   auto nested = BringUpConnectedNested(*fixture);
   ASSERT_TRUE(nested.has_value());
@@ -1392,9 +1392,9 @@ TEST(MeshLinkTest, AConnectedLinkSealsItsDataAtBothEnds) {
 
 // A029 H1: a nested link's largest packet (its frame budget, sealed, in the lane's wrapper) rides one DATA frame of
 // the outer link whole — before, a full 900 B frame was fragmented again by the outer mux.
-TEST(MeshLinkTest, ANestedLinksLargestPacketFitsOneOuterFrame) {
+TEST(PeerLinkTest, ANestedLinksLargestPacketFitsOneOuterFrame) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   auto nested = BringUpConnectedNested(*fixture);
   ASSERT_TRUE(nested.has_value());
@@ -1410,9 +1410,9 @@ TEST(MeshLinkTest, ANestedLinksLargestPacketFitsOneOuterFrame) {
 
 // A029 H1: a nested link's inner packets carry their own numbers, and a hop between the ends that replays one is
 // turned away — on a best-effort channel nothing above would notice the duplicate.
-TEST(MeshLinkTest, ANestedLinkTurnsAwayAReplayedInnerPacket) {
+TEST(PeerLinkTest, ANestedLinkTurnsAwayAReplayedInnerPacket) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   auto nested = BringUpConnectedNested(*fixture);
   ASSERT_TRUE(nested.has_value());
@@ -1465,9 +1465,9 @@ TEST(MeshLinkTest, ANestedLinkTurnsAwayAReplayedInnerPacket) {
 // Reliable delivery over a nested link (ADR_LINK_PLANE §11): the relay splices a best-effort
 // carrier, so without the lane one lost or reordered frame wedged a Reliable channel for good
 // (call control / chat / hello over a relay — lab `delay 120ms 30ms`).
-TEST(MeshLinkTest, NestedReliableChannelSurvivesLossAndReorderingOnTheCarrier) {
+TEST(PeerLinkTest, NestedReliableChannelSurvivesLossAndReorderingOnTheCarrier) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create(/*lossy=*/true);
+  auto fixture = PeerLinkFixture::Create(/*lossy=*/true);
   ASSERT_TRUE(static_cast<bool>(fixture));
   auto nested = BringUpConnectedNested(*fixture);
   ASSERT_TRUE(nested.has_value());
@@ -1507,13 +1507,13 @@ TEST(MeshLinkTest, NestedReliableChannelSurvivesLossAndReorderingOnTheCarrier) {
   EXPECT_FALSE(link->CarrierLaneFailed());
 }
 
-// pp-browser #502: a nested handshake over a lossy carrier comes up. The carrier is BestEffort and nothing below
+// A nested handshake over a lossy carrier comes up. The carrier is BestEffort and nothing below
 // resends a handshake message: one lost message used to end the handshake at its dial budget (two lossy long legs
 // through a relay). The initiator resends its last message on a timer; the responder answers a repeat by resending
 // its reply, its Finished included once it is Connected.
-TEST(MeshLinkTest, NestedHandshakeOverALossyCarrierResendsUntilItComesUp) {
+TEST(PeerLinkTest, NestedHandshakeOverALossyCarrierResendsUntilItComesUp) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create(/*lossy=*/true);
+  auto fixture = PeerLinkFixture::Create(/*lossy=*/true);
   ASSERT_TRUE(static_cast<bool>(fixture));
   fixture->mgr_b->EnableNestedCarrierAccept(true);
   auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
@@ -1559,9 +1559,9 @@ TEST(MeshLinkTest, NestedHandshakeOverALossyCarrierResendsUntilItComesUp) {
 // The relay stops forwarding while both outer links stay up: no resend of a reliable frame gets
 // through, so the end-to-end path is dead — the nested link is dropped (connection-dead) instead
 // of holding a wedged channel while its carrier looks fine.
-TEST(MeshLinkTest, NestedLinkIsDroppedWhenItsReliableLaneGivesUp) {
+TEST(PeerLinkTest, NestedLinkIsDroppedWhenItsReliableLaneGivesUp) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   auto nested = BringUpConnectedNested(*fixture);
   ASSERT_TRUE(nested.has_value());
@@ -1596,10 +1596,10 @@ TEST(MeshLinkTest, NestedLinkIsDroppedWhenItsReliableLaneGivesUp) {
 
 // A ConnectionDead drop says whether silence meant anything: a cold link (no keepalives) times out
 // when idle — its peer may be fine — while a kept-alive link went silent with its echoes unanswered.
-TEST(MeshLinkTest, ADroppedLinkReportsTheKeepaliveCadenceItRanAt) {
+TEST(PeerLinkTest, ADroppedLinkReportsTheKeepaliveCadenceItRanAt) {
   ASSERT_GE(sodium_init(), 0);
   for (const bool hot : {false, true}) {
-    auto fixture = MeshLinkFixture::Create();
+    auto fixture = PeerLinkFixture::Create();
     ASSERT_TRUE(static_cast<bool>(fixture));
     auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
     ASSERT_TRUE(static_cast<bool>(bob_addr));
@@ -1635,9 +1635,9 @@ TEST(MeshLinkTest, ADroppedLinkReportsTheKeepaliveCadenceItRanAt) {
 }
 
 // A024: an ADP and a nested link to one peer coexist; asking for a transport class gets that one.
-TEST(MeshLinkTest, ConnectedLinkByPeerIdHonoursTheTransportClass) {
+TEST(PeerLinkTest, ConnectedLinkByPeerIdHonoursTheTransportClass) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   auto nested = BringUpConnectedNested(*fixture);
   ASSERT_TRUE(nested.has_value());
@@ -1658,9 +1658,9 @@ TEST(MeshLinkTest, ConnectedLinkByPeerIdHonoursTheTransportClass) {
 // A024: a nested link comes up under a key whose ADP link is already Connected — a call on a
 // direct link that wants a relayed one beside it. It used to report OK at once (the key was
 // "connected") without building the nested link, orphaning the carrier.
-TEST(MeshLinkTest, NestedLinkComesUpBesideAConnectedAdpLinkUnderTheSameKey) {
+TEST(PeerLinkTest, NestedLinkComesUpBesideAConnectedAdpLinkUnderTheSameKey) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   auto nested = BringUpConnectedNested(*fixture, /*nested_key=*/"bob"); // same key as the ADP link
   ASSERT_TRUE(nested.has_value());
@@ -1675,12 +1675,12 @@ TEST(MeshLinkTest, NestedLinkComesUpBesideAConnectedAdpLinkUnderTheSameKey) {
   EXPECT_FALSE(direct->IsCarrierBacked());
 }
 
-// k1 (call-path-resilience): a Connected nested link whose carrier closes used to drop to Backoff
+// A Connected nested link whose carrier closes used to drop to Backoff
 // and linger there forever — Tick only evicted Connected carrier links. It must be dropped with
 // reason CarrierClosed.
-TEST(MeshLinkTest, ConnectedNestedLinkIsDroppedWhenItsCarrierCloses) {
+TEST(PeerLinkTest, ConnectedNestedLinkIsDroppedWhenItsCarrierCloses) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   auto nested = BringUpConnectedNested(*fixture);
   ASSERT_TRUE(nested.has_value());
@@ -1713,11 +1713,11 @@ TEST(MeshLinkTest, ConnectedNestedLinkIsDroppedWhenItsCarrierCloses) {
   EXPECT_NE(fixture->mgr_a->FindLink("bob"), nullptr) << "the outer link is untouched";
 }
 
-// k1 (call-path-resilience): an inbound link whose handshake failed stayed in Backoff under its
+// An inbound link whose handshake failed stayed in Backoff under its
 // `inbound:` key until something displaced it. It must be dropped (HandshakeFailed).
-TEST(MeshLinkTest, InboundLinkIsDroppedWhenItsHandshakeFails) {
+TEST(PeerLinkTest, InboundLinkIsDroppedWhenItsHandshakeFails) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   // A signs with a secret key that does not match the public key it presents: B's verify fails.
   MshIdentity forged = fixture->alice;
@@ -1747,10 +1747,10 @@ TEST(MeshLinkTest, InboundLinkIsDroppedWhenItsHandshakeFails) {
   EXPECT_EQ(fixture->mgr_b->FindConnectedInboundLink(), nullptr);
 }
 
-// k1 snapshot fields: kind (Direct / Punched / Carrier), the live remote endpoint and RX age.
-TEST(MeshLinkTest, SnapshotReportsPathKindRemoteAndRxAge) {
+// Snapshot fields: kind (Direct / Punched / Carrier), the live remote endpoint and RX age.
+TEST(PeerLinkTest, SnapshotReportsPathKindRemoteAndRxAge) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   auto nested = BringUpConnectedNested(*fixture);
   ASSERT_TRUE(nested.has_value());
@@ -1767,11 +1767,11 @@ TEST(MeshLinkTest, SnapshotReportsPathKindRemoteAndRxAge) {
   EXPECT_FALSE(carrier.remote.has_value());
 }
 
-// k1 (call-path-resilience, #215 B39 a): the OS reports no route to the peer — drop the link at
+// The OS reports no route to the peer — drop the link at
 // once (TransportFailed) instead of after the liveness window, so a redial can pick another path.
-TEST(MeshLinkTest, LinkIsDroppedAtOnceWhenTheOsReportsThePeerUnreachable) {
+TEST(PeerLinkTest, LinkIsDroppedAtOnceWhenTheOsReportsThePeerUnreachable) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
   ASSERT_TRUE(static_cast<bool>(bob_addr));
@@ -1800,11 +1800,11 @@ TEST(MeshLinkTest, LinkIsDroppedAtOnceWhenTheOsReportsThePeerUnreachable) {
 
 // A dial whose hello, queued in a corked round (AmpRuntime::Drive corks each), finds no route at the flush fails
 // its dial at the next walk: its waiter is told and its slot freed. Evicted without finishing, the dial leaked its
-// slot and its waiters; a few network changes later every dial was "too many concurrent dials" (pp-dude app lab
-// group_call_on_the_road, 2026-11-11).
-TEST(MeshLinkTest, ADialWhoseCorkedHelloFindsNoRouteFails) {
+// slot and its waiters; a few network changes later every dial was "too many concurrent dials" (an app lab: a
+// group call on the road, 2026-11-11).
+TEST(PeerLinkTest, ADialWhoseCorkedHelloFindsNoRouteFails) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
   ASSERT_TRUE(static_cast<bool>(bob_addr));
@@ -1821,11 +1821,11 @@ TEST(MeshLinkTest, ADialWhoseCorkedHelloFindsNoRouteFails) {
   EXPECT_FALSE(static_cast<bool>(*done));
 }
 
-// Product warms a peer before dialing it (chat foreground); the tier must not be lost.
-// pp-dude B39: product drops a link it knows is stale; both ends evict it, reason "requested".
-TEST(MeshLinkTest, RequestDropLinkEvictsBothEnds) {
+// A host warms a peer before dialing it (chat foreground); the tier must not be lost.
+// A host drops a link it knows is stale; both ends evict it, reason "requested".
+TEST(PeerLinkTest, RequestDropLinkEvictsBothEnds) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
   ASSERT_TRUE(static_cast<bool>(bob_addr));
@@ -1856,9 +1856,9 @@ TEST(MeshLinkTest, RequestDropLinkEvictsBothEnds) {
 
 // Shutdown tells every peer: the far side evicts on our Close at once — no clock advance, so not its
 // alive timeout — instead of holding a dead link that counts against its max_links.
-TEST(MeshLinkTest, CloseAllLinksEvictsThePeerAtOnce) {
+TEST(PeerLinkTest, CloseAllLinksEvictsThePeerAtOnce) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
   ASSERT_TRUE(static_cast<bool>(bob_addr));
@@ -1890,11 +1890,11 @@ TEST(MeshLinkTest, CloseAllLinksEvictsThePeerAtOnce) {
 }
 
 // A server at max_links refuses new peers; a client that stops must free its slot so the next one
-// gets in (pp-ledger: back-to-back pp-client runs filled the relay's 48 links and new dials timed
+// gets in (back-to-back client runs filled a relay's 48 links and new dials timed
 // out until the dead links aged out).
-TEST(MeshLinkTest, ServerAtMaxLinksAdmitsANewPeerOnceTheLastOneClosed) {
+TEST(PeerLinkTest, ServerAtMaxLinksAdmitsANewPeerOnceTheLastOneClosed) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create(false, [](PeerLinkConfig& config) { config.max_links = 1; });
+  auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& config) { config.max_links = 1; });
   ASSERT_TRUE(static_cast<bool>(fixture));
   auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
   ASSERT_TRUE(static_cast<bool>(bob_addr));
@@ -1934,9 +1934,9 @@ TEST(MeshLinkTest, ServerAtMaxLinksAdmitsANewPeerOnceTheLastOneClosed) {
 
 // The admission gate refuses a newcomer before any handshake work: its dial fails at once as a refusal (a busy host
 // keeps its CPU for the links it has). Once the gate opens, the same peer gets in.
-TEST(MeshLinkTest, TheAdmissionGateRefusesANewcomerBeforeTheHandshake) {
+TEST(PeerLinkTest, TheAdmissionGateRefusesANewcomerBeforeTheHandshake) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create(false);
+  auto fixture = PeerLinkFixture::Create(false);
   ASSERT_TRUE(static_cast<bool>(fixture));
   bool admit = false;
   fixture->mgr_b->SetInboundAdmission([&admit] { return admit; });
@@ -1967,9 +1967,9 @@ TEST(MeshLinkTest, TheAdmissionGateRefusesANewcomerBeforeTheHandshake) {
 
 // A dropped link destroys its mux: channel sessions bound to it must hear "link-dropped" and forget
 // the mux — they used to keep a dangling pointer and write / unbind through it (UAF, SIGSEGV).
-TEST(MeshLinkTest, DroppedLinkClosesItsChannelSessions) {
+TEST(PeerLinkTest, DroppedLinkClosesItsChannelSessions) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
   ASSERT_TRUE(static_cast<bool>(bob_addr));
@@ -2010,9 +2010,9 @@ TEST(MeshLinkTest, DroppedLinkClosesItsChannelSessions) {
 
 // An inbound-channel handler binds on the link the channel came in on (its handle), not on whatever link
 // the peer's id resolves to: with two links to one peer the id names the other one.
-TEST(MeshLinkTest, InboundHandlerBindsOnTheLinkItsChannelCameIn) {
+TEST(PeerLinkTest, InboundHandlerBindsOnTheLinkItsChannelCameIn) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
   ASSERT_TRUE(static_cast<bool>(bob_addr));
@@ -2062,10 +2062,10 @@ TEST(MeshLinkTest, InboundHandlerBindsOnTheLinkItsChannelCameIn) {
 }
 
 // BurstDial leaves amp:burst:* records in the DialBook; inbound adopt must not take them as the new
-// link's alias (pp-dude dogfood 2026-09-24: an aborted punch key named a relay carrier link).
-TEST(MeshLinkTest, InboundAdoptSkipsEphemeralBurstAlias) {
+// link's alias (dogfooding, 2026-09-24: an aborted punch key named a relay carrier link).
+TEST(PeerLinkTest, InboundAdoptSkipsEphemeralBurstAlias) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
   ASSERT_TRUE(static_cast<bool>(bob_addr));
@@ -2094,9 +2094,9 @@ TEST(MeshLinkTest, InboundAdoptSkipsEphemeralBurstAlias) {
   EXPECT_FALSE(IsEphemeralDialKey(inbound->PeerKey())) << inbound->PeerKey();
 }
 
-TEST(MeshLinkTest, MarkWarmBeforeAssociationAppliesOnConnect) {
+TEST(PeerLinkTest, MarkWarmBeforeAssociationAppliesOnConnect) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   fixture->mgr_a->MarkWarm("bob");
   ASSERT_EQ(fixture->mgr_a->FindLink("bob"), nullptr);
@@ -2113,9 +2113,9 @@ TEST(MeshLinkTest, MarkWarmBeforeAssociationAppliesOnConnect) {
   EXPECT_EQ(link->GetKeepaliveTier(), KeepaliveTier::Warm);
 }
 
-TEST(MeshLinkTest, LinkEventsConnectedThenDeadDrop) {
+TEST(PeerLinkTest, LinkEventsConnectedThenDeadDrop) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
 
   std::vector<LinkEvent> events_a;
@@ -2163,7 +2163,7 @@ TEST(MeshLinkTest, LinkEventsConnectedThenDeadDrop) {
 namespace {
 
 /** A hot A→B link on a lossy fixture (losses off). Returns A's link handle. */
-LinkHandle ConnectHotLink(MeshLinkFixture& f) {
+LinkHandle ConnectHotLink(PeerLinkFixture& f) {
   auto bob_addr = FormatAdpMultiaddr(f.addr_b, "QmBob");
   EXPECT_TRUE(static_cast<bool>(bob_addr));
   EXPECT_TRUE(static_cast<bool>(f.mgr_a->RegisterEndpoint("bob", *bob_addr)));
@@ -2185,9 +2185,9 @@ LinkHandle ConnectHotLink(MeshLinkFixture& f) {
 
 // A network change probes every ADP link; one whose peer no longer answers is evicted after the
 // grace (2 s) — not after its hot liveness window (50 s here).
-TEST(MeshLinkTest, NetworkChangeEvictsASilentLinkWithinTheGrace) {
+TEST(PeerLinkTest, NetworkChangeEvictsASilentLinkWithinTheGrace) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create(/*lossy=*/true);
+  auto fixture = PeerLinkFixture::Create(/*lossy=*/true);
   ASSERT_TRUE(static_cast<bool>(fixture));
   const LinkHandle handle = ConnectHotLink(*fixture);
   std::vector<LinkEvent> events;
@@ -2219,9 +2219,9 @@ TEST(MeshLinkTest, NetworkChangeEvictsASilentLinkWithinTheGrace) {
 }
 
 // A link whose peer answers the probe stays; it is no longer suspect.
-TEST(MeshLinkTest, NetworkChangeKeepsALinkThatAnswers) {
+TEST(PeerLinkTest, NetworkChangeKeepsALinkThatAnswers) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create(/*lossy=*/true);
+  auto fixture = PeerLinkFixture::Create(/*lossy=*/true);
   ASSERT_TRUE(static_cast<bool>(fixture));
   const LinkHandle handle = ConnectHotLink(*fixture);
 
@@ -2241,9 +2241,9 @@ TEST(MeshLinkTest, NetworkChangeKeepsALinkThatAnswers) {
 }
 
 // Only the probe's echo clears suspicion: a lost first probe is resent within the grace.
-TEST(MeshLinkTest, NetworkChangeResendsALostProbe) {
+TEST(PeerLinkTest, NetworkChangeResendsALostProbe) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create(/*lossy=*/true);
+  auto fixture = PeerLinkFixture::Create(/*lossy=*/true);
   ASSERT_TRUE(static_cast<bool>(fixture));
   ConnectHotLink(*fixture);
 
@@ -2263,9 +2263,9 @@ TEST(MeshLinkTest, NetworkChangeResendsALostProbe) {
 
 // VerifyLink: a link whose peer is gone is evicted as Unresponsive within the grace, and the
 // caller hears `false` — instead of trusting it until its liveness window ends.
-TEST(MeshLinkTest, VerifyLinkEvictsASilentLinkAndSaysSo) {
+TEST(PeerLinkTest, VerifyLinkEvictsASilentLinkAndSaysSo) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create(/*lossy=*/true);
+  auto fixture = PeerLinkFixture::Create(/*lossy=*/true);
   ASSERT_TRUE(static_cast<bool>(fixture));
   const LinkHandle handle = ConnectHotLink(*fixture);
   std::vector<LinkEvent> events;
@@ -2293,9 +2293,9 @@ TEST(MeshLinkTest, VerifyLinkEvictsASilentLinkAndSaysSo) {
 }
 
 // A link heard from lately answers at once; a quiet one that echoes the probe answers true and stays.
-TEST(MeshLinkTest, VerifyLinkKeepsALinkThatAnswers) {
+TEST(PeerLinkTest, VerifyLinkKeepsALinkThatAnswers) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create(/*lossy=*/true);
+  auto fixture = PeerLinkFixture::Create(/*lossy=*/true);
   ASSERT_TRUE(static_cast<bool>(fixture));
   const LinkHandle handle = ConnectHotLink(*fixture);
 
@@ -2327,7 +2327,7 @@ TEST(MeshLinkTest, VerifyLinkKeepsALinkThatAnswers) {
 
 TEST(AmpRuntimeTest, PumpDrivesAssociationRoundTrip) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = amp_test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpTestHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created));
   auto harness = std::move(*created);
 
@@ -2350,10 +2350,10 @@ TEST(AmpRuntimeTest, PumpDrivesAssociationRoundTrip) {
 
 // Stopping a runtime is a goodbye, not a silence: the peer drops our link without waiting it out.
 // The walks (io ticks, the link and connection sweeps) run on the housekeeping cadence, not every round: a walk
-// per round cost a busy node its links times its datagram rate (pp-dude STRESS_LAB, 2026-11-07). 0: every round.
+// per round cost a busy node its links times its datagram rate (a stress lab, 2026-11-07). 0: every round.
 TEST(AmpRuntimeTest, HousekeepingRunsOnItsCadenceNotEveryRound) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = amp_test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpTestHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created));
   auto harness = std::move(*created);
   int ticks = 0;
@@ -2374,11 +2374,11 @@ TEST(AmpRuntimeTest, HousekeepingRunsOnItsCadenceNotEveryRound) {
 }
 
 // A Connected link whose connection closed is gone after one round, not at the next housekeeping walk (50 ms): a dial
-// in between took the dead link and failed with "send on closed connection" (pp-dude
-// CallMediaLegCoordinatorTest.RedialAfterPeerSilentlyDroppedLink).
+// in between took the dead link and failed with "send on closed connection" (a host's
+// redial after its peer silently dropped the link).
 TEST(AmpRuntimeTest, AClosedConnectionsLinkGoesAtOnce) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = amp_test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpTestHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created));
   auto harness = std::move(*created);
   ASSERT_TRUE(static_cast<bool>(harness->mgr_a().RegisterEndpoint("b", harness->ma_b)));
@@ -2399,7 +2399,7 @@ TEST(AmpRuntimeTest, AClosedConnectionsLinkGoesAtOnce) {
 
 TEST(AmpRuntimeTest, StopClosesEveryLinkAndThePeerEvicts) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = amp_test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpTestHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created));
   auto harness = std::move(*created);
   ASSERT_TRUE(static_cast<bool>(harness->mgr_a().RegisterEndpoint("b", harness->ma_b)));
@@ -2419,13 +2419,13 @@ TEST(AmpRuntimeTest, StopClosesEveryLinkAndThePeerEvicts) {
   EXPECT_EQ(harness->mgr_b().FindLinkByPeerId(harness->peer_id_a), nullptr);
 }
 
-TEST(MeshLinkTest, InboundLinkRekeysToRegisteredAlias) {
+TEST(PeerLinkTest, InboundLinkRekeysToRegisteredAlias) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = amp_test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpTestHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created));
   auto harness = std::move(*created);
 
-  amp_test::AmpMeshHarness& h = *harness;
+  amp_test::AmpTestHarness& h = *harness;
 
   ASSERT_TRUE(static_cast<bool>(h.mgr_a().RegisterEndpoint("b", h.ma_b)));
   ASSERT_TRUE(static_cast<bool>(h.mgr_b().RegisterEndpoint("a", h.ma_a)));
@@ -2448,12 +2448,12 @@ TEST(MeshLinkTest, InboundLinkRekeysToRegisteredAlias) {
   EXPECT_EQ(h.mgr_a().FindLinkByPeerId(h.peer_id_b), outbound);
 }
 
-TEST(MeshLinkTest, CapabilityExchangeAfterAssociation) {
+TEST(PeerLinkTest, CapabilityExchangeAfterAssociation) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = amp_test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpTestHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created));
   auto harness = std::move(*created);
-  amp_test::AmpMeshHarness& h = *harness;
+  amp_test::AmpTestHarness& h = *harness;
 
   h.mgr_a().SetLocalListenMultiaddrs({h.ma_a});
   h.mgr_a().SetAdvertisedProtocols({"/test/chat/1.0.0", "/test/circuit-relay/1.0.0"});
@@ -2508,14 +2508,14 @@ TEST(MeshLinkTest, CapabilityExchangeAfterAssociation) {
   EXPECT_EQ(seen_on_b.local_peer_id, h.peer_id_a);
 }
 
-// N032: each side's capability offer tells the other its wire version, node version and features, and the product
+// Each side's capability offer tells the other its wire version, node version and features, and the product
 // reads it by PeerId while the link is up.
-TEST(MeshLinkTest, EachSideLearnsTheOthersVersionAndFeaturesOverChannelZero) {
+TEST(PeerLinkTest, EachSideLearnsTheOthersVersionAndFeaturesOverChannelZero) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = amp_test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpTestHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created));
   auto harness = std::move(*created);
-  amp_test::AmpMeshHarness& h = *harness;
+  amp_test::AmpTestHarness& h = *harness;
   h.mgr_a().SetAdvertisedNodeInfo("4.1.0", {"hop_data_lane"});
   h.mgr_b().SetAdvertisedNodeInfo("4.2.0", {});
 
@@ -2540,11 +2540,11 @@ TEST(MeshLinkTest, EachSideLearnsTheOthersVersionAndFeaturesOverChannelZero) {
 
 // An application's address-disclosure policy: ch0 carries our listen multiaddrs only to peers it
 // allows; the rest of the capability (PeerId, protocols) goes to everyone.
-TEST(MeshLinkTest, CapabilityOmitsListenAddrsForPeersTheDisclosurePolicyRefuses) {
+TEST(PeerLinkTest, CapabilityOmitsListenAddrsForPeersTheDisclosurePolicyRefuses) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = amp_test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpTestHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created));
-  amp_test::AmpMeshHarness& h = **created;
+  amp_test::AmpTestHarness& h = **created;
   h.mgr_a().SetLocalListenMultiaddrs({h.ma_a});
   h.mgr_b().SetLocalListenMultiaddrs({h.ma_b});
   h.mgr_a().SetAdvertisedProtocols({"/test/chat/1.0.0"});
@@ -2578,12 +2578,12 @@ TEST(MeshLinkTest, CapabilityOmitsListenAddrsForPeersTheDisclosurePolicyRefuses)
       << "B has no policy: it still shares";
 }
 
-TEST(MeshLinkTest, CapabilityIngestEnablesPeerIdDial) {
+TEST(PeerLinkTest, CapabilityIngestEnablesPeerIdDial) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = amp_test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpTestHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created));
   auto harness = std::move(*created);
-  amp_test::AmpMeshHarness& h = *harness;
+  amp_test::AmpTestHarness& h = *harness;
 
   // Only A knows how to dial B initially; B learns A's listen addr from ch0.
   h.mgr_a().SetLocalListenMultiaddrs({h.ma_a});
@@ -2627,7 +2627,7 @@ TEST(MeshLinkTest, CapabilityIngestEnablesPeerIdDial) {
 // A026's glare rule (the higher PeerId keeps its outbound link) settles two links set up at once, both alive. A
 // silent existing link is no glare: the peer that dialed again lost it (restarted, a new socket), and its new session
 // wins. The stale outbound link once kept a restarted caller's every redial out until its liveness window ended, so
-// the call could not connect (pp-dude app lab caller_restarts_mid_call, 2026-11-11).
+// the call could not connect (an app lab: a caller restarting mid call, 2026-11-11).
 TEST(DualDialElectorTest, GlareKeepsTheHigherPeersOutboundLinkButASilentLinkLoses) {
   using Facts = DualDialElector::Facts;
   const auto wins = [](const bool existing_out, const bool candidate_out, const bool above, const bool silent) {
@@ -2656,12 +2656,12 @@ TEST(DualDialElectorTest, GlareKeepsTheHigherPeersOutboundLinkButASilentLinkLose
   }
 }
 
-TEST(MeshLinkTest, DualDialElectsOneConnectedLinkPerPeerId) {
+TEST(PeerLinkTest, DualDialElectsOneConnectedLinkPerPeerId) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = amp_test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpTestHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created));
   auto harness = std::move(*created);
-  amp_test::AmpMeshHarness& h = *harness;
+  amp_test::AmpTestHarness& h = *harness;
 
   // Both peers accept so simultaneous A↔B dials can complete.
   h.ep_a->SetAcceptEnabled(true);
@@ -2753,11 +2753,11 @@ TEST(AmpStackTest, CreateAndAssociateViaStacks) {
   AmpStack::Config cfg_a;
   cfg_a.identity = alice;
   cfg_a.local_peer_id = *peer_a;
-  cfg_a.link_config = amp_test::AmpMeshTestLinkConfig();
+  cfg_a.link_config = amp_test::AmpTestLinkConfig();
   AmpStack::Config cfg_b;
   cfg_b.identity = bob;
   cfg_b.local_peer_id = *peer_b;
-  cfg_b.link_config = amp_test::AmpMeshTestLinkConfig();
+  cfg_b.link_config = amp_test::AmpTestLinkConfig();
 
   auto stack_a = AmpStack::Create(io_a, clock, cfg_a);
   auto stack_b = AmpStack::Create(io_b, clock, cfg_b);
@@ -2783,7 +2783,7 @@ TEST(AmpStackTest, CreateAndAssociateViaStacks) {
   EXPECT_TRUE((*stack_a)->Runtime().IsConnected("b"));
 }
 
-TEST(MeshLinkTest, EnsureAssociationOverMemoryIoIpv6) {
+TEST(PeerLinkTest, EnsureAssociationOverMemoryIoIpv6) {
   ASSERT_GE(sodium_init(), 0);
 
   auto clock = std::make_shared<adp::VirtualClock>(1'000'000);
@@ -2902,7 +2902,7 @@ TEST(DialBookTest, IngestRemoteAddrsDropsMismatchedPeerId) {
   EXPECT_EQ(rec->candidates.size(), 2u);
 }
 
-// pp-browser #235: a peer's self-reported link-local / loopback / unspecified addresses are only
+// A peer's self-reported link-local / loopback / unspecified addresses are only
 // meaningful on its own host or link. Ingested, a stale one (a Mac's old USB-tether 169.254
 // address) became the first dial candidate and every call-media dial timed out on it.
 TEST(DialBookTest, IngestRemoteAddrsDropsUndialableAddresses) {
@@ -2926,11 +2926,11 @@ TEST(DialBookTest, IngestRemoteAddrsDropsUndialableAddresses) {
   EXPECT_EQ(only_undialable.Find(peer), nullptr) << "nothing dialable: no record";
 }
 
-// pp-browser #235 (Mac side): a dial still in flight under a peer's PeerId key must not hide
+// On a Mac: a dial still in flight under a peer's PeerId key must not hide
 // another Connected link to that peer — IsConnected falls back to the PeerId lookup.
-TEST(MeshLinkTest, IsConnectedSeesAConnectedLinkPastAPendingDialUnderTheKey) {
+TEST(PeerLinkTest, IsConnectedSeesAConnectedLinkPastAPendingDialUnderTheKey) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   const std::string key = "QmBob";
   auto dead = FormatAdpMultiaddr(adp::IpEndpoint::V4(10, 9, 9, 1, 901), key);
@@ -2955,10 +2955,10 @@ TEST(MeshLinkTest, IsConnectedSeesAConnectedLinkPastAPendingDialUnderTheKey) {
 
 // Peer lookup is not dial state: with a dead dial holding the peer's key and another link to the
 // peer Connected, OpenChannel / WhenChannelOpen / BindChannel / snapshots all use the live link, and
-// the dial keeps the key (#235 — no redial of the stale candidates per channel).
-TEST(MeshLinkTest, PeerLookupsResolvePastADialHoldingTheKey) {
+// the dial keeps the key (no redial of the stale candidates per channel).
+TEST(PeerLinkTest, PeerLookupsResolvePastADialHoldingTheKey) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   const std::string key = "QmBob";
   auto dead = FormatAdpMultiaddr(adp::IpEndpoint::V4(10, 9, 9, 1, 901), key);
@@ -3014,13 +3014,13 @@ TEST(MeshLinkTest, PeerLookupsResolvePastADialHoldingTheKey) {
   EXPECT_EQ(fixture->mgr_a->FindLink(key)->Handle(), dial_handle) << "dial state stays on the key";
 }
 
-// pp-browser #235 (phone side): the reach dials a peer's PeerId key, pivots to a relay, and the
+// On a phone: the reach dials a peer's PeerId key, pivots to a relay, and the
 // nested carrier link takes that key (A024). The ADP dial's first candidate then times out and its
 // queued retry must not dial over the Connected carrier — it used to take the key and, failing,
 // erase it, so every call-media OpenChannel re-dialed the stale candidates.
-TEST(MeshLinkTest, CandidateRetryDoesNotDialOverAConnectedCarrierUnderTheKey) {
+TEST(PeerLinkTest, CandidateRetryDoesNotDialOverAConnectedCarrierUnderTheKey) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   fixture->mgr_b->EnableNestedCarrierAccept(true);
   fixture->mgr_a->Book().Config().dial_attempt_timeout = std::chrono::milliseconds(30);
@@ -3087,9 +3087,9 @@ TEST(MeshLinkTest, CandidateRetryDoesNotDialOverAConnectedCarrierUnderTheKey) {
   EXPECT_TRUE(*dial_ok) << "on the Connected carrier, not a failed re-dial";
 }
 
-TEST(MeshLinkTest, EnsureAssociationFallsBackToSecondCandidate) {
+TEST(PeerLinkTest, EnsureAssociationFallsBackToSecondCandidate) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
 
   auto good = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
@@ -3118,12 +3118,12 @@ TEST(MeshLinkTest, EnsureAssociationFallsBackToSecondCandidate) {
   EXPECT_TRUE(fixture->mgr_a->IsConnected("bob"));
 }
 
-// pp-browser #379: a relay listed with its public address first and a dead container address second.
+// A relay listed with its public address first and a dead container address second.
 // The public address answers but its handshake is slow (a distant node, a VPN): it keeps the full dial
 // budget instead of giving way to the fallback at the short per-candidate budget.
-TEST(MeshLinkTest, ACandidateThatAnswersKeepsTheFullDialBudget) {
+TEST(PeerLinkTest, ACandidateThatAnswersKeepsTheFullDialBudget) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
 
   auto good = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
@@ -3165,7 +3165,7 @@ TEST(MeshLinkTest, ACandidateThatAnswersKeepsTheFullDialBudget) {
 
 TEST(AmpRuntimeDriveTest, PostDeferredRunsAfterWorkLane) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = amp_test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpTestHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
   auto harness = std::move(*created);
 
@@ -3184,7 +3184,7 @@ TEST(AmpRuntimeDriveTest, PostDeferredRunsAfterWorkLane) {
 
 TEST(AmpRuntimeDriveTest, NestedDriveIsRefused) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = amp_test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpTestHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
   auto harness = std::move(*created);
 
@@ -3205,7 +3205,7 @@ TEST(AmpRuntimeDriveTest, NestedDriveIsRefused) {
 
 TEST(AmpRuntimeDriveTest, PostAfterFiresOnAmpClock) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = amp_test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpTestHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
   auto harness = std::move(*created);
 
@@ -3223,7 +3223,7 @@ TEST(AmpRuntimeDriveTest, PostAfterFiresOnAmpClock) {
 
 TEST(AmpRuntimeDriveTest, BurstDialBlackholeExpiresOnAmpClock) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = amp_test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpTestHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
   auto harness = std::move(*created);
 
@@ -3248,7 +3248,7 @@ TEST(AmpRuntimeDriveTest, BurstDialBlackholeExpiresOnAmpClock) {
 // registered (dial-back probes, punch targets, bridge targets — one per distinct peer).
 TEST(AmpRuntimeDriveTest, UnregisterEndpointForgetsTheKey) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = amp_test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpTestHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
   auto harness = std::move(*created);
   ASSERT_TRUE(static_cast<bool>(harness->runtime_a->RegisterEndpoint("probe:1", harness->ma_b)));
@@ -3260,7 +3260,7 @@ TEST(AmpRuntimeDriveTest, UnregisterEndpointForgetsTheKey) {
 
 TEST(AmpRuntimeDriveTest, BurstDialConnectsPeer) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = amp_test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpTestHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
   auto harness = std::move(*created);
 
@@ -3278,7 +3278,7 @@ TEST(AmpRuntimeDriveTest, BurstDialConnectsPeer) {
   // The burst key is forgotten; the link it brought up stays.
   const std::string key = std::string(kBurstDialKeyPrefix) + "0:" + harness->peer_id_b.substr(0, 12);
   EXPECT_FALSE(harness->mgr_a().GetLinkSnapshot(key).has_endpoint);
-  // k1 snapshot fields: a link that came up through the burst is labelled Punched.
+  // Snapshot fields: a link that came up through the burst is labelled Punched.
   const auto snap = harness->runtime_a->SnapshotByPeerId(harness->peer_id_b);
   EXPECT_EQ(snap.path_kind, LinkPathKind::Punched);
   EXPECT_TRUE(snap.remote.has_value());
@@ -3287,7 +3287,7 @@ TEST(AmpRuntimeDriveTest, BurstDialConnectsPeer) {
 
 TEST(AmpRuntimeDriveTest, IsConnectedToPeerIdIgnoresCarrierOnly) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = amp_test::AmpMeshHarness::Create();
+  auto created = amp_test::AmpTestHarness::Create();
   ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
   auto harness = std::move(*created);
 
@@ -3335,7 +3335,7 @@ TEST(PeerLinkConfigTest, RejectsCombinationsThatCannotWork) {
   }));
 }
 
-// v8: a node's budgets are on by default, at pp-cpp-mesh's desktop preset (docs/TUNING.md); Off() is v7.x's.
+// v8: a node's budgets are on by default, at a desktop's preset (docs/TUNING.md); Off() is v7.x's.
 TEST(PeerLinkConfigTest, TheBudgetsAreOnByDefault) {
   const PeerLinkBudgets budgets;
   EXPECT_EQ(budgets.pre_session.per_source, 64u);
@@ -3368,7 +3368,7 @@ TEST(PeerLinkConfigTest, AmpStackRefusesInvalidConfig) {
 // PeerLinkConfig tuning reaches the endpoint and every link's mux.
 TEST(PeerLinkConfigTest, TuningReachesEndpointAndLinkMux) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create(false, [](PeerLinkConfig& c) {
+  auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) {
     c.adp.reliable_window = 32;
     c.adp.replay_window = 32;
     c.mux.max_concurrent_channels = 3;
@@ -3417,9 +3417,9 @@ TEST(PeerLinkConfigTest, TuningReachesEndpointAndLinkMux) {
 
 // What a peer's reachability can be judged by: one DialFailed when every candidate missed, none for
 // each candidate on the way (those are Dropped attempts) and none for a dial this side aborted.
-TEST(MeshLinkTest, ADialThatMissesEveryCandidateReportsDialFailedOnce) {
+TEST(PeerLinkTest, ADialThatMissesEveryCandidateReportsDialFailedOnce) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create();
+  auto fixture = PeerLinkFixture::Create();
   ASSERT_TRUE(static_cast<bool>(fixture));
   fixture->mgr_a->Book().Config().dial_attempt_timeout = std::chrono::milliseconds(30);
   fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(5000);
@@ -3475,7 +3475,7 @@ TEST(MeshLinkTest, ADialThatMissesEveryCandidateReportsDialFailedOnce) {
 
 } // namespace pp::amp
 
-// Release compatibility (pp-dude projects/release-compatibility, T9 / U4 / U5 / U6): readers tolerate what a
+// Release compatibility (STACK.md): readers tolerate what a
 // later release sends, refusals say why, and a version mismatch says who must update. Every change is additive on
 // the wire: each test below also runs against what a v6.0.0 node sends or reads.
 namespace pp::amp {
@@ -3572,7 +3572,7 @@ struct DialOutcome {
   }
 };
 
-DialOutcome DialBob(MeshLinkFixture& fixture) {
+DialOutcome DialBob(PeerLinkFixture& fixture) {
   DialOutcome out;
   fixture.mgr_a->AddLinkEventListener([&out](const LinkEvent& e) { out.a_events.push_back(e); });
   fixture.mgr_b->AddLinkEventListener([&out](const LinkEvent& e) { out.b_events.push_back(e); });
@@ -3583,10 +3583,10 @@ DialOutcome DialBob(MeshLinkFixture& fixture) {
   return out;
 }
 
-// U4: a full table's refusal says so (its Close's reason byte), and the dial-failed event carries it.
+// A full table's refusal says so (its Close's reason byte), and the dial-failed event carries it.
 TEST(ReleaseCompatTest, AFullTableSaysSoInItsClose) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create(false, {}, [](PeerLinkConfig& c) { c.max_links = 0; });
+  auto fixture = PeerLinkFixture::Create(false, {}, [](PeerLinkConfig& c) { c.max_links = 0; });
   ASSERT_TRUE(static_cast<bool>(fixture));
   auto out = DialBob(*fixture);
   ASSERT_TRUE(out.result.has_value());
@@ -3597,16 +3597,16 @@ TEST(ReleaseCompatTest, AFullTableSaysSoInItsClose) {
   EXPECT_LT(out.took_ms, 1000);
   const auto* failed = out.Find(out.a_events, LinkEvent::Kind::DialFailed);
   ASSERT_NE(failed, nullptr);
-  EXPECT_EQ(failed->reason, LinkDropReason::TransportFailed) << "the reason mesh reads is as before";
+  EXPECT_EQ(failed->reason, LinkDropReason::TransportFailed) << "the reason a host reads is as before";
   EXPECT_EQ(failed->peer_close_reason, adp::CloseReason::TableFull);
 }
 
-// U4, compatibility: a v6.0.0 responder's Close has no payload. The dialer reads it as before: refused, at once,
+// Compatibility: a v6.0.0 responder's Close has no payload. The dialer reads it as before: refused, at once,
 // TransportFailed — only the text now says no reason was given.
 TEST(ReleaseCompatTest, AV600StyleEmptyCloseReadsAsARefusalAsBefore) {
   ASSERT_GE(sodium_init(), 0);
   std::shared_ptr<RewriteHandshakeIo> io;
-  auto fixture = MeshLinkFixture::Create(
+  auto fixture = PeerLinkFixture::Create(
       false, {}, [](PeerLinkConfig& c) { c.max_links = 0; },
       [&](std::shared_ptr<adp::DatagramIo> inner) {
         io = std::make_shared<RewriteHandshakeIo>(std::move(inner), StripClosePayload);
@@ -3626,10 +3626,10 @@ TEST(ReleaseCompatTest, AV600StyleEmptyCloseReadsAsARefusalAsBefore) {
   EXPECT_EQ(failed->peer_close_reason, adp::CloseReason::Unspecified);
 }
 
-// U4: an admission refusal says so.
+// An admission refusal says so.
 TEST(ReleaseCompatTest, AnAdmissionRefusalSaysSo) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create(false);
+  auto fixture = PeerLinkFixture::Create(false);
   ASSERT_TRUE(static_cast<bool>(fixture));
   fixture->mgr_b->SetInboundAdmission([] { return false; });
   auto out = DialBob(*fixture);
@@ -3641,12 +3641,12 @@ TEST(ReleaseCompatTest, AnAdmissionRefusalSaysSo) {
   EXPECT_EQ(failed->peer_close_reason, adp::CloseReason::Admission);
 }
 
-// U4 / U5: a ServerHello of an MSH version the dialer does not speak (a newer responder) fails the dial at once as a
+// A ServerHello of an MSH version the dialer does not speak (a newer responder) fails the dial at once as a
 // version mismatch — not "handshake failed" — and the event says the peer is newer: this side must update.
 TEST(ReleaseCompatTest, AServerHelloOfANewerMshVersionIsAVersionMismatchPeerNewer) {
   ASSERT_GE(sodium_init(), 0);
   std::shared_ptr<RewriteHandshakeIo> io;
-  auto fixture = MeshLinkFixture::Create(false, {}, {}, [&](std::shared_ptr<adp::DatagramIo> inner) {
+  auto fixture = PeerLinkFixture::Create(false, {}, {}, [&](std::shared_ptr<adp::DatagramIo> inner) {
     io = std::make_shared<RewriteHandshakeIo>(std::move(inner), SetHelloVersion(MshMessageType::ServerHello, 2));
     return io;
   });
@@ -3669,12 +3669,12 @@ TEST(ReleaseCompatTest, AServerHelloOfANewerMshVersionIsAVersionMismatchPeerNewe
   EXPECT_EQ(failed->version_mismatch->skew, VersionSkew::PeerNewer);
 }
 
-// U4 / U5: a responder that does not speak the ClientHello's MSH version (here an older dialer's, v0) drops it as a
+// A responder that does not speak the ClientHello's MSH version (here an older dialer's, v0) drops it as a
 // version mismatch, the peer older, and its Close names the versions it speaks; the dialer stops at once on it.
 TEST(ReleaseCompatTest, AClientHelloOfAnotherMshVersionGetsACloseNamingTheResponders) {
   ASSERT_GE(sodium_init(), 0);
   std::shared_ptr<RewriteHandshakeIo> io;
-  auto fixture = MeshLinkFixture::Create(false, {}, {}, [&](std::shared_ptr<adp::DatagramIo> inner) {
+  auto fixture = PeerLinkFixture::Create(false, {}, {}, [&](std::shared_ptr<adp::DatagramIo> inner) {
     io = std::make_shared<RewriteHandshakeIo>(std::move(inner), RewriteHandshakeIo::Rewrite{},
                                               SetHelloVersion(MshMessageType::ClientHello, 0));
     return io;
@@ -3725,7 +3725,7 @@ private:
   std::vector<uint8_t> versions_;
 };
 
-// U5: a wire version mismatch says who must update: the peer's versions compared with ours.
+// A wire version mismatch says who must update: the peer's versions compared with ours.
 TEST(ReleaseCompatTest, AWireVersionMismatchSaysWhoMustUpdate) {
   ASSERT_GE(sodium_init(), 0);
   const struct {
@@ -3738,7 +3738,7 @@ TEST(ReleaseCompatTest, AWireVersionMismatchSaysWhoMustUpdate) {
       {{1, 3}, VersionSkew::Unknown, "not v2"},
   };
   for (const auto& c : cases) {
-    auto fixture = MeshLinkFixture::Create(false, {}, {}, [&](std::shared_ptr<adp::DatagramIo> inner) {
+    auto fixture = PeerLinkFixture::Create(false, {}, {}, [&](std::shared_ptr<adp::DatagramIo> inner) {
       return std::make_shared<WireVersionIo>(std::move(inner), c.theirs);
     });
     ASSERT_TRUE(static_cast<bool>(fixture));
@@ -3767,10 +3767,10 @@ TEST(ReleaseCompatTest, CompareVersions) {
   EXPECT_STREQ(VersionSkewName(VersionSkew::PeerOlder), "peer-older");
 }
 
-// U4: stopping says so in each Close; a v6.0.0 peer reads it as a plain Close, and this release records the reason.
+// Stopping says so in each Close; a v6.0.0 peer reads it as a plain Close, and this release records the reason.
 TEST(ReleaseCompatTest, AShutdownSaysSoInItsClose) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create(false);
+  auto fixture = PeerLinkFixture::Create(false);
   ASSERT_TRUE(static_cast<bool>(fixture));
   auto out = DialBob(*fixture);
   ASSERT_TRUE(out.result.has_value());
@@ -3784,11 +3784,11 @@ TEST(ReleaseCompatTest, AShutdownSaysSoInItsClose) {
   EXPECT_EQ(dropped->peer_close_reason, adp::CloseReason::Shutdown);
 }
 
-// U6: an offer the responder cannot read (a later release's leading byte) is recorded as "unreadable offer, byte N",
+// An offer the responder cannot read (a later release's leading byte) is recorded as "unreadable offer, byte N",
 // and the responder still answers with its own offer — so the dialer learns what the responder runs.
 TEST(ReleaseCompatTest, AnUnreadableOfferIsStillAnsweredWithOurs) {
   ASSERT_GE(sodium_init(), 0);
-  auto fixture = MeshLinkFixture::Create(false);
+  auto fixture = PeerLinkFixture::Create(false);
   ASSERT_TRUE(static_cast<bool>(fixture));
   fixture->mgr_b->SetAdvertisedNodeInfo("9.9.9", {});
   fixture->mgr_a->SetCapabilityOfferBytesForTest({5, 0xAA, 0xBB});

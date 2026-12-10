@@ -2,7 +2,7 @@
 #include "amp/L3/Types.h"
 #include "amp/link/AmpRuntime.h"
 #include "amp/testing/LinkFaults.h"
-#include "support/mesh_test_harness.h"
+#include "support/amp_test_harness.h"
 
 #include <gtest/gtest.h>
 #include <sodium.h>
@@ -13,7 +13,7 @@
 #include <vector>
 
 // The testing header's faults (amp/testing/LinkFaults.h, v7.8): a link's association lost below the link plane (told
-// to the peer, or silently: a NAT rebind), and a channel closed by its mux with no session asked — what pp-cpp-mesh's
+// to the peer, or silently: a NAT rebind), and a channel closed by its mux with no session asked — what a host's
 // tests did through FindLink(...)->ConnectionOrNull()->Close() and Mux()->CloseChannel.
 
 namespace amp_test {
@@ -29,14 +29,14 @@ using pp::amp::testing::LoseAssociation;
 
 constexpr const char* kProto = "/test/link-faults/1";
 
-std::unique_ptr<AmpMeshHarness> Harness() {
+std::unique_ptr<AmpTestHarness> Harness() {
   EXPECT_GE(sodium_init(), 0);
-  auto created = AmpMeshHarness::Create();
+  auto created = AmpTestHarness::Create();
   EXPECT_TRUE(created.isOk());
   return std::move(created.value());
 }
 
-void Turns(AmpMeshHarness& h, const int n = 10, const int64_t ms = 20) {
+void Turns(AmpTestHarness& h, const int n = 10, const int64_t ms = 20) {
   for (int i = 0; i < n; ++i) {
     (void)h.runtime_a->Drive();
     (void)h.runtime_b->Drive();
@@ -44,7 +44,7 @@ void Turns(AmpMeshHarness& h, const int n = 10, const int64_t ms = 20) {
   }
 }
 
-std::optional<LinkHandle> Associate(AmpMeshHarness& h) {
+std::optional<LinkHandle> Associate(AmpTestHarness& h) {
   bool done = false;
   bool ok = false;
   h.runtime_a->EnsureAssociation("b", [&](pp::amp::LinkRoe r) {
@@ -65,7 +65,7 @@ struct Drops {
   std::vector<LinkEvent> a;
   std::vector<LinkEvent> b;
 };
-std::shared_ptr<Drops> WatchDrops(AmpMeshHarness& h) {
+std::shared_ptr<Drops> WatchDrops(AmpTestHarness& h) {
   auto drops = std::make_shared<Drops>();
   h.runtime_a->AddLinkEventListener([drops](const LinkEvent& e) {
     if (e.kind == LinkEvent::Kind::Dropped) {

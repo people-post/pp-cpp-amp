@@ -1,6 +1,6 @@
 set(_PP_AMP_PERF_SUPPORT
-  ${PP_AMP_SOURCE_ROOT}/tests/support/mesh_harness_support.cpp
-  ${PP_AMP_SOURCE_ROOT}/tests/support/mesh_test_harness.cpp
+  ${PP_AMP_SOURCE_ROOT}/tests/support/amp_harness_support.cpp
+  ${PP_AMP_SOURCE_ROOT}/tests/support/amp_test_harness.cpp
   ${PP_AMP_SOURCE_ROOT}/tests/support/amp_integration_harness.cpp)
 
 add_executable(pp_amp_perf

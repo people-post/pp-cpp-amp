@@ -107,7 +107,7 @@ public:
    * Block until a datagram may be ready to read, `timeout` passes, or WakeWaiter() is called; true when the IO
    * says something is readable (a socket poll), false otherwise. Called only by the thread that reads.
    * OsUdpDatagramIo polls its socket: an idle reader wakes as a datagram arrives, not at the next fixed tick — a
-   * blind wait let a busy socket's small buffer overflow before it (pp-dude stress lab, 2026-11-11). Default
+   * blind wait let a busy socket's small buffer overflow before it (a stress lab, 2026-11-11). Default
    * (no socket): wait out `timeout` or the wake.
    */
   virtual bool WaitReadable(const std::chrono::milliseconds timeout) {

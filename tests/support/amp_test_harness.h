@@ -8,7 +8,7 @@
 #include "amp/link/AmpRuntime.h"
 #include "amp/link/AmpStack.h"
 #include "amp/link/RuntimeAccess.h"
-#include "support/mesh_harness_support.h"
+#include "support/amp_harness_support.h"
 
 #include <functional>
 #include <memory>
@@ -21,7 +21,7 @@ namespace amp_test {
  * MemoryDatagramIo and a VirtualClock), driven by hand. `runtime_a` / `runtime_b` are the supported surface; `ep_*` and
  * `mgr_*` reach behind it (RuntimeAccess) for white-box tests of the internal classes.
  */
-struct AmpMeshHarness {
+struct AmpTestHarness {
   std::shared_ptr<pp::adp::VirtualClock> clock;
   std::shared_ptr<pp::adp::MemoryDatagramHub> hub;
   std::shared_ptr<pp::adp::MemoryDatagramIo> io_a;
@@ -47,9 +47,9 @@ struct AmpMeshHarness {
   pp::amp::PeerLinkManager& mgr_a() { return pp::amp::RuntimeAccess::Links(*runtime_a); }
   pp::amp::PeerLinkManager& mgr_b() { return pp::amp::RuntimeAccess::Links(*runtime_b); }
 
-  static pp::Roe<std::unique_ptr<AmpMeshHarness>> Create();
+  static pp::Roe<std::unique_ptr<AmpTestHarness>> Create();
   /** Fills `harness` (a subclass's too): clock, hub, both nodes, started. */
-  static pp::Roe<void> Build(AmpMeshHarness& harness, const pp::amp::PeerLinkConfig& link_config);
+  static pp::Roe<void> Build(AmpTestHarness& harness, const pp::amp::PeerLinkConfig& link_config);
 
   void PumpBoth();
   void PumpUntil(const std::function<bool()>& done, size_t max_rounds = 500);
