@@ -6,6 +6,7 @@
 #include "amp/L3/Capability.h"
 #include "amp/L3/ChannelPolicy.h"
 #include "amp/L3/ChannelSession.h"
+#include "amp/L3/TrafficCounters.h"
 #include "amp/L2/Types.h"
 #include "amp/link/CodedFailure.h"
 #include "amp/link/DialBook.h"
@@ -313,6 +314,8 @@ public:
   uint64_t InboundRefusedByAdmission() const { return inbound_refused_by_admission_.load(std::memory_order_relaxed); }
   /** What the budgets (PeerLinkConfig::budgets) turned away, since start. Any thread. */
   PeerLinkBudgetStats BudgetStats() const;
+  /** Every link's sends by traffic class since start (pp-specs traffic-classes TC012). Any thread. */
+  TrafficStats TrafficStatsSnapshot() const { return traffic_counters_->Snapshot(); }
   /** Open L3 channels across every link, by protocol id (aggregate; io-thread or under the io lock). */
   std::unordered_map<std::string, size_t> CountOpenChannelsByProtocol() const;
   /**
@@ -494,6 +497,8 @@ private:
   /** Peers a burst with options is punching, and by how many bursts (NotePunching; strand_mu_). */
   std::unordered_map<std::string, int> punching_;
   std::atomic<uint64_t> opens_over_budget_{0};
+  /** Every link's sends by traffic class (TrafficStats), outliving the links. */
+  std::shared_ptr<TrafficCounters> traffic_counters_ = std::make_shared<TrafficCounters>();
   std::atomic<uint64_t> rekeys_held_{0};
   std::atomic<uint64_t> rekey_acks_ignored_{0};
   std::vector<std::pair<LinkHandle, LinkDropReason>> pending_drops_;

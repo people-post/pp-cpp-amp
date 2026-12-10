@@ -1,11 +1,13 @@
 #pragma once
 
 #include "amp/L3/AmpChannelLimits.h"
+#include "amp/L3/TrafficClass.h"
 #include "amp/L3/Types.h"
 
 #include <chrono>
 #include <cstddef>
 #include <functional>
+#include <optional>
 
 namespace pp::amp {
 
@@ -38,7 +40,18 @@ struct ChannelPolicy {
    * the channel closes — whatever else shares the link keeps its own.
    */
   KeepaliveTier keepalive = KeepaliveTier::None;
+  /**
+   * How urgent this side's sends on the channel are (pp-specs traffic-classes TC001–TC002): which of its frames go
+   * first when frames wait to be sent. Local only, never on the wire; nullopt: DefaultTrafficClass(cls). A bound
+   * channel's class can change while it lasts (ChannelSession::SetTrafficClass).
+   */
+  std::optional<TrafficClass> traffic;
 };
+
+/** The traffic class a policy's sends get: its own, or its channel class's default. */
+inline TrafficClass EffectiveTrafficClass(const ChannelPolicy& policy) {
+  return policy.traffic.value_or(DefaultTrafficClass(policy.cls));
+}
 
 /** Generic reliable JSON / control RPC profile (chat, history, dial-back, …). */
 inline ChannelPolicy ControlJsonChannelPolicy(std::chrono::milliseconds read_timeout = std::chrono::milliseconds{

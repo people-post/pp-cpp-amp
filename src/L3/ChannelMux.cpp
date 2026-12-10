@@ -213,7 +213,8 @@ const ChannelMux::ChannelRecord* ChannelMux::ChannelById(const uint32_t channel_
   return &it->second;
 }
 
-Roe<void> ChannelMux::SendFrame(const ChannelFrame& frame, ChannelRecord& channel) {
+Roe<void> ChannelMux::SendFrame(const ChannelFrame& frame, ChannelRecord& channel,
+                                const std::optional<TrafficClass> cls) {
   if (!transport_) {
     return Error("amp mux: no transport");
   }
@@ -221,7 +222,7 @@ Roe<void> ChannelMux::SendFrame(const ChannelFrame& frame, ChannelRecord& channe
   if (!wire) {
     return wire.error();
   }
-  return SendWire(frame.header.channel_id, QosForClass(channel.policy.cls), std::move(*wire));
+  return SendWire(frame.header.channel_id, QosForClass(channel.policy.cls), std::move(*wire), cls);
 }
 
 bool ChannelMux::HasReliableCredit() const {
@@ -237,69 +238,88 @@ Roe<void> ChannelMux::Transport(const adp::QosClass qos, const std::vector<uint8
   return transport_(qos, wire);
 }
 
-Roe<void> ChannelMux::SendWire(const uint32_t channel_id, const adp::QosClass qos, std::vector<uint8_t> wire) {
+std::optional<TrafficClass> ChannelMux::MessageClass(const uint32_t channel_id, const std::optional<TrafficClass> cls) {
+  if (!cls) {
+    return std::nullopt;
+  }
+  const auto* channel = ChannelById(channel_id);
+  if (channel && QosForClass(channel->policy.cls) == adp::QosClass::Reliable && TrafficClassOf(channel_id) != *cls) {
+    (void)SetTrafficClass(channel_id, *cls); // a reliable channel's frames keep their order: the class is the channel's
+  }
+  return cls;
+}
+
+Roe<void> ChannelMux::SendWire(const uint32_t channel_id, const adp::QosClass qos, std::vector<uint8_t> wire,
+                               const std::optional<TrafficClass> message_cls) {
+  const TrafficClass cls =
+      qos == adp::QosClass::Reliable ? TrafficClassOf(channel_id) : message_cls.value_or(TrafficClassOf(channel_id));
   if (qos != adp::QosClass::Reliable) {
+    // Nothing queues a best-effort frame yet (no pacer: pp-specs traffic-classes phase 2); it goes at once.
+    counters_->NoteSent(cls, wire.size(), 0, false, NowMs());
     return Transport(qos, wire);
   }
   FlushQueued();
-  auto queue = send_queues_.find(channel_id);
-  const bool channelWaiting = queue != send_queues_.end() && !queue->second.empty();
-  if (!channelWaiting && HasReliableCredit()) {
+  const int64_t now = NowMs();
+  // FlushQueued sent all it could: with window left, nothing else waits (caps never hold the link idle).
+  if (!scheduler_.Waiting(channel_id) && HasReliableCredit()) {
+    scheduler_.Charge(channel_id, cls, wire.size(), now);
+    counters_->NoteSent(cls, wire.size(), 0, false, now);
     return Transport(qos, wire);
   }
-  // Window full (or this channel is already waiting): hold it, in order.
-  if (queued_bytes_ + wire.size() > tuning_.max_queued_bytes) {
+  // Window full, or this channel already waiting: hold it, in order.
+  if (scheduler_.Bytes() + wire.size() > tuning_.max_queued_bytes) {
+    counters_->NoteRefused(cls);
     return Error("amp mux: send queue full");
   }
-  queued_bytes_ += wire.size();
-  auto& channelQueue = send_queues_[channel_id];
-  if (channelQueue.empty()) {
-    send_order_.push_back(channel_id);
-  }
-  channelQueue.push_back(QueuedFrame{std::move(wire)});
+  scheduler_.Push(channel_id, cls, std::move(wire), now);
   return Roe<void>();
 }
 
 void ChannelMux::FlushQueued() {
-  while (!send_order_.empty() && HasReliableCredit()) {
-    const uint32_t channel_id = send_order_.front();
-    send_order_.pop_front();
-    auto it = send_queues_.find(channel_id);
-    if (it == send_queues_.end() || it->second.empty()) {
-      continue;
+  if (scheduler_.Frames() == 0) {
+    return;
+  }
+  const int64_t now = NowMs();
+  while (HasReliableCredit()) {
+    auto taken = scheduler_.Take(now);
+    if (!taken) {
+      break;
     }
-    QueuedFrame frame = std::move(it->second.front());
-    it->second.pop_front();
-    queued_bytes_ -= frame.wire.size();
+    counters_->NoteSent(taken->cls, taken->wire.size(), std::max<int64_t>(0, now - taken->queued_ms), true, now);
     // A transport failure here has no caller to report to; the link layer
     // handles a dead connection, and the peer's reassembly times out.
-    (void)Transport(adp::QosClass::Reliable, frame.wire);
-    if (it->second.empty()) {
-      send_queues_.erase(it);
-    } else {
-      send_order_.push_back(channel_id); // round-robin: other channels go next
-    }
+    (void)Transport(adp::QosClass::Reliable, taken->wire);
   }
 }
 
 void ChannelMux::DropQueued(const uint32_t channel_id) {
-  auto it = send_queues_.find(channel_id);
-  if (it == send_queues_.end()) {
-    return;
-  }
-  for (const auto& frame : it->second) {
-    queued_bytes_ -= frame.wire.size();
-  }
-  send_queues_.erase(it);
-  // Its stale entry in send_order_ is skipped by FlushQueued.
+  (void)scheduler_.Forget(channel_id);
 }
 
 size_t ChannelMux::QueuedFrameCount() const {
-  size_t count = 0;
-  for (const auto& [_, queue] : send_queues_) {
-    count += queue.size();
+  return scheduler_.Frames();
+}
+
+void ChannelMux::SetTrafficCounters(std::shared_ptr<TrafficCounters> counters) {
+  if (counters) {
+    counters_ = std::move(counters);
   }
-  return count;
+}
+
+Roe<void> ChannelMux::SetTrafficClass(const uint32_t channel_id, const TrafficClass cls) {
+  auto* channel = ChannelById(channel_id);
+  if (!channel) {
+    return Error("amp mux: traffic class on unknown channel");
+  }
+  channel->policy.traffic = cls;
+  scheduler_.SetClass(channel_id, cls);
+  FlushQueued(); // a raised channel may go now
+  return Roe<void>();
+}
+
+TrafficClass ChannelMux::TrafficClassOf(const uint32_t channel_id) const {
+  const auto* channel = ChannelById(channel_id);
+  return channel ? EffectiveTrafficClass(channel->policy) : TrafficClass::Messages;
 }
 
 Roe<uint32_t> ChannelMux::OpenOutbound(const std::string& protocol_id, ChannelPolicy policy,
@@ -375,6 +395,7 @@ Roe<void> ChannelMux::ApplyChannelPolicy(const uint32_t channel_id, ChannelPolic
   channel->policy = std::move(policy);
   channel->reassembly = ReassemblyFor(channel->policy);
   channel->read_clock_ms = -1; // a (re)bound reader gets a full read_timeout
+  scheduler_.SetClass(channel_id, EffectiveTrafficClass(channel->policy));
   return Roe<void>();
 }
 
@@ -408,9 +429,7 @@ void ChannelMux::ClearProtocolHandlers() {
 
 std::vector<std::function<void()>> ChannelMux::DetachAllChannels() {
   std::vector<std::function<void()>> notices;
-  send_queues_.clear();
-  send_order_.clear();
-  queued_bytes_ = 0;
+  scheduler_.Clear();
   for (auto& [id, channel] : channels_) {
     channel.state = ChannelState::Closed;
     channel.on_data = nullptr;
@@ -676,7 +695,8 @@ void ChannelMux::AdvanceTxSeq(const uint32_t channel_id) {
   }
 }
 
-Roe<void> ChannelMux::SendData(const uint32_t channel_id, const std::span<const uint8_t> payload) {
+Roe<void> ChannelMux::SendData(const uint32_t channel_id, const std::span<const uint8_t> payload,
+                               const std::optional<TrafficClass> cls) {
   auto* channel = ChannelById(channel_id);
   if (!channel || channel->state != ChannelState::Open) {
     return Error("amp mux: send on closed channel");
@@ -685,13 +705,14 @@ Roe<void> ChannelMux::SendData(const uint32_t channel_id, const std::span<const 
     return Error("amp mux: payload too large");
   }
   if (payload.size() > max_frame_bytes_ - kChannelHeaderBytes || !transport_) {
-    return SendData(channel_id, std::vector<uint8_t>(payload.begin(), payload.end())); // fragments
+    return SendData(channel_id, std::vector<uint8_t>(payload.begin(), payload.end()), cls); // fragments
   }
   ChannelHeader header;
   header.frame_type = ChannelFrameType::Data;
   header.channel_id = channel_id;
   header.channel_seq = channel->tx_seq;
-  auto sent = SendWire(channel_id, QosForClass(channel->policy.cls), ChannelWire::EncodeData(header, payload));
+  auto sent = SendWire(channel_id, QosForClass(channel->policy.cls), ChannelWire::EncodeData(header, payload),
+                       MessageClass(channel_id, cls));
   if (!sent) {
     return sent.error();
   }
@@ -699,7 +720,8 @@ Roe<void> ChannelMux::SendData(const uint32_t channel_id, const std::span<const 
   return Roe<void>();
 }
 
-Roe<void> ChannelMux::SendData(const uint32_t channel_id, std::vector<uint8_t> payload) {
+Roe<void> ChannelMux::SendData(const uint32_t channel_id, std::vector<uint8_t> payload,
+                               const std::optional<TrafficClass> cls) {
   auto* channel = ChannelById(channel_id);
   if (!channel || channel->state != ChannelState::Open) {
     return Error("amp mux: send on closed channel");
@@ -715,7 +737,12 @@ Roe<void> ChannelMux::SendData(const uint32_t channel_id, std::vector<uint8_t> p
     frame.header.channel_id = channel_id;
     frame.header.channel_seq = channel->tx_seq;
     frame.payload = std::move(payload);
-    auto sent = SendFrame(frame, *channel);
+    const auto message_cls = MessageClass(channel_id, cls);
+    channel = ChannelById(channel_id); // a raised channel's waiting frames may have gone (and a loopback answered)
+    if (!channel || channel->state != ChannelState::Open) {
+      return Error("amp mux: channel closed while sending");
+    }
+    auto sent = SendFrame(frame, *channel, message_cls);
     if (!sent) {
       return sent.error();
     }
@@ -733,9 +760,15 @@ Roe<void> ChannelMux::SendData(const uint32_t channel_id, std::vector<uint8_t> p
   const auto frag_count = static_cast<uint16_t>(needed);
   // Fragments the window cannot take now wait in the send queue, so a message
   // larger than the window (or several at once) still goes out in full.
+  const auto message_cls = MessageClass(channel_id, cls);
+  channel = ChannelById(channel_id);
+  if (!channel || channel->state != ChannelState::Open) {
+    return Error("amp mux: channel closed while sending");
+  }
   const adp::QosClass qos = QosForClass(channel->policy.cls);
   // Refuse up front rather than strand a partial message at the queue cap.
-  if (qos == adp::QosClass::Reliable && queued_bytes_ + payload.size() > tuning_.max_queued_bytes) {
+  if (qos == adp::QosClass::Reliable && scheduler_.Bytes() + payload.size() > tuning_.max_queued_bytes) {
+    counters_->NoteRefused(EffectiveTrafficClass(channel->policy));
     return Error("amp mux: send queue full");
   }
   for (uint16_t i = 0; i < frag_count; ++i) {
@@ -750,7 +783,7 @@ Roe<void> ChannelMux::SendData(const uint32_t channel_id, std::vector<uint8_t> p
     if (!wire) {
       return wire.error();
     }
-    auto sent = SendWire(channel_id, qos, std::move(*wire));
+    auto sent = SendWire(channel_id, qos, std::move(*wire), message_cls);
     if (!sent) {
       return sent.error();
     }
@@ -916,7 +949,7 @@ std::optional<int64_t> ChannelMux::NextTickDueMs(const int64_t now_ms) const {
       due = at;
     }
   };
-  if (!send_queues_.empty()) {
+  if (scheduler_.Frames() > 0) {
     note(now_ms);
   }
   for (const auto& [_, channel] : channels_) {
@@ -939,6 +972,7 @@ void ChannelMux::Tick(const int64_t now_ms) {
   }
   ExpireIdleReaders(now_ms);
   FlushQueued();
+  scheduler_.Sweep(now_ms);
 }
 
 } // namespace pp::amp

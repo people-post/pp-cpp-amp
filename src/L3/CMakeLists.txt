@@ -4,7 +4,10 @@ pp_amp_add_library(pp_amp_l3
   ChannelMux.cpp
   ChannelSession.cpp
   ChannelWire.cpp
-  MessageReassembly.cpp)
+  MessageReassembly.cpp
+  SendScheduler.cpp
+  TrafficClass.cpp
+  TrafficCounters.cpp)
 
 target_link_libraries(pp_amp_l3 PUBLIC pp_amp_l2 pp_amp_l1)
 

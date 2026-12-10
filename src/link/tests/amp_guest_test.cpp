@@ -116,6 +116,7 @@ TEST(AmpGuestTest, AGuestPostsAndTimesOnTheHostsLane) {
   int fired = 0;
   int cancelled = 0;
   guest.PostToIo([&] { ++posted; });
+  guest.PostToIo([&] { ++posted; }, pp::amp::TrafficTier::Immediate);
   const int64_t start = guest.NowMs();
   int64_t fired_at = 0;
   (void)guest.PostAfter(100ms, [&] {
@@ -126,7 +127,9 @@ TEST(AmpGuestTest, AGuestPostsAndTimesOnTheHostsLane) {
   guest.CancelTimer(doomed);
 
   h->runtime_a->Drive();
-  EXPECT_EQ(posted, 1);
+  EXPECT_EQ(posted, 2);
+  EXPECT_EQ(guest.TrafficByClass().Of(pp::amp::TrafficClass::Audio).frames, 0u);
+  EXPECT_FALSE(guest.TransferBudget(pp::amp::TrafficClass::Background).paused);
   EXPECT_EQ(fired, 0);
   for (int i = 0; i < 30 && fired == 0; ++i) {
     h->clock->Advance(10);

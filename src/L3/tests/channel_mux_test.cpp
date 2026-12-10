@@ -772,6 +772,115 @@ TEST(ChannelMuxTest, QueuedChannelsShareWindowRoundRobin) {
   EXPECT_TRUE(bigDone);
 }
 
+// Traffic classes (pp-specs traffic-classes TC001–TC003): when frames wait for window space, a control reply goes
+// before a transfer queued earlier, and background goes only when nothing else waits.
+TEST(ChannelMuxTest, QueuedFramesGoByTrafficClass) {
+  auto link_result = test::AmpTestLink::Create();
+  ASSERT_TRUE(static_cast<bool>(link_result));
+  auto& link = **link_result;
+  ChannelPolicy background = TestBulkPolicy();
+  background.traffic = TrafficClass::Background;
+  auto sync = link.initiator.mux.OpenOutbound("/test/history/1.0.0", background);
+  auto file = link.initiator.mux.OpenOutbound("/test/chat-blob/1.0.0", TestBulkPolicy());
+  auto reply = link.initiator.mux.OpenOutbound("/test/chat/1.0.0", ControlJsonChannelPolicy());
+  ASSERT_TRUE(static_cast<bool>(sync) && static_cast<bool>(file) && static_cast<bool>(reply));
+  WindowedTransport transport;
+  transport.Attach(link);
+
+  std::vector<uint32_t> arrivals;
+  for (const uint32_t id : {*sync, *file, *reply}) {
+    link.responder.mux.SetDataHandler(
+        id, [&arrivals](uint32_t channel, std::vector<uint8_t>) { arrivals.push_back(channel); });
+  }
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*sync, std::vector<uint8_t>(3 * 900, 1))));
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*file, std::vector<uint8_t>(3 * 900, 2))));
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*reply, {'o', 'k'})));
+  EXPECT_GT(link.initiator.mux.QueuedFrameCount(), 0u);
+
+  transport.window = 1; // one frame per tick
+  for (int i = 0; i < 20 && link.initiator.mux.QueuedFrameCount() > 0; ++i) {
+    transport.AckAndTick(link);
+  }
+  EXPECT_EQ(arrivals, (std::vector<uint32_t>{*reply, *file, *sync}));
+
+  const TrafficStats stats = link.initiator.mux.Counters().Snapshot();
+  EXPECT_EQ(stats.Of(TrafficClass::Control).frames, 2u) << "its OPEN, then its reply";
+  EXPECT_EQ(stats.Of(TrafficClass::Control).waited, 1u);
+  EXPECT_GT(stats.Of(TrafficClass::ForegroundTransfer).frames, 1u);
+  EXPECT_GT(stats.Of(TrafficClass::Background).bytes, 3u * 900u);
+}
+
+// A request raised while it waits (TC002): a background send whose file was opened overtakes a transfer.
+TEST(ChannelMuxTest, ARaisedChannelOvertakes) {
+  auto link_result = test::AmpTestLink::Create();
+  ASSERT_TRUE(static_cast<bool>(link_result));
+  auto& link = **link_result;
+  ChannelPolicy background = TestBulkPolicy();
+  background.traffic = TrafficClass::Background;
+  auto prefetch = link.initiator.mux.OpenOutbound("/test/prefetch/1.0.0", background);
+  auto file = link.initiator.mux.OpenOutbound("/test/chat-blob/1.0.0", TestBulkPolicy());
+  ASSERT_TRUE(static_cast<bool>(prefetch) && static_cast<bool>(file));
+  WindowedTransport transport;
+  transport.Attach(link);
+  std::vector<uint32_t> arrivals;
+  for (const uint32_t id : {*prefetch, *file}) {
+    link.responder.mux.SetDataHandler(
+        id, [&arrivals](uint32_t channel, std::vector<uint8_t>) { arrivals.push_back(channel); });
+  }
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*prefetch, std::vector<uint8_t>(3 * 900, 1))));
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*file, std::vector<uint8_t>(6 * 900, 2))));
+  EXPECT_EQ(link.initiator.mux.TrafficClassOf(*prefetch), TrafficClass::Background);
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SetTrafficClass(*prefetch, TrafficClass::Control)));
+  EXPECT_EQ(link.initiator.mux.TrafficClassOf(*prefetch), TrafficClass::Control);
+  transport.window = 1;
+  for (int i = 0; i < 30 && link.initiator.mux.QueuedFrameCount() > 0; ++i) {
+    transport.AckAndTick(link);
+  }
+  EXPECT_EQ(arrivals, (std::vector<uint32_t>{*prefetch, *file}));
+  EXPECT_FALSE(link.initiator.mux.SetTrafficClass(9999, TrafficClass::Control).isOk());
+}
+
+// A message names its class (TC002): a best-effort channel's frames are each their own (a call's audio and video on one
+// media channel); on a reliable channel the class becomes the channel's.
+TEST(ChannelMuxTest, AMessageNamesItsClass) {
+  auto link_result = test::AmpTestLink::Create();
+  ASSERT_TRUE(static_cast<bool>(link_result));
+  auto& link = **link_result;
+  int64_t now = 5'000;
+  link.initiator.mux.SetClock([&now] { return now; });
+  auto media = link.initiator.mux.OpenOutbound("/test/call-media/1.0.0", TestRealtimePolicy());
+  auto chat = link.initiator.mux.OpenOutbound("/test/chat/1.0.0", ControlJsonChannelPolicy());
+  ASSERT_TRUE(static_cast<bool>(media) && static_cast<bool>(chat));
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*media, {'a'}, TrafficClass::Audio)));
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*media, {'v', 'v'}, TrafficClass::LiveVideo)));
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*media, {'v'})));
+  EXPECT_EQ(link.initiator.mux.TrafficClassOf(*media), TrafficClass::LiveVideo) << "per message only";
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*chat, {'h'}, TrafficClass::Messages)));
+  EXPECT_EQ(link.initiator.mux.TrafficClassOf(*chat), TrafficClass::Messages) << "the reliable channel's from now on";
+  const TrafficStats stats = link.initiator.mux.Counters().Snapshot();
+  EXPECT_EQ(stats.Of(TrafficClass::Audio).frames, 1u);
+  EXPECT_EQ(stats.Of(TrafficClass::Audio).last_sent_ms, 5'000);
+  EXPECT_EQ(stats.Of(TrafficClass::LiveVideo).frames, 3u) << "its OPEN and two frames";
+  EXPECT_EQ(stats.Of(TrafficClass::Messages).frames, 1u);
+  EXPECT_TRUE(TrafficBudgetFor(TrafficClass::Background, stats, 6'000).paused) << "audio is flowing";
+}
+
+// A full send queue's refusals are counted by class.
+TEST(ChannelMuxTest, RefusalsOfAFullQueueAreCounted) {
+  auto link_result = test::AmpTestLink::Create();
+  ASSERT_TRUE(static_cast<bool>(link_result));
+  auto& link = **link_result;
+  MuxTuning tuning;
+  tuning.max_queued_bytes = 4096;
+  link.initiator.mux.SetTuning(tuning);
+  auto file = link.initiator.mux.OpenOutbound("/test/chat-blob/1.0.0", TestBulkPolicy());
+  ASSERT_TRUE(static_cast<bool>(file));
+  WindowedTransport transport;
+  transport.Attach(link);
+  EXPECT_FALSE(link.initiator.mux.SendData(*file, std::vector<uint8_t>(10 * 900, 1)).isOk());
+  EXPECT_EQ(link.initiator.mux.Counters().Snapshot().Of(TrafficClass::ForegroundTransfer).refused, 1u);
+}
+
 TEST(ChannelMuxTest, BestEffortFramesNeverQueue) {
   auto link_result = test::AmpTestLink::Create();
   ASSERT_TRUE(static_cast<bool>(link_result));

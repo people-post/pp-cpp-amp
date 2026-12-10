@@ -172,6 +172,14 @@ Media vs control separation uses **channels + QoS**, not separate UDP associatio
 
 Port today’s `StreamIoPolicy` concepts (`CallMediaIoPolicy`, `ControlJsonIoPolicy`, …) to **channel policies** at L3.
 
+### Traffic classes (local, not on the wire)
+
+Beside its class on the wire, a channel has a **traffic class** on each side: how urgent that side's sends on it are
+(pp-specs [traffic-classes](https://github.com/people-post/pp-specs/tree/main/programs/traffic-classes); [HOST_API § Traffic classes](HOST_API.md#traffic-classes-v81)). The mux's
+`SendScheduler` orders frames waiting for window space by it: tier 1 earliest deadline first, tier 2 by weight,
+tier 3 last, each stream within a work-conserving rate cap; a channel's own frames stay in order. Per-class counts
+are kept per runtime (`AmpRuntime::TrafficByClass`).
+
 ## L2-full security (summary)
 
 - **MSH** (Message Session Handshake): PQ peer authentication + forward secrecy — message-native transcript; semantic reference [libp2p-pq-transport](https://github.com/people-post/pp-dude/blob/main/projects/_archive/libp2p-pq-transport/DESIGN.md) (ML-KEM-768 + ML-DSA-65).
