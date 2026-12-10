@@ -1,5 +1,7 @@
 #include "amp/L3/Capability.h"
 
+#include "amp/L3/ChannelWire.h"
+
 namespace pp::amp {
 
 namespace {

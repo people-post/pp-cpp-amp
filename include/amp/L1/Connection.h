@@ -63,19 +63,7 @@ struct OpenParams {
   bool dialer_backoff = false;
 };
 
-/** One association's Reliable traffic figures (the per-link slice of `EndpointStats`). */
-struct ConnectionStats {
-  uint64_t reliable_sent = 0;
-  uint64_t retransmits = 0;
-  uint64_t reliable_lost = 0;
-  /** Round trips measured (Karn: acks of never-retransmitted packets) and their sum. */
-  uint64_t rtt_samples = 0;
-  uint64_t rtt_sum_ms = 0;
-  /** Smoothed round trip (RFC 6298 SRTT, α = 1/8); -1 before the first sample. */
-  int64_t srtt_ms = -1;
-  /** Round-trip variation (RFC 6298 RTTVAR, β = 1/4); -1 before the first sample. */
-  int64_t rttvar_ms = -1;
-};
+// ConnectionStats is in the supported L1/Types.h (v7.8); this header keeps naming it through its include.
 
 class Connection : public std::enable_shared_from_this<Connection> {
 public:

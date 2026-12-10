@@ -1,7 +1,9 @@
 #pragma once
 
 #include "amp/L1/Types.h"
+#include "amp/L3/AmpChannelLimits.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -55,6 +57,33 @@ enum class ChannelState : uint8_t {
   Opening = 1,
   Open = 2,
   Closing = 3,
+};
+
+/**
+ * The RESET code every reset sent so far carries (ChannelSession::Reset's default, a read timeout, a bad message;
+ * ChannelMux::kResetCodeDefault is the same value). Amp's own codes are from 0x1'0000 up; the others are free for
+ * products (v7.8: here, so a host needs no internal header to name it).
+ */
+inline constexpr uint32_t kChannelResetCodeDefault = 1;
+
+/** Channel-mux policy a deployment may tune (PeerLinkConfig::mux; docs/TUNING.md). In L3/ChannelMux.h until v7.8. */
+struct MuxTuning {
+  size_t max_concurrent_channels = AmpChannelLimits::kMaxConcurrentChannels;
+  /** Reliable bytes waiting for transport window space; SendData beyond it fails. */
+  size_t max_queued_bytes = 32 * 1024 * 1024;
+  /** A fragmented message not completed this long after its first fragment is dropped. */
+  int64_t frag_assembly_timeout_ms = kDefaultFragAssemblyTimeoutMs;
+};
+
+/**
+ * Channel opens one peer may send (A-ADV-05, docs/HOST_API.md "Budgets"; PeerLinkBudgets::opens). Zero is no limit: off
+ * unless a host sets one (pp-cpp-mesh's role presets do; on at v8). Each open past the budget is refused as
+ * kOpenAckTooManyChannels, which every release reads as a refusal (no wire change). In L3/ChannelMux.h until v7.8.
+ */
+struct OpenBudget {
+  /** Opens a peer may send per window, refused or not. 0: no limit. */
+  uint32_t per_window = 0;
+  int64_t window_ms = 1000;
 };
 
 inline adp::QosClass QosForClass(ChannelClass cls) {

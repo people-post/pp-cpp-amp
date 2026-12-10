@@ -1,20 +1,37 @@
 #pragma once
 
-#include "amp/L3/ChannelMux.h"
-#include "amp/link/CodedFailure.h"
-
+// Supported, and stands alone (v7.8): it includes no internal header (tests/supported_headers checks it).
 #include "amp/L1/Types.h"
-#include "amp/L2/Types.h"
-
-#include <sodium.h>
+#include "amp/L3/Capability.h"
+#include "amp/L3/Types.h"
+#include "amp/link/CodedFailure.h"
+#include "common/Error.h"
+#include "crypto/Types.h"
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace pp::amp {
+
+/** Bytes: keys, identities (pp-cpp-crypto's). In the internal L2/Types.h until v7.8, which still names it. */
+using ByteVector = pp::crypto::ByteVector;
+
+/**
+ * This node's MSH identity: the ML-DSA-65 key pair it proves in each handshake (AmpStack::Create, AmpRuntime). In the
+ * internal L2/Types.h until v7.8, which still names it.
+ */
+struct MshIdentity {
+  ByteVector ml_dsa_secret_key;
+  ByteVector ml_dsa_public_key;
+};
+
+/** In link/LinkIdentity.h (which includes this header). */
+struct LinkHandle;
 
 /** DialKey prefix of AmpRuntime::BurstDial's per-candidate ephemeral dials. */
 inline constexpr std::string_view kBurstDialKeyPrefix = "amp:burst:";
@@ -115,6 +132,25 @@ using LinkRoe = CodedRoe<void, LinkErr>;
 using ChannelRoe = CodedRoe<uint32_t, LinkErr>;
 using LinkCb = std::function<void(LinkRoe)>;
 using ChannelCb = std::function<void(ChannelRoe)>;
+/**
+ * A peer opened a channel of a protocol this node serves (AmpRuntime::SetProtocolHandler): the link it came on (bind
+ * it there: AmpRuntime::BindChannel(LinkHandle, …)), the peer's PeerId and the channel's id. On the io lane. No
+ * PeerLink& (ADR_LINK_PLANE). PeerLinkManager::ProtocolHandler until v7.8, which stays its alias until v8.
+ */
+using ProtocolHandler = std::function<void(LinkHandle handle, const std::string& remote_peer_id, uint32_t channel_id)>;
+/**
+ * A peer's capability offer arrived (AmpRuntime::SetCapabilityHandler). On the io lane.
+ * PeerLinkManager::CapabilityHandler until v7.8, which stays its alias until v8.
+ */
+using CapabilityHandler =
+    std::function<void(LinkHandle handle, const std::string& remote_peer_id, const CapabilityPayload& remote)>;
+/**
+ * Which remote peers are told this node's listen addresses in the capability offer
+ * (AmpRuntime::SetListenAddrDisclosure): asked on the io lane with the remote PeerId (empty when not known); must be
+ * cheap and thread-safe. Empty: every peer. One definition since v7.8 (AmpRuntime's and PeerLinkManager's are aliases
+ * of it).
+ */
+using ListenAddrDisclosure = std::function<bool(const std::string& remote_peer_id)>;
 /** Told the PeerId of a link that became Connected (AmpRuntime::AddPeerConnectedListener). */
 using PeerConnectedListener = std::function<void(const std::string& remote_peer_id)>;
 using PeerConnectedListenerId = uint64_t;

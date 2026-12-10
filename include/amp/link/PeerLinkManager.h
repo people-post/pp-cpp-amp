@@ -51,12 +51,9 @@ public:
 
   using LinkCb = ::pp::amp::LinkCb;
   using ChannelCb = ::pp::amp::ChannelCb;
-  /** Product/L4 inbound OPEN — no PeerLink& (ADR_LINK_PLANE). */
-  using ProtocolHandler =
-      std::function<void(LinkHandle handle, const std::string& remote_peer_id, uint32_t channel_id)>;
-  /** Product capability observer — no PeerLink& (ADR_LINK_PLANE). */
-  using CapabilityHandler =
-      std::function<void(LinkHandle handle, const std::string& remote_peer_id, const CapabilityPayload& remote)>;
+  /** The supported names are in link/Types.h (v7.8); these aliases leave at v8. */
+  using ProtocolHandler = ::pp::amp::ProtocolHandler;
+  using CapabilityHandler = ::pp::amp::CapabilityHandler;
   /** Queue association/channel completions off the establish stack (AmpRuntime::PostToIo). */
   using CompletionPoster = std::function<void(std::function<void()>)>;
   /**
@@ -121,7 +118,7 @@ public:
    * address-disclosure policy). Called on the io strand with the remote PeerId (empty when not
    * known); must be cheap and thread-safe. Unset = every peer (the default).
    */
-  using ListenAddrDisclosure = std::function<bool(const std::string& remote_peer_id)>;
+  using ListenAddrDisclosure = ::pp::amp::ListenAddrDisclosure;
   void SetListenAddrDisclosure(ListenAddrDisclosure disclosure);
 
   std::optional<std::string> PreferredMultiaddr(const std::string& peer_id) const;

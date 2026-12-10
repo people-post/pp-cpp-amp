@@ -4,3 +4,4 @@ endif()
 
 add_subdirectory(integration)
 add_subdirectory(perf)
+add_subdirectory(supported_headers)

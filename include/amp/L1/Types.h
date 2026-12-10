@@ -333,4 +333,21 @@ struct EndpointStats {
   uint64_t rx_over_association_budget = 0;
 };
 
+/**
+ * One association's Reliable traffic figures (the per-link slice of `EndpointStats`):
+ * AmpRuntime::PublishedConnectionStats, LinkStatsView. In L1/Connection.h until v7.8.
+ */
+struct ConnectionStats {
+  uint64_t reliable_sent = 0;
+  uint64_t retransmits = 0;
+  uint64_t reliable_lost = 0;
+  /** Round trips measured (Karn: acks of never-retransmitted packets) and their sum. */
+  uint64_t rtt_samples = 0;
+  uint64_t rtt_sum_ms = 0;
+  /** Smoothed round trip (RFC 6298 SRTT, α = 1/8); -1 before the first sample. */
+  int64_t srtt_ms = -1;
+  /** Round-trip variation (RFC 6298 RTTVAR, β = 1/4); -1 before the first sample. */
+  int64_t rttvar_ms = -1;
+};
+
 } // namespace pp::adp

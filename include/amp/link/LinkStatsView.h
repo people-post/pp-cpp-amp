@@ -1,6 +1,7 @@
 #pragma once
 
-#include "amp/L1/Connection.h"
+// Supported, and stands alone (v7.8): it includes no internal header (L1/Connection.h until then).
+#include "amp/L1/Types.h"
 #include "amp/link/LinkIdentity.h"
 
 #include <cstdint>

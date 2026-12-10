@@ -66,7 +66,7 @@ public:
   void Close();
   /** Close the mux channel without invoking `on_closed` (provisional / abandoned roles). */
   void CloseQuiet();
-  void Reset(uint32_t code = ChannelMux::kResetCodeDefault);
+  void Reset(uint32_t code = kChannelResetCodeDefault);
 
   /**
    * Drop Bind callbacks + mux handlers (parent unbind — [A027]).

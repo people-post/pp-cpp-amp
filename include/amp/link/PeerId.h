@@ -1,6 +1,7 @@
 #pragma once
 
-#include "amp/L2/Types.h"
+// Supported, and stands alone (v7.8): it includes no internal header.
+#include "amp/link/Types.h"
 
 #include <string>
 #include <string_view>

@@ -23,25 +23,7 @@
 
 namespace pp::amp {
 
-/** Channel-mux policy a deployment may tune (see docs/TUNING.md). */
-struct MuxTuning {
-  size_t max_concurrent_channels = AmpChannelLimits::kMaxConcurrentChannels;
-  /** Reliable bytes waiting for transport window space; SendData beyond it fails. */
-  size_t max_queued_bytes = 32 * 1024 * 1024;
-  /** A fragmented message not completed this long after its first fragment is dropped. */
-  int64_t frag_assembly_timeout_ms = kDefaultFragAssemblyTimeoutMs;
-};
-
-/**
- * Channel opens one peer may send (A-ADV-05, docs/HOST_API.md "Budgets"). Zero is no limit: off unless a host sets
- * one (pp-cpp-mesh's role presets do; on at v8). Each open past the budget is refused as kOpenAckTooManyChannels,
- * which every release reads as a refusal (no wire change).
- */
-struct OpenBudget {
-  /** Opens a peer may send per window, refused or not. 0: no limit. */
-  uint32_t per_window = 0;
-  int64_t window_ms = 1000;
-};
+// MuxTuning and OpenBudget are in the supported L3/Types.h (v7.8); this header keeps naming them through its include.
 
 /**
  * Multiplexes L3 channels over one AMP Session. Io-thread affine. Frames go to and come from its transport in the
@@ -140,9 +122,10 @@ public:
 
   /**
    * RESET codes. kResetCodeDefault is what every reset sent so far carries (ChannelSession::Reset, a read timeout, a
-   * bad message). Amp's own codes are from 0x1'0000 up; the others are free for products.
+   * bad message): the supported kChannelResetCodeDefault (L3/Types.h). Amp's own codes are from 0x1'0000 up; the
+   * others are free for products.
    */
-  static constexpr uint32_t kResetCodeDefault = 1;
+  static constexpr uint32_t kResetCodeDefault = kChannelResetCodeDefault;
   /** RESET code: the channel carried a frame type this release does not know (ChannelWire::IsKnownFrameType). */
   static constexpr uint32_t kResetCodeUnknownFrameType = 0x0001'0001;
   /**

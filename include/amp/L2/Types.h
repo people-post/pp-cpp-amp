@@ -2,6 +2,7 @@
 // major (v8). A host uses AmpStack and AmpRuntime instead.
 #pragma once
 
+#include "amp/link/Types.h"
 #include "common/Error.h"
 #include "crypto/Types.h"
 
@@ -10,7 +11,8 @@
 
 namespace pp::amp {
 
-using ByteVector = pp::crypto::ByteVector;
+// ByteVector and MshIdentity are in the supported link/Types.h (v7.8); this header keeps naming them through its
+// include.
 using pp::Error;
 using pp::Roe;
 
@@ -31,11 +33,6 @@ inline constexpr const char* kAmpIdentityBindPrefix = "noise-libp2p-static-key:"
 enum class Direction : uint8_t {
   InitiatorToResponder = 0,
   ResponderToInitiator = 1,
-};
-
-struct MshIdentity {
-  ByteVector ml_dsa_secret_key;
-  ByteVector ml_dsa_public_key;
 };
 
 struct SessionMaterial {
