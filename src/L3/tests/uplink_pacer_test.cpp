@@ -14,17 +14,22 @@ namespace {
 /** A link's frames, as its mux would hold them in its scheduler; what it sent goes into `log`. */
 struct FakeLink final : PacedSender {
   FakeLink(std::string name, std::vector<std::string>* log) : name(std::move(name)), log(log) {}
-  std::optional<SendScheduler::Head> PacedHead(const int64_t now_ms) override { return scheduler.Peek(now_ms, credit); }
-  size_t PacedSend(const int64_t now_ms) override {
-    auto taken = scheduler.Take(now_ms, credit);
+  std::optional<SendScheduler::Head> PacedHead(const int64_t now_ms, const bool forwarded_ok) override {
+    return scheduler.Peek(now_ms, credit, forwarded_ok);
+  }
+  size_t PacedSend(const int64_t now_ms, const bool forwarded_ok, bool& forwarded) override {
+    auto taken = scheduler.Take(now_ms, credit, forwarded_ok);
     if (!taken) {
       return 0;
     }
-    log->push_back(name + ":" + TrafficClassName(taken->cls));
+    forwarded = taken->forwarded;
+    log->push_back(name + ":" + TrafficClassName(taken->cls) + (taken->forwarded ? "/fwd" : ""));
     return taken->wire.size();
   }
-  void Push(const TrafficClass cls, const size_t bytes, const int64_t now_ms, const bool lossy = false) {
-    scheduler.Push(static_cast<uint32_t>(cls), cls, std::vector<uint8_t>(bytes, 0), now_ms, lossy);
+  void Push(const TrafficClass cls, const size_t bytes, const int64_t now_ms, const bool lossy = false,
+            const bool forwarded = false) {
+    scheduler.Push(static_cast<uint32_t>(cls) + (forwarded ? 100u : 0u), cls, std::vector<uint8_t>(bytes, 0), now_ms,
+                   lossy, forwarded);
   }
   std::string name;
   std::vector<std::string>* log;
@@ -180,6 +185,50 @@ TEST(UplinkPacerTest, AHeldTierThreeWaitsAndTheRestGoes) {
   pacer.SetLeftoverHeld(false);
   (void)pacer.Release(10);
   EXPECT_EQ(log, (std::vector<std::string>{"a:messages", "a:background"}));
+}
+
+// pp-specs traffic-classes TC008 (v9.1): what a relay forwards keeps its class — relayed audio before relayed video —
+// goes after this side's own of the same tier, and within the forwarding share of the uplink.
+TEST(UplinkPacerTest, ForwardedFramesKeepTheirClassAndGoAfterOwnOfTheirTier) {
+  UplinkPacer pacer;
+  pacer.SetRate(1'000'000, 0);
+  pacer.Charge(100'000); // spent: everything waits
+  std::vector<std::string> log;
+  FakeLink relay("r", &log);
+  relay.Push(TrafficClass::LiveVideo, 1000, 0, /*lossy=*/true, /*forwarded=*/true);
+  relay.Push(TrafficClass::Audio, 200, 0, /*lossy=*/true, /*forwarded=*/true);
+  FakeLink own("o", &log);
+  own.Push(TrafficClass::LiveVideo, 1000, 0, /*lossy=*/true);
+  pacer.Wait(&relay);
+  pacer.Wait(&own);
+  (void)pacer.Release(10);
+  EXPECT_EQ(log, (std::vector<std::string>{"r:audio/fwd", "o:live_video", "r:live_video/fwd"}))
+      << "a relayed call's audio first (tier 1); then at tier 2 this side's own video before the relayed";
+}
+
+TEST(UplinkPacerTest, ForwardedFramesTakeAtMostTheirShare) {
+  UplinkPacer pacer;
+  pacer.SetRate(100'000, 0);        // 100 kB/s
+  pacer.SetForwardedShare(0.25, 0); // relaying may take 25 kB/s of it
+  std::vector<std::string> log;
+  FakeLink relay("r", &log);
+  for (int i = 0; i < 400; ++i) {
+    relay.Push(TrafficClass::Messages, 1000, 0, /*lossy=*/false, /*forwarded=*/true);
+  }
+  pacer.Wait(&relay);
+  for (int64_t t = 0; t <= 2000; t += 10) {
+    (void)pacer.Release(t);
+  }
+  // Two seconds at 25 kB/s, and its first burst: about 50 frames of 1 kB — far under the uplink's 200.
+  EXPECT_GT(log.size(), 40u);
+  EXPECT_LT(log.size(), 70u);
+  EXPECT_EQ(pacer.Waiters(), 1u) << "the rest still waits, woken as the share refills";
+  ASSERT_TRUE(pacer.NextDueMs(2000).has_value()) << "the runtime is woken for it";
+  pacer.SetForwardedShare(1.0, 2000); // no bound: the uplink's rate alone
+  for (int64_t t = 2000; t <= 3000; t += 10) {
+    (void)pacer.Release(t);
+  }
+  EXPECT_GT(log.size(), 120u);
 }
 
 TEST(SendSchedulerTest, LossyFramesPastTheirDeadlineAreDroppedAndCounted) {

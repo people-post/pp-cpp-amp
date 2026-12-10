@@ -14,10 +14,13 @@ namespace pp::amp {
 class PacedSender {
 public:
   virtual ~PacedSender() = default;
-  /** The frame it would send next, at `now_ms` (its scheduler's Peek, with its window); nullopt: none may go. */
-  virtual std::optional<SendScheduler::Head> PacedHead(int64_t now_ms) = 0;
-  /** Send that frame; the bytes it took (0: none went after all). */
-  virtual size_t PacedSend(int64_t now_ms) = 0;
+  /**
+   * The frame it would send next, at `now_ms` (its scheduler's Peek, with its window); nullopt: none may go.
+   * `forwarded_ok` false: none relayed for another (the uplink's forwarding share is spent).
+   */
+  virtual std::optional<SendScheduler::Head> PacedHead(int64_t now_ms, bool forwarded_ok) = 0;
+  /** Send that frame; the bytes it took (0: none went after all) and whether it was a forwarded one. */
+  virtual size_t PacedSend(int64_t now_ms, bool forwarded_ok, bool& forwarded) = 0;
 };
 
 /**
@@ -45,10 +48,20 @@ public:
   /** Frames may have to wait: a rate, or tier 3 held. */
   bool Limited() const { return rate_ > 0 || leftover_held_; }
 
-  /** Whether a frame of tier `tier` may go at once: nobody waits, the bucket has room, and its tier is not held. */
-  bool MaySendNow(int64_t now_ms, TrafficTier tier = TrafficTier::Shared);
-  /** Bytes that went at once (MaySendNow), taken from the bucket. */
-  void Charge(size_t bytes);
+  /**
+   * Forwarded traffic's share of the uplink's rate (PeerLinkConfig::forwarded_share, 0–1; v9.1): with a rate, frames
+   * relayed for others take at most this share, and go after this side's own of their tier. 1 (the default): no bound.
+   */
+  void SetForwardedShare(double share, int64_t now_ms);
+  double ForwardedShare() const { return forwarded_share_; }
+
+  /**
+   * Whether a frame of tier `tier` may go at once: nobody waits, the bucket has room (and, `forwarded`, the forwarding
+   * share's), and its tier is not held.
+   */
+  bool MaySendNow(int64_t now_ms, TrafficTier tier = TrafficTier::Shared, bool forwarded = false);
+  /** Bytes that went at once (MaySendNow), taken from the bucket (and, `forwarded`, the forwarding share's). */
+  void Charge(size_t bytes, bool forwarded = false);
   /** `sender` has frames waiting for the uplink: served by Release. Once per sender. */
   void Wait(PacedSender* sender);
   /** `sender` is going (its link dropped): forgotten. */
@@ -69,11 +82,17 @@ private:
   void Refill(int64_t now_ms);
   void ApplyRate(int64_t now_ms);
 
+  /** The forwarding share's bucket: bounded only with a rate and a share below 1. */
+  bool ForwardedBounded() const { return rate_ > 0 && forwarded_share_ < 1.0; }
+  double forwarded_share_ = 1.0;
+  double forwarded_tokens_ = 0;
   uint64_t cap_ = 0;
   uint64_t estimate_ = 0;
   bool leftover_held_ = false;
   /** The last Release stopped with only held tier-3 frames waiting: look again a step later, not at once. */
   bool only_leftover_waiting_ = false;
+  /** The last Release stopped with only forwarded frames waiting and the share spent: look again when it refills. */
+  bool only_forwarded_waiting_ = false;
   uint64_t rate_ = 0;
   double tokens_ = 0;
   int64_t refilled_ms_ = 0;

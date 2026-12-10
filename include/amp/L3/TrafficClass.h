@@ -35,6 +35,17 @@ enum class TrafficClass : uint8_t {
 
 inline constexpr size_t kTrafficClassCount = 8;
 
+/**
+ * Whose bytes a message carries (pp-specs traffic-classes TC008, v9.1): this side's own, or another's it relays (a
+ * circuit, a hop, the media relay). A forwarded message keeps its own class — a relayed call still beats a relayed
+ * file — and goes after this side's own of the same tier, within the forwarding share of the uplink
+ * (PeerLinkConfig::forwarded_share). TrafficClass::Forwarded stays for a relay that cannot tell the class.
+ */
+enum class TrafficOrigin : uint8_t {
+  Own = 0,
+  Forwarded = 1,
+};
+
 /** 1 never waits (earliest deadline first); 2 shares what tier 1 leaves by weight; 3 takes only what is left. */
 enum class TrafficTier : uint8_t {
   Immediate = 1,
@@ -83,6 +94,9 @@ struct TrafficClassStats {
   uint64_t refused = 0;
   /** Frames dropped in the queue past their deadline, never sent. */
   uint64_t deadline_drops = 0;
+  /** Of `frames` and `bytes`: those this side forwarded for others (TrafficOrigin::Forwarded). */
+  uint64_t forwarded_frames = 0;
+  uint64_t forwarded_bytes = 0;
   /** Frames by how long they waited in the queue, by kTrafficDelayBucketsMs. */
   std::array<uint64_t, kTrafficDelayBucketCount> delay_buckets{};
   /** When a frame of the class last went to a link (Amp clock, ms); -1: never. */

@@ -24,10 +24,15 @@ TEST(DriverThreadTest, AFullDrainIsFollowedAtOnce) {
         ++ticks;
         return true; // always more waiting
       },
-      std::chrono::milliseconds(50));
-  std::this_thread::sleep_for(std::chrono::milliseconds(120));
+      std::chrono::milliseconds(1000));
+  // Waited for, not counted in a fixed window: a loaded runner schedules the thread late (18 ticks in 120 ms on
+  // macos-15, 2026-12-10). An idle pump ticks about twice in these two seconds.
+  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (ticks.load() < 50 && std::chrono::steady_clock::now() < until) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
   pump.Stop();
-  EXPECT_GT(ticks.load(), 20) << "an idle pump would have ticked about 3 times";
+  EXPECT_GE(ticks.load(), 50) << "an idle pump would have ticked about twice";
 }
 
 // The busy share is the part of a second spent in ticks: near 1 for a pump that never catches up, near 0 when idle.

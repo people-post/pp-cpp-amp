@@ -16,8 +16,12 @@ size_t DelayBucket(const int64_t delay_ms) {
 } // namespace
 
 void TrafficCounters::NoteSent(const TrafficClass cls, const size_t bytes, const int64_t delay_ms, const bool waited,
-                               const int64_t now_ms) {
+                               const int64_t now_ms, const TrafficOrigin origin) {
   Class& c = classes_[static_cast<size_t>(cls)];
+  if (origin == TrafficOrigin::Forwarded) {
+    c.forwarded_frames.fetch_add(1, std::memory_order_relaxed);
+    c.forwarded_bytes.fetch_add(bytes, std::memory_order_relaxed);
+  }
   c.last_sent_ms.store(now_ms, std::memory_order_relaxed);
   c.frames.fetch_add(1, std::memory_order_relaxed);
   c.bytes.fetch_add(bytes, std::memory_order_relaxed);
@@ -46,6 +50,8 @@ TrafficStats TrafficCounters::Snapshot() const {
     out.refused = c.refused.load(std::memory_order_relaxed);
     out.deadline_drops = c.deadline_drops.load(std::memory_order_relaxed);
     out.last_sent_ms = c.last_sent_ms.load(std::memory_order_relaxed);
+    out.forwarded_frames = c.forwarded_frames.load(std::memory_order_relaxed);
+    out.forwarded_bytes = c.forwarded_bytes.load(std::memory_order_relaxed);
     for (size_t b = 0; b < kTrafficDelayBucketCount; ++b) {
       out.delay_buckets[b] = c.delay_buckets[b].load(std::memory_order_relaxed);
     }

@@ -144,19 +144,30 @@ pp::CodedRoe<void, ChannelSendErr> ChannelSession::Send(const std::span<const ui
   return SendSpan(body, cls);
 }
 
+pp::CodedRoe<void, ChannelSendErr> ChannelSession::Send(std::vector<uint8_t> body, const TrafficClass cls,
+                                                        const TrafficOrigin origin) {
+  return SendOwned(std::move(body), cls, origin);
+}
+
+pp::CodedRoe<void, ChannelSendErr> ChannelSession::Send(const std::span<const uint8_t> body, const TrafficClass cls,
+                                                        const TrafficOrigin origin) {
+  return SendSpan(body, cls, origin);
+}
+
 pp::CodedRoe<void, ChannelSendErr> ChannelSession::SendOwned(std::vector<uint8_t> body,
-                                                             const std::optional<TrafficClass> cls) {
+                                                             const std::optional<TrafficClass> cls,
+                                                             const TrafficOrigin origin) {
   using Failure = pp::CodedFailure<ChannelSendErr>;
   if (closed_ || !mux_) {
     return Failure::Of(ChannelSendErr::Closed, "amp channel: send on a closed session");
   }
   if (write_inflight_) {
-    reentrant_.push_back(Reentrant{std::move(body), cls}); // sent from inside a write: right after it, in order
+    reentrant_.push_back(Reentrant{std::move(body), cls, origin}); // sent from inside a write: right after it, in order
     return pp::CodedRoe<void, ChannelSendErr>();
   }
   const bool too_large = body.size() > policy_.max_message_bytes;
   write_inflight_ = true;
-  auto sent = mux_->SendData(channel_id_, std::move(body), cls);
+  auto sent = mux_->SendData(channel_id_, std::move(body), cls, origin);
   write_inflight_ = false;
   if (!sent) {
     Failure failure = Failure::Of(too_large ? ChannelSendErr::TooLarge : ChannelSendErr::Failed, sent.error().message);
@@ -168,18 +179,20 @@ pp::CodedRoe<void, ChannelSendErr> ChannelSession::SendOwned(std::vector<uint8_t
 }
 
 pp::CodedRoe<void, ChannelSendErr> ChannelSession::SendSpan(const std::span<const uint8_t> body,
-                                                            const std::optional<TrafficClass> cls) {
+                                                            const std::optional<TrafficClass> cls,
+                                                            const TrafficOrigin origin) {
   using Failure = pp::CodedFailure<ChannelSendErr>;
   if (closed_ || !mux_) {
     return Failure::Of(ChannelSendErr::Closed, "amp channel: send on a closed session");
   }
   if (write_inflight_) {
-    reentrant_.push_back(Reentrant{std::vector<uint8_t>(body.begin(), body.end()), cls}); // right after it, in order
+    reentrant_.push_back(
+        Reentrant{std::vector<uint8_t>(body.begin(), body.end()), cls, origin}); // right after it, in order
     return pp::CodedRoe<void, ChannelSendErr>();
   }
   const bool too_large = body.size() > policy_.max_message_bytes;
   write_inflight_ = true;
-  auto sent = mux_->SendData(channel_id_, body, cls);
+  auto sent = mux_->SendData(channel_id_, body, cls, origin);
   write_inflight_ = false;
   if (!sent) {
     Failure failure = Failure::Of(too_large ? ChannelSendErr::TooLarge : ChannelSendErr::Failed, sent.error().message);
@@ -195,7 +208,7 @@ void ChannelSession::SendReentrant() {
     Reentrant next = std::move(reentrant_.front());
     reentrant_.pop_front();
     write_inflight_ = true;
-    auto sent = mux_->SendData(channel_id_, std::move(next.body), next.cls);
+    auto sent = mux_->SendData(channel_id_, std::move(next.body), next.cls, next.origin);
     write_inflight_ = false;
     if (!sent) {
       FailOutbound(sent.error());

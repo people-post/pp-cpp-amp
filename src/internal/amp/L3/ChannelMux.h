@@ -187,10 +187,12 @@ public:
    * video on one media channel); on a reliable channel it becomes the channel's from this message on
    * (SetTrafficClass), so its frames keep their order. nullopt: the channel's class.
    */
-  Roe<void> SendData(uint32_t channel_id, std::vector<uint8_t> payload, std::optional<TrafficClass> cls = std::nullopt);
+  /** `origin`: Forwarded when relayed for another (TrafficOrigin; v9.1): its class kept, within the forwarding share. */
+  Roe<void> SendData(uint32_t channel_id, std::vector<uint8_t> payload, std::optional<TrafficClass> cls = std::nullopt,
+                     TrafficOrigin origin = TrafficOrigin::Own);
   /** The same from the caller's bytes: a payload that fits one frame is encoded straight from them (one copy). */
   Roe<void> SendData(uint32_t channel_id, std::span<const uint8_t> payload,
-                     std::optional<TrafficClass> cls = std::nullopt);
+                     std::optional<TrafficClass> cls = std::nullopt, TrafficOrigin origin = TrafficOrigin::Own);
   Roe<void> ResetChannel(uint32_t channel_id, uint32_t code = kChannelResetCodeDefault);
   Roe<void> CloseChannel(uint32_t channel_id, std::string reason = {});
 
@@ -306,8 +308,10 @@ private:
   /** Tick: reset channels with nothing inbound for their policy's read_timeout. */
   void ExpireIdleReaders(int64_t now_ms);
 
-  std::optional<SendScheduler::Head> PacedHead(int64_t now_ms) override;
-  size_t PacedSend(int64_t now_ms) override;
+  std::optional<SendScheduler::Head> PacedHead(int64_t now_ms, bool forwarded_ok) override;
+  size_t PacedSend(int64_t now_ms, bool forwarded_ok, bool& forwarded) override;
+  /** The origin of the message SendData is sending now (its frames' SendWire reads it); Own outside a SendData. */
+  TrafficOrigin sending_origin_ = TrafficOrigin::Own;
   /** The scheduler's deadline drops into the counters. */
   void CountDrops();
   bool UplinkLimited() const { return uplink_ && uplink_->Limited(); }

@@ -77,6 +77,12 @@ public:
    */
   pp::CodedRoe<void, ChannelSendErr> Send(std::vector<uint8_t> body, TrafficClass cls);
   pp::CodedRoe<void, ChannelSendErr> Send(std::span<const uint8_t> body, TrafficClass cls);
+  /**
+   * The same, for a message relayed for another (TrafficOrigin::Forwarded, v9.1): it keeps its class, goes after this
+   * side's own of its tier, and within the uplink's forwarding share (PeerLinkConfig::forwarded_share).
+   */
+  pp::CodedRoe<void, ChannelSendErr> Send(std::vector<uint8_t> body, TrafficClass cls, TrafficOrigin origin);
+  pp::CodedRoe<void, ChannelSendErr> Send(std::span<const uint8_t> body, TrafficClass cls, TrafficOrigin origin);
 
   /**
    * Once a session is closed — Close, CloseQuiet, Reset, the peer's CLOSE / RESET, a read
@@ -114,8 +120,10 @@ private:
 
   /** The payloads sent from inside a write, after it. */
   void SendReentrant();
-  pp::CodedRoe<void, ChannelSendErr> SendOwned(std::vector<uint8_t> body, std::optional<TrafficClass> cls);
-  pp::CodedRoe<void, ChannelSendErr> SendSpan(std::span<const uint8_t> body, std::optional<TrafficClass> cls);
+  pp::CodedRoe<void, ChannelSendErr> SendOwned(std::vector<uint8_t> body, std::optional<TrafficClass> cls,
+                                               TrafficOrigin origin = TrafficOrigin::Own);
+  pp::CodedRoe<void, ChannelSendErr> SendSpan(std::span<const uint8_t> body, std::optional<TrafficClass> cls,
+                                              TrafficOrigin origin = TrafficOrigin::Own);
   void FailOutbound(const Error& error);
   /** The mux's terminal notice for this channel: a CLOSE / RESET, a link drop, or the mux's end. */
   void OnMuxTerminal(const char* reason);
@@ -137,6 +145,7 @@ private:
   struct Reentrant {
     std::vector<uint8_t> body;
     std::optional<TrafficClass> cls;
+    TrafficOrigin origin = TrafficOrigin::Own;
   };
   std::deque<Reentrant> reentrant_;
   bool write_inflight_ = false;
