@@ -10,7 +10,12 @@ namespace pp::amp {
 
 AmpRuntime::AmpRuntime(std::unique_ptr<RuntimeCore> core) : core_(std::move(core)) {}
 
-AmpRuntime::~AmpRuntime() = default;
+AmpRuntime::~AmpRuntime() {
+  // What the core destroys (a queued task, a link's callback) may still call this runtime: core_ keeps pointing at the
+  // core while it goes, on every standard library (libc++'s ~unique_ptr nulls it first), and the core drops new posts.
+  delete core_.get();
+  (void)core_.release();
+}
 
 const std::string& AmpRuntime::LocalPeerId() const {
   return core_->LocalPeerId();
