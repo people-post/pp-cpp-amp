@@ -20,6 +20,10 @@ void AmpGuest::PostToIo(IoTask task) const {
   runtime_->PostToIo(std::move(task));
 }
 
+void AmpGuest::PostToIo(IoTask task, const TrafficTier tier) const {
+  runtime_->PostToIo(std::move(task), tier);
+}
+
 void AmpGuest::PostDeferred(IoTask task) const {
   runtime_->PostDeferred(std::move(task));
 }
@@ -94,6 +98,14 @@ adp::EndpointStats AmpGuest::DatagramStats() const {
 
 PeerLinkBudgetStats AmpGuest::BudgetStats() const {
   return runtime_->BudgetStats();
+}
+
+TrafficStats AmpGuest::TrafficByClass() const {
+  return runtime_->TrafficByClass();
+}
+
+TrafficBudget AmpGuest::TransferBudget(const TrafficClass cls) const {
+  return runtime_->TransferBudget(cls);
 }
 
 } // namespace pp::amp

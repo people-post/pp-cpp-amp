@@ -2,6 +2,7 @@
 
 #include "amp/L1/Types.h"
 #include "amp/L3/ChannelPolicy.h"
+#include "amp/L3/TrafficClass.h"
 #include "amp/link/LinkIdentity.h"
 #include "amp/link/ProtocolPort.h"
 #include "amp/link/Types.h"
@@ -46,6 +47,7 @@ public:
   /** The lane (AmpRuntime::PostToIo, PostDeferred, PostAfter, CancelTimer, IoExecutor): any thread, never waits for a
    * drive turn but CancelTimer, which returns once the timer can no longer fire. */
   void PostToIo(IoTask task) const;
+  void PostToIo(IoTask task, TrafficTier tier) const;
   void PostDeferred(IoTask task) const;
   TimerId PostAfter(std::chrono::milliseconds delay, IoTask task) const;
   void CancelTimer(TimerId id) const;
@@ -83,6 +85,9 @@ public:
   std::optional<LinkSnapshotEx> SnapshotOf(LinkHandle handle) const;
   adp::EndpointStats DatagramStats() const;
   PeerLinkBudgetStats BudgetStats() const;
+  /** AmpRuntime::TrafficByClass and TransferBudget (v8.1): any thread. */
+  TrafficStats TrafficByClass() const;
+  TrafficBudget TransferBudget(TrafficClass cls) const;
 
 private:
   friend class AmpRuntime;

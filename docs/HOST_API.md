@@ -252,6 +252,7 @@ nothing goes on the wire, and a peer on any release reads the same frames.
   Background one is paused while audio or interactive frames went out in the last 2 s (`TrafficBudgetFor`); no rate
   yet (`bytes_per_s` 0) until the program's phase 2 estimates one.
 
+- `AmpGuest` gives a guest the same: `TrafficByClass`, `TransferBudget`, `PostToIo(task, tier)`.
 - **`AmpRuntime::PostToIo(task, tier)`** (TC014): a tier-1 task (`TrafficTier::Immediate` — an audio frame, a
   control reply) runs before the turn's other posts, and the turn budget does not hold it; other tiers are ordinary
   posts. Each kind keeps its own order.
