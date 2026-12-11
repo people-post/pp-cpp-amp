@@ -71,6 +71,11 @@ public:
    * for an unknown channel.
    */
   Roe<void> SetTrafficClass(uint32_t channel_id, TrafficClass cls);
+  /**
+   * Change the keepalive tier a channel holds its link at while it lasts (ChannelPolicy::keepalive), and nothing else
+   * of its policy. Fails for an unknown channel.
+   */
+  Roe<void> SetKeepaliveTier(uint32_t channel_id, KeepaliveTier tier);
   /** The traffic class `channel_id`'s sends get (Messages for an unknown channel). */
   TrafficClass TrafficClassOf(uint32_t channel_id) const;
   /** Limit the peer's opens (A-ADV-05); `on_over_budget` is told of each open refused for it. */

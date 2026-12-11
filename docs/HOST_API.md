@@ -430,6 +430,15 @@ cls, TrafficOrigin::Forwarded)`** (and the mux's `SendData`) marks a message as 
 
 `TrafficClass::Forwarded` stays for a relay that cannot tell what it carries.
 
+## A channel's keepalive tier, changed alone (v9.4)
+
+**`ChannelSession::SetKeepaliveTier(tier)`** raises or lowers the tier a channel holds its link at
+(`ChannelPolicy::keepalive`, docs/KEEPALIVE.md) while it lasts, and nothing else of its policy: unlike `SetPolicy`,
+a message part-way through reassembly is kept. For a request kept waiting for its answer longer than a cold link's
+liveness window (5 s): the request holds its link up while it waits and lets it go once answered, without a host mark
+(`MarkWarm` / `ClearWarm`) that would undo another feature's. The link's next walk sends the keepalives, or the stop
+notice when nothing else holds the link.
+
 ## The device's traffic policy (v9.3)
 
 Phase 6 of pp-specs traffic-classes (TC013): a host's policy layer says which classes wait. **`AmpRuntime::SetTrafficPolicy(TrafficPolicy)`** holds them on every link of the runtime:

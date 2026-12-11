@@ -645,6 +645,36 @@ TEST(ChannelMuxTest, FragWaitsForWindowThenDeliversWholeMessage) {
   EXPECT_EQ(received, large);
 }
 
+// A channel's keepalive tier changes alone (a request held for its answer holds its link up, then lets it go): a message
+// part-way through reassembly is still delivered whole, which SetPolicy would drop.
+TEST(ChannelMuxTest, AKeepaliveTierChangeKeepsAMessageBeingReassembled) {
+  auto link_result = test::AmpTestLink::Create();
+  ASSERT_TRUE(static_cast<bool>(link_result));
+  auto& link = **link_result;
+  auto ch = link.initiator.mux.OpenOutbound("/test/chat-blob/1.0.0", TestBulkPolicy());
+  ASSERT_TRUE(static_cast<bool>(ch));
+  WindowedTransport transport;
+  transport.window = 1; // the message's first FRAG crosses now, the other two after acks
+  transport.Attach(link);
+  std::vector<uint8_t> received;
+  link.responder.mux.SetDataHandler(*ch,
+                                    [&](uint32_t, std::vector<uint8_t> payload) { received = std::move(payload); });
+  const std::vector<uint8_t> large(2500, 0xAB);
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*ch, large)));
+  ASSERT_TRUE(received.empty());
+
+  EXPECT_EQ(link.responder.mux.ChannelsKeepaliveTier(), KeepaliveTier::None);
+  ASSERT_TRUE(static_cast<bool>(link.responder.mux.SetKeepaliveTier(*ch, KeepaliveTier::Warm)));
+  EXPECT_EQ(link.responder.mux.ChannelsKeepaliveTier(), KeepaliveTier::Warm);
+  transport.AckAndTick(link);
+  transport.AckAndTick(link);
+  EXPECT_EQ(received, large) << "the parts that came before the change were kept";
+
+  ASSERT_TRUE(static_cast<bool>(link.responder.mux.SetKeepaliveTier(*ch, KeepaliveTier::None)));
+  EXPECT_EQ(link.responder.mux.ChannelsKeepaliveTier(), KeepaliveTier::None);
+  EXPECT_FALSE(link.responder.mux.SetKeepaliveTier(9999, KeepaliveTier::Warm).isOk());
+}
+
 // An ack frees window and what waited goes at once (OnTransportCredit), not at the next housekeeping walk: the walk
 // is slow now (AmpRuntime's cadence), and a bulk transfer must not crawl at one window per walk.
 TEST(ChannelMuxTest, QueuedFramesGoWhenTheTransportHasWindowAgain) {

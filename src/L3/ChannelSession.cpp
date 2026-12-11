@@ -124,6 +124,17 @@ Roe<void> ChannelSession::SetTrafficClass(const TrafficClass cls) {
   return Roe<void>();
 }
 
+Roe<void> ChannelSession::SetKeepaliveTier(const KeepaliveTier tier) {
+  if (closed_ || !mux_) {
+    return Error("amp channel session: not bound");
+  }
+  if (auto applied = mux_->SetKeepaliveTier(channel_id_, tier); !applied) {
+    return applied;
+  }
+  policy_.keepalive = tier;
+  return Roe<void>();
+}
+
 void ChannelSession::SetClosedCallback(ClosedCallback on_closed) {
   on_closed_ = std::move(on_closed);
 }

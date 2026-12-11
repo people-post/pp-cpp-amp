@@ -58,6 +58,13 @@ public:
    * when the session is closed or not bound.
    */
   Roe<void> SetTrafficClass(TrafficClass cls);
+  /**
+   * Raise or lower the keepalive tier this channel holds its link at (ChannelPolicy::keepalive) while it lasts: a
+   * request kept waiting for its answer holds the link up, and lets it go once answered. The link's next walk sends
+   * the keepalives, or the stop notice when nothing else holds it. Unlike SetPolicy, nothing part-way through
+   * reassembly is dropped. Fails when the session is closed or not bound.
+   */
+  Roe<void> SetKeepaliveTier(KeepaliveTier tier);
 
   /**
    * Send an L4 payload: to the mux at once, which sends a best-effort frame to the link and holds a reliable one for
