@@ -142,6 +142,41 @@ TEST(SupportedReadsTest, ASnapshotSaysTheLinksKeepaliveTier) {
   EXPECT_EQ(LinkSnapshotEx{}.keepalive_tier, KeepaliveTier::None) << "no link: None";
 }
 
+// A channel raises and lowers the tier it holds its link at while it lasts (ChannelSession::SetKeepaliveTier): a
+// request kept waiting for its answer holds the link up, then lets it go; the host's mark is left as it was.
+TEST(SupportedReadsTest, AChannelRaisesAndLowersTheTierItHoldsItsLinkAt) {
+  auto h = Harness();
+  auto& rt = *h->runtime_a;
+  ASSERT_TRUE(static_cast<bool>(rt.RegisterEndpoint("b", h->ma_b)));
+  ASSERT_TRUE(Associate(*h));
+  const auto tier = [&] { return rt.SnapshotByDialKey("b").keepalive_tier; };
+  std::optional<uint32_t> channel;
+  rt.OpenChannel("b", "/test/supported-reads/held", pp::amp::ControlJsonChannelPolicy(), [&](pp::amp::ChannelRoe r) {
+    if (r) {
+      channel = *r;
+    }
+  });
+  Turns(*h);
+  ASSERT_TRUE(channel.has_value());
+  auto session = rt.BindChannel("b", *channel, pp::amp::ControlJsonChannelPolicy(),
+                                [](pp::Roe<std::vector<uint8_t>>) { return true; });
+  ASSERT_TRUE(session);
+  EXPECT_EQ(tier(), KeepaliveTier::None);
+
+  ASSERT_TRUE(static_cast<bool>(session->SetKeepaliveTier(KeepaliveTier::Warm)));
+  EXPECT_EQ(tier(), KeepaliveTier::Warm);
+  ASSERT_TRUE(static_cast<bool>(session->SetKeepaliveTier(KeepaliveTier::None)));
+  EXPECT_EQ(tier(), KeepaliveTier::None);
+
+  rt.MarkHot("b");
+  ASSERT_TRUE(static_cast<bool>(session->SetKeepaliveTier(KeepaliveTier::Warm)));
+  ASSERT_TRUE(static_cast<bool>(session->SetKeepaliveTier(KeepaliveTier::None)));
+  EXPECT_EQ(tier(), KeepaliveTier::Hot) << "lowering the channel's tier leaves the host's mark";
+
+  session->Close();
+  EXPECT_FALSE(session->SetKeepaliveTier(KeepaliveTier::Warm).isOk()) << "closed";
+}
+
 // The capability offer this node makes, as the host set it, from the lane and off it.
 TEST(SupportedReadsTest, LocalCapabilityIsWhatTheHostAdvertises) {
   auto h = Harness();

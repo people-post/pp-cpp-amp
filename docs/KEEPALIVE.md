@@ -43,7 +43,7 @@ On receipt: record the peer cadence; if echo is requested, reply at once with a 
 A link keeps the **highest** of three sources (the first two since v3.5.0):
 
 - **The product mark** — `MarkWarm` / `MarkHot` / `ClearWarm`, one slot per link (last write wins).
-- **Its open channels** — `ChannelPolicy::keepalive`: while a channel asking for a tier is open (or opening) on the link, at either end that bound it, the link keeps at least that tier; it goes when the channel closes. A link kept up because of what rides it says so by the channel (a call's paths: a host's call-control policy, on every path of a call), so links shared by several features (chat warms a peer, a call rides the same link) never undo each other: a call ending leaves chat's warm mark, and `ClearWarm` leaves an open channel's tier.
+- **Its open channels** — `ChannelPolicy::keepalive`: while a channel asking for a tier is open (or opening) on the link, at either end that bound it, the link keeps at least that tier; it goes when the channel closes, or when the channel lowers it (`ChannelSession::SetKeepaliveTier`, v9.4: a request held for its answer keeps its link up until answered). A link kept up because of what rides it says so by the channel (a call's paths: a host's call-control policy, on every path of a call), so links shared by several features (chat warms a peer, a call rides the same link) never undo each other: a call ending leaves chat's warm mark, and `ClearWarm` leaves an open channel's tier.
 
 - **The links it carries** — a nested (carrier-backed) link sends no keepalives of its own, so its tier (its mark and
   its channels) goes to the link whose mux carries it, recomputed every sweep (`PeerLink::CarriedKeepaliveTier`). A

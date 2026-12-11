@@ -411,6 +411,15 @@ Roe<void> ChannelMux::SetTrafficClass(const uint32_t channel_id, const TrafficCl
   return Roe<void>();
 }
 
+Roe<void> ChannelMux::SetKeepaliveTier(const uint32_t channel_id, const KeepaliveTier tier) {
+  auto* channel = ChannelById(channel_id);
+  if (!channel) {
+    return Error("amp mux: keepalive tier on unknown channel");
+  }
+  channel->policy.keepalive = tier; // the link's walk reads it (ChannelsKeepaliveTier)
+  return Roe<void>();
+}
+
 TrafficClass ChannelMux::TrafficClassOf(const uint32_t channel_id) const {
   const auto* channel = ChannelById(channel_id);
   return channel ? EffectiveTrafficClass(channel->policy) : TrafficClass::Messages;
