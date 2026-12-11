@@ -132,6 +132,15 @@ public:
   IpEndpoint PeerEndpoint() const { return peer_; }
   /** Amp-clock ms of the last authenticated RX; 0 if none yet. */
   int64_t LastAuthRxMs() const { return last_auth_rx_ms_; }
+  /**
+   * Amp-clock ms of the first data packet sent since the last authenticated RX; 0 when nothing sent since is
+   * unanswered. A link that sends and hears nothing back for its cold window is probed (docs/KEEPALIVE.md).
+   */
+  int64_t UnansweredSinceMs() const { return unanswered_since_ms_; }
+  /** The cold liveness window (AdpTuning::alive_timeout_ms): how long a sender waits to hear back before it probes. */
+  int64_t AliveTimeoutMs() const { return params_.alive_timeout_ms; }
+  /** Authenticated packets received so far: "heard since" by count, not by a clock's millisecond. */
+  uint64_t AuthRxCount() const { return auth_rx_count_; }
   AssocId Id() const { return id_; }
   /** Io-thread affine, like the rest of the connection. */
   const ConnectionStats& Stats() const { return stats_; }
@@ -290,6 +299,8 @@ private:
   void MarkClosed();
   PathChangeHandler on_path_change_;
   int64_t last_auth_rx_ms_ = 0;
+  int64_t unanswered_since_ms_ = 0;
+  uint64_t auth_rx_count_ = 0;
   /** Newest authenticated wire timestamp (serial order): seq-0 control packets are fresh only past it. */
   uint32_t max_auth_rx_ts_ = 0;
   bool have_auth_rx_ts_ = false;

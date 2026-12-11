@@ -1976,9 +1976,15 @@ void PeerLinkManager::SweepLinksLocked(const int64_t now) {
       return;
     }
     auto* conn = link.ConnectionOrNull();
+    if (conn && link.Phase() == PeerLinkPhase::Connected && link.SuspectSinceMs() == 0 && !conn->IsClosed() &&
+        book_.Config().probe_unanswered_sends && conn->UnansweredSinceMs() != 0 &&
+        now - conn->UnansweredSinceMs() >= conn->AliveTimeoutMs()) {
+      // Sending and hearing nothing back: judged as a cold link is, whatever its tier (docs/KEEPALIVE.md).
+      link.MarkVerifying(now);
+    }
     if (conn && link.Phase() == PeerLinkPhase::Connected && link.SuspectSinceMs() != 0 && !conn->IsClosed()) {
       const int64_t grace = book_.Config().network_change_grace.count();
-      if (conn->LastAuthRxMs() > link.SuspectSinceMs()) {
+      if (link.HeardSinceSuspect()) {
         link.ClearSuspect(); // answered since the network changed (or since asked to verify)
         AnswerVerifyWaiters(link.Id(), true);
       } else if (now - link.SuspectSinceMs() >= grace) {
@@ -2063,6 +2069,9 @@ int64_t PeerLinkManager::ComputeSweepDueLocked(const int64_t now) {
       return;
     }
     note(conn->LastAuthRxMs() + conn->LivenessWindowMs() + 1); // LooksAlive ends
+    if (book_.Config().probe_unanswered_sends && link.SuspectSinceMs() == 0 && conn->UnansweredSinceMs() != 0) {
+      note(conn->UnansweredSinceMs() + conn->AliveTimeoutMs()); // its sends unanswered for the cold window
+    }
     if (link.SuspectSinceMs() != 0) {
       note(link.SuspectSinceMs() + grace);
       note(link.LastProbeMs() + std::max<int64_t>(grace / 4, 1));

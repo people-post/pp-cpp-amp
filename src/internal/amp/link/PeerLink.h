@@ -154,15 +154,20 @@ public:
    */
   void MarkSuspect(int64_t now_ms) {
     suspect_since_ms_ = now_ms;
+    suspect_rx_count_ = connection_ ? connection_->AuthRxCount() : 0;
     last_probe_ms_ = 0;
     suspect_from_verify_ = false;
   }
-  /** Asked to prove it is alive (PeerLinkManager::VerifyLink): the same probing, its own drop reason. */
+  /**
+   * Asked to prove it is alive (PeerLinkManager::VerifyLink, or its sends went unanswered for its cold window): the
+   * same probing, its own drop reason.
+   */
   void MarkVerifying(int64_t now_ms) {
     if (suspect_since_ms_ != 0) {
       return; // already probing (a network change): that verdict answers this too
     }
     suspect_since_ms_ = now_ms;
+    suspect_rx_count_ = connection_ ? connection_->AuthRxCount() : 0;
     last_probe_ms_ = 0;
     suspect_from_verify_ = true;
   }
@@ -173,6 +178,8 @@ public:
   }
   /** 0 when not suspect. */
   int64_t SuspectSinceMs() const { return suspect_since_ms_; }
+  /** Heard from since it was marked suspect: an authenticated packet arrived after the mark (by count, not time). */
+  bool HeardSinceSuspect() const { return connection_ && connection_->AuthRxCount() > suspect_rx_count_; }
   int64_t LastProbeMs() const { return last_probe_ms_; }
   /** Echo-requesting keepalive at the link's current cadence (ADP only). */
   LinkRoe SendProbe(int64_t now_ms);
@@ -383,6 +390,7 @@ private:
   KeepaliveTier carried_keepalive_tier_ = KeepaliveTier::None;
   int64_t last_keepalive_tx_ms_ = 0;
   int64_t suspect_since_ms_ = 0;
+  uint64_t suspect_rx_count_ = 0;
   bool suspect_from_verify_ = false;
   int64_t last_probe_ms_ = 0;
   int64_t last_report_ms_ = 0;

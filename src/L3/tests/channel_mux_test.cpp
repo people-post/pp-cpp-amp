@@ -933,12 +933,13 @@ TEST(ChannelMuxTest, RefusalsOfAFullQueueAreCounted) {
 // pp-specs traffic-classes phase 2: past the device's uplink rate, frames wait in the mux — best-effort ones too — and
 // go as the pacer allows, a control reply before video queued earlier; video past its deadline is dropped and counted.
 TEST(ChannelMuxTest, PastTheUplinkFramesWaitAndGoByClass) {
+  // Declared before the link: the mux it is given forgets it on destruction (it must outlive the mux).
+  UplinkPacer pacer;
   auto link_result = test::AmpTestLink::Create();
   ASSERT_TRUE(static_cast<bool>(link_result));
   auto& link = **link_result;
   int64_t now = 0;
   link.initiator.mux.SetClock([&now] { return now; });
-  UplinkPacer pacer;
   pacer.SetRate(100'000, 0); // 100 kB/s
   link.initiator.mux.SetUplink(&pacer);
   auto media = link.initiator.mux.OpenOutbound("/test/call-media/1.0.0", TestRealtimePolicy());
@@ -974,10 +975,11 @@ TEST(ChannelMuxTest, PastTheUplinkFramesWaitAndGoByClass) {
 // The device's policy on the uplink every mux shares (TC013): a held class's messages wait in the mux, in order, while
 // others go; let go, they go at the next tick (the runtime ticks every mux when the policy changes).
 TEST(ChannelMuxTest, AClassThePolicyHoldsWaitsInOrderAndGoesWhenLetGo) {
+  // Declared before the link: the mux it is given forgets it on destruction (it must outlive the mux).
+  UplinkPacer pacer; // no rate: only the policy holds
   auto link_result = test::AmpTestLink::Create();
   ASSERT_TRUE(static_cast<bool>(link_result));
   auto& link = **link_result;
-  UplinkPacer pacer; // no rate: only the policy holds
   link.initiator.mux.SetUplink(&pacer);
   ChannelPolicy background = ControlJsonChannelPolicy();
   background.read_once = false;

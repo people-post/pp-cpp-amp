@@ -69,6 +69,26 @@ A link's liveness window can be long (5/2 × a 20 s hot cadence = 50 s), and a l
 
 Tests: `PeerLinkTest.NetworkChangeEvictsASilentLinkWithinTheGrace`, `NetworkChangeKeepsALinkThatAnswers`, `NetworkChangeResendsALostProbe`.
 
+## Sending and hearing nothing (v9.6)
+
+A warm or hot link's window is long (5/2 × its cadence: 50 s hot), sized to keep a NAT mapping with few packets. While
+a link **sends**, that is too long: a peer that vanished — killed, its network gone without a word — is sent to for
+the whole window, and whatever rides the link (a relay's forwarding, a call's media) learns of it last.
+
+So a link that sends data and hears nothing authenticated back for its **cold window** (`alive_timeout_ms`, 5 s),
+whatever its tier, is probed as below (`VerifyLink`): an echo or any authenticated packet clears it, and silence for
+`network_change_grace` (2 s) evicts it with reason **`unresponsive`** — about 7 s after the peer went, not 50. "Heard"
+is anything authenticated: an ack, a receiver report (v8.3), data, a keepalive. A peer that only receives and
+sends no reports answers the probe, at most one every cold window. Nothing new on the wire (the probe is the keepalive
+with the echo flag); `PeerLinkConfig::probe_unanswered_sends` turns it off. Carrier-backed links are judged by their
+carrier lane, as before.
+
+"Heard since" counts authenticated packets (`Connection::AuthRxCount`), not milliseconds: an echo in the same
+millisecond as the mark (a LAN round trip, or a test's jumping clock) clears it too.
+
+Tests: `PeerLinkTest.AHotLinkWhoseSendsGoUnansweredIsEvictedAfterTheColdWindowAndTheGrace`,
+`ALinkThatSendsToALivePeerThatOnlyReceivesIsKept`, `UnansweredSendsAreNotProbedWhenTurnedOff` (FAULT_CASES N17).
+
 ## Verifying one link
 
 A product that is about to rely on one link — a relay it will bridge through, a seed it parks on —

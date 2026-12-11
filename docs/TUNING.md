@@ -57,7 +57,8 @@ v8**, at a desktop's preset (the defaults below); a host overrides them by its r
 | `min_rekey_interval` | 10 s | A peer's rekey request sooner than this since the last rekey waits until then; with it on, a rekey ack nobody asked for is ignored (A-ADV-07) |
 
 The existing `PeerLinkConfig` fields (dial timeouts, keepalive intervals, link
-caps, `network_change_grace`) are tunable as before.
+caps, `network_change_grace`) are tunable as before. `probe_unanswered_sends` (on, v9.6) probes a link whose sends go
+unanswered for `alive_timeout_ms`, whatever its keepalive tier (docs/KEEPALIVE.md § Sending and hearing nothing).
 Links behave like TCP connections:
 
 | Field | Default | Meaning |

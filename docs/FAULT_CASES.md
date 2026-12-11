@@ -45,6 +45,7 @@ Injection knobs:
 | **N14** | Loss during rekey | Grace window | Mixed epochs | Survive; post-rekey data OK | Integ | **landed** (`RekeySurvivesLoss`) |
 | **N15** | Path migrate + loss | Mid-session | Reliable | Survive on new/primary path | Integ | **landed** (`PathMigrateSurvivesLoss`) |
 | **N16** | OsUdp + DropNext / rate / reorder | Steady | Reliable | Survive (real sockets) | L1 | **landed** (`AdpOsUdpFaultTest.*`; Bind fail → skip) |
+| **N17** | Peer vanishes while a hot link sends to it | Steady | BestEffort | Evicted `unresponsive` after the cold window + grace (~7 s), not the hot window (50 s); a live receive-only peer is kept | Link | **landed** (`PeerLinkTest.AHotLinkWhoseSendsGoUnansweredIsEvictedAfterTheColdWindowAndTheGrace`, `ALinkThatSendsToALivePeerThatOnlyReceivesIsKept`, `UnansweredSendsAreNotProbedWhenTurnedOff`) |
 
 ## L1 Reliable in-order delivery
 

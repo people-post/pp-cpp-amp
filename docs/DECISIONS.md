@@ -296,3 +296,22 @@ blocks across tiers); a circuit id in the bridge request or the channel open (a 
 the Join's tag proves the link without one); joining on capability alone with no answer (a lost Join would leave the
 tier's frames on a carrier the peer never read).
 
+## A032 — A link that sends and hears nothing is judged by the cold window
+
+**Date:** 2026-12-11  
+**Status:** Accepted (Net, the owner), built in v9.6.0.  
+**Decision:** A Connected ADP link that has sent data and heard nothing authenticated back for its cold liveness window
+(`alive_timeout_ms`, 5 s) — whatever its keepalive tier — is probed as `VerifyLink` probes, and evicted
+(`unresponsive`) if nothing authenticated arrives within `network_change_grace` (2 s). The connection stamps the first
+data send since its last authenticated receive (`UnansweredSinceMs`); the link's walk marks it, and the suspicion
+clears on any authenticated packet counted after the mark (`AuthRxCount`), not on a millisecond compare.
+`PeerLinkConfig::probe_unanswered_sends` (on) turns it off.  
+**Rationale:** A hot link's window (5/2 × 20 s = 50 s) keeps a NAT mapping cheaply; it was never meant to judge a
+peer that is being sent to. A relay forwarded a vanished seat's media for ~50 s and announced its leave that late (a
+serving node's lab, N3). Traffic already flowing is the cheapest liveness signal there is: a peer that hears it
+answers (acks, receiver reports), and one that only listens answers a probe. Generic: every link, every host, no
+relay case.  
+**Alternatives rejected:** a shorter hot cadence (more keepalives on every idle link, to fix sending ones); a timeout
+in the relay (each host would rebuild liveness above the link, and differently); a new packet type (the echo-requesting
+keepalive already is the probe, and released peers answer it).
+
