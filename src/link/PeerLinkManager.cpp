@@ -1791,6 +1791,23 @@ void PeerLinkManager::SetUplinkRate(const uint64_t bytes_per_s) {
   (void)uplink_.Release(now);
 }
 
+void PeerLinkManager::SetTrafficPolicy(const TrafficPolicy& policy) {
+  std::lock_guard lock(strand_mu_);
+  uplink_.SetPolicy(policy);
+  {
+    std::lock_guard published(published_policy_mu_);
+    published_policy_ = policy;
+  }
+  // A class let go: what it held goes now, not at the next tick (each mux flushes, the uplink releases its waiters).
+  const int64_t now = endpoint_.GetClock().NowMs();
+  table_.ForEach([now](PeerLink& link) {
+    if (auto* mux = link.Mux()) {
+      mux->Tick(now);
+    }
+  });
+  (void)uplink_.Release(now);
+}
+
 void PeerLinkManager::Tick(const bool sweep) {
   std::lock_guard lock(strand_mu_);
   (void)uplink_.Release(endpoint_.GetClock().NowMs()); // the uplink's bucket refilled since the last turn

@@ -941,6 +941,38 @@ TEST(ChannelMuxTest, PastTheUplinkFramesWaitAndGoByClass) {
   EXPECT_EQ(arrivals.back(), "video") << "no limit: at once";
 }
 
+// The device's policy on the uplink every mux shares (TC013): a held class's messages wait in the mux, in order, while
+// others go; let go, they go at the next tick (the runtime ticks every mux when the policy changes).
+TEST(ChannelMuxTest, AClassThePolicyHoldsWaitsInOrderAndGoesWhenLetGo) {
+  auto link_result = test::AmpTestLink::Create();
+  ASSERT_TRUE(static_cast<bool>(link_result));
+  auto& link = **link_result;
+  UplinkPacer pacer; // no rate: only the policy holds
+  link.initiator.mux.SetUplink(&pacer);
+  ChannelPolicy background = ControlJsonChannelPolicy();
+  background.read_once = false;
+  background.traffic = TrafficClass::Background;
+  auto sync = link.initiator.mux.OpenOutbound("/test/history/1.0.0", background);
+  auto chat = link.initiator.mux.OpenOutbound("/test/chat/1.0.0", ControlJsonChannelPolicy());
+  ASSERT_TRUE(static_cast<bool>(sync) && static_cast<bool>(chat));
+  std::vector<std::string> arrivals;
+  link.responder.mux.SetDataHandler(
+      *sync, [&](uint32_t, std::vector<uint8_t> p) { arrivals.emplace_back(p.begin(), p.end()); });
+  link.responder.mux.SetDataHandler(
+      *chat, [&](uint32_t, std::vector<uint8_t> p) { arrivals.emplace_back(p.begin(), p.end()); });
+  pacer.SetPolicy(TrafficPolicy{}.Hold(TrafficClass::Background));
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*sync, {'h', '1'})));
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*sync, {'h', '2'})));
+  ASSERT_TRUE(static_cast<bool>(link.initiator.mux.SendData(*chat, {'c'})));
+  EXPECT_EQ(arrivals, std::vector<std::string>{"c"}) << "the held class waits; the rest goes";
+  EXPECT_EQ(link.initiator.mux.QueuedFrameCount(), 2u);
+  link.initiator.mux.Tick(0);
+  EXPECT_EQ(arrivals.size(), 1u) << "a tick lets nothing held go";
+  pacer.SetPolicy(TrafficPolicy{});
+  link.initiator.mux.Tick(0);
+  EXPECT_EQ(arrivals, (std::vector<std::string>{"c", "h1", "h2"})) << "let go: in order";
+}
+
 /** Frames the initiator sends, kept (not delivered) so a test hands them to the responder in the order it likes. */
 struct CapturingTransport {
   std::vector<std::vector<uint8_t>> frames;

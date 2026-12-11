@@ -323,6 +323,13 @@ public:
   TrafficStats TrafficStatsSnapshot() const { return traffic_counters_->Snapshot(); }
   /** The uplink's rate, bytes per second (0: none). Io lane. */
   void SetUplinkRate(uint64_t bytes_per_s);
+  /** The device's traffic policy (TC013): held classes wait on every link; one let go goes now. */
+  void SetTrafficPolicy(const TrafficPolicy& policy);
+  /** The policy now, any thread. */
+  TrafficPolicy PublishedTrafficPolicy() const {
+    std::lock_guard lock(published_policy_mu_);
+    return published_policy_;
+  }
   uint64_t UplinkRate() const { return uplink_.Rate(); }
   /** The uplink as the lane last set it, for any thread: its rate (0: none) and whether tier 3 stands back. */
   uint64_t PublishedUplinkRate() const { return published_uplink_rate_.load(std::memory_order_relaxed); }
@@ -475,6 +482,8 @@ private:
   /** The device's uplink every link's mux shares (declared before the links: it outlives their muxes). */
   UplinkPacer uplink_;
   std::atomic<uint64_t> published_uplink_rate_{0};
+  mutable std::mutex published_policy_mu_;
+  TrafficPolicy published_policy_;
   std::atomic<bool> published_leftover_held_{false};
   /** Step each path's congestion controller; the device's estimate and tier 3's hold from them (each walk). */
   void UpdateUplinkEstimateLocked(int64_t now);

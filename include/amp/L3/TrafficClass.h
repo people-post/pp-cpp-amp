@@ -117,11 +117,11 @@ struct TrafficStats {
 };
 
 /**
- * What a transfer outside the transport may take (TC010: HTTPS transfers pace themselves to it). The same answer
- * whatever sets it: phase 1 has no rate estimate, so only `paused` moves; a congestion controller sets the rate later.
+ * What a transfer outside the transport may take (TC010: HTTPS transfers pace themselves to it): paused, or the rate the
+ * uplink allows now (its controller's estimate within the host's cap).
  */
 struct TrafficBudget {
-  /** Hold off: tier 1 is busy and the class is tier 3 (it takes only what is left). */
+  /** Hold off: tier 1 is busy and the class is tier 3 (it takes only what is left), or the device's policy holds it. */
   bool paused = false;
   /** The most it may take, bytes per second; 0: no limit known. */
   uint64_t bytes_per_s = 0;
@@ -144,6 +144,31 @@ struct LinkSendBudget {
   uint32_t loss_permille = 0;
   /** What arrived at the other end, bytes per second (0: not known). */
   uint64_t delivered_bytes_per_s = 0;
+};
+
+/**
+ * The device's traffic policy (pp-specs traffic-classes TC013, phase 6): the classes it holds now — on a metered network
+ * or in low-power mode Background, with the app in the background all but what goes on there. A held class waits: a
+ * reliable frame stays queued in its order, a lossy one until its deadline drops it; its TransferBudget says paused.
+ * The scheduler is the same; the policy says which classes may go (AmpRuntime::SetTrafficPolicy).
+ */
+struct TrafficPolicy {
+  std::array<bool, kTrafficClassCount> held{};
+
+  bool Holds(const TrafficClass cls) const { return held[static_cast<size_t>(cls)]; }
+  TrafficPolicy& Hold(const TrafficClass cls) {
+    held[static_cast<size_t>(cls)] = true;
+    return *this;
+  }
+  bool HoldsAny() const {
+    for (const bool h : held) {
+      if (h) {
+        return true;
+      }
+    }
+    return false;
+  }
+  bool operator==(const TrafficPolicy&) const = default;
 };
 
 /** Tier 1 counts as active this long after its last audio or interactive frame. */

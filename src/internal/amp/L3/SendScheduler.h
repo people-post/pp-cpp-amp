@@ -84,6 +84,8 @@ public:
   /** Charge `bytes` sent straight to the link (not through Take) against `stream`'s cap. */
   void Charge(uint32_t stream, TrafficClass cls, size_t bytes, int64_t now_ms);
 
+  /** The device's policy (TC013): a held class's frames wait here, whatever the window or the uplink allow. */
+  void SetPolicy(const TrafficPolicy& policy) { policy_ = policy; }
   /** Change a stream's class (a request raised or lowered, TC002): its waiting frames keep their order and age. */
   void SetClass(uint32_t stream, TrafficClass cls);
   /** Drop `stream`'s waiting frames and its state (its channel is gone); returns how many frames were dropped. */
@@ -125,11 +127,13 @@ private:
   void Refill(Stream& s, int64_t now_ms) const;
   bool Eligible(Stream& s, int64_t now_ms) const;
   /**
-   * May go at all now: lossy, or its tier's window has room (credit_, set by Take and Peek); and its head is this side's own,
+   * May go at all now: its class not held by the device's policy; lossy, or its tier's window has room (credit_, set by
+   * Take and Peek); and its head is this side's own,
    * or forwarded frames may go (forwarded_ok_: the uplink's forwarding share has room).
    */
   bool MayGo(const Stream& s) const {
-    return (s.lossy || credit_.For(s.attrs.tier)) && (forwarded_ok_ || s.items.empty() || !s.items.front().forwarded);
+    return !policy_.Holds(s.cls) && (s.lossy || credit_.For(s.attrs.tier)) &&
+           (forwarded_ok_ || s.items.empty() || !s.items.front().forwarded);
   }
   /** Drop lossy frames older than their deadline (counted in dropped_). */
   void DropExpired(int64_t now_ms);
@@ -148,6 +152,7 @@ private:
   size_t frames_ = 0;
   size_t bytes_ = 0;
   TierCredit credit_ = true;
+  TrafficPolicy policy_;
   bool forwarded_ok_ = true;
   std::array<uint64_t, kTrafficClassCount> dropped_{};
 };

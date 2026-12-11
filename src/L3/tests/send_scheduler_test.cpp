@@ -68,6 +68,19 @@ TEST(TrafficClassTest, BackgroundTransfersPauseWhileTierOneIsActive) {
   EXPECT_EQ(TrafficBudgetFor(TrafficClass::Background, stats, 20'500).bytes_per_s, 0u);
 }
 
+// The device's policy (pp-specs traffic-classes TC013): a held class waits, whatever else may go; let go, it goes.
+TEST(SendSchedulerTest, AHeldClassWaitsUntilThePolicyLetsItGo) {
+  SendScheduler s;
+  s.Push(1, TrafficClass::Background, Frame(100), 0);
+  s.Push(2, TrafficClass::Messages, Frame(100), 0);
+  s.SetPolicy(TrafficPolicy{}.Hold(TrafficClass::Background));
+  EXPECT_EQ(TakeAll(s, 0), std::vector<uint32_t>{2}) << "only what the policy lets go";
+  EXPECT_FALSE(s.Peek(0).has_value()) << "the held frame is no head to choose";
+  EXPECT_EQ(s.Frames(), 1u) << "kept, in its stream";
+  s.SetPolicy(TrafficPolicy{});
+  EXPECT_EQ(TakeAll(s, 0), std::vector<uint32_t>{1});
+}
+
 TEST(SendSchedulerTest, TiersGoInOrder) {
   SendScheduler s;
   s.Push(3, TrafficClass::Background, Frame(100), 0);

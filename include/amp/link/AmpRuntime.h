@@ -251,6 +251,14 @@ public:
    * deadline are dropped. 0: no limit. Any thread: applied on the io lane.
    */
   void SetUplinkRate(uint64_t bytes_per_s);
+  /**
+   * The device's traffic policy (pp-specs traffic-classes TC013, phase 6): the classes it holds wait on every link — a
+   * reliable frame queued in its order, a lossy one until its deadline drops it — and TransferBudget says them paused.
+   * A class let go goes at once. Any thread (posted to the io lane).
+   */
+  void SetTrafficPolicy(const TrafficPolicy& policy);
+  /** The policy now (any thread). */
+  TrafficPolicy TrafficPolicyNow() const;
 
   /**
    * This runtime's io lane as a SerialExecutor, for code that runs on it without driving it (a

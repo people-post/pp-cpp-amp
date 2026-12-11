@@ -287,6 +287,8 @@ private:
   TierCredit ReliableCredit() const;
   /** Send queued frames while window space lasts, in the order the scheduler gives (tiers, deadlines, weights). */
   void FlushQueued();
+  /** The scheduler holds what the device's policy holds now (the uplink's, shared by every mux on it). */
+  void SyncPolicy();
   void DropQueued(uint32_t channel_id);
   Roe<void> DispatchFrame(ChannelFrame frame);
   /**

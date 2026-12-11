@@ -430,6 +430,18 @@ cls, TrafficOrigin::Forwarded)`** (and the mux's `SendData`) marks a message as 
 
 `TrafficClass::Forwarded` stays for a relay that cannot tell what it carries.
 
+## The device's traffic policy (v9.3)
+
+Phase 6 of pp-specs traffic-classes (TC013): a host's policy layer says which classes wait. **`AmpRuntime::SetTrafficPolicy(TrafficPolicy)`** holds them on every link of the runtime:
+
+- a held class's reliable frames stay queued in their order (the queue's bound still applies: past it, a send is refused);
+  its lossy frames wait until their deadline drops them;
+- `TransferBudget(cls).paused` is true for a held class, so transfers outside the transport wait too;
+- a class let go goes at once (every link's mux flushes, the uplink releases its waiters). `TrafficPolicyNow()` reads it.
+
+The scheduler is unchanged: the policy says only which classes may go. Which ones to hold, and when (metered, low power,
+the app in the background), is the host's.
+
 ## Carriers per tier (v9.2)
 
 Phase 4's circuit step (pp-specs traffic-classes TC008; [A031](DECISIONS.md#a031--carriers-per-tier-on-a-nested-link-joined-with-a-sealed-join-lanes-hand-over-as-frames-arrive)):
