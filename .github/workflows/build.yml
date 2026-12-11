@@ -22,6 +22,8 @@ jobs:
         run: |
           pipx install clang-format==23.1.5
           ./scripts/check_format.sh
+      - name: PpFetchPin is pp-cpp-common's (at the pin)
+        run: ./scripts/check_common_cmake_copies.sh
 
   # What a change needs built: docs alone build nothing (the format job still runs); a draft PR, or a PR that
   # changes nothing a platform could build differently (scripts, other workflows), builds on Linux alone; a push to main
@@ -263,11 +265,26 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1
         run: ctest --test-dir build --output-on-failure --no-tests=error -j 4
 
+  # Another project adds this repository the documented way (docs/BUILD.md; pp-specs cpp-source-layout CS019).
+  consumer:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure and build the consumer
+        run: |
+          cmake -S cmake/consumers/basic -B build-consumer -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-consumer -j 4 --target pp_amp_consumer
+          ./build-consumer/pp_amp_consumer
+      - name: Configure it with this repository's tests on
+        run: cmake -S cmake/consumers/basic -B build-consumer-tests -DCMAKE_BUILD_TYPE=Release -DPP_AMP_BUILD_TESTS=ON
+
   # The one check branch protection requires: every job passed or was skipped as planned. A build the changes job skips
   # reports no check of its own (a docs-only PR builds nothing, a scripts-only one Linux alone), so branch protection
   # asks for this one instead of each build.
   required:
-    needs: [format, changes, build, sanitize]
+    needs: [format, changes, build, sanitize, consumer]
     if: always()
     runs-on: ubuntu-24.04
     steps:
