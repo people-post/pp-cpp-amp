@@ -338,6 +338,9 @@ Connection::Roe<void> Connection::Send(QosClass qos, std::span<const uint8_t> pa
     return Failure::Of(Err::PayloadTooLarge, "adp: payload too large");
   }
   const int64_t now = endpoint_->GetClock().NowMs();
+  if (unanswered_since_ms_ == 0) {
+    unanswered_since_ms_ = now; // cleared by the next authenticated RX
+  }
   rate_controller_.OnSent(payload.size(), now);
   if (qos == QosClass::BestEffort) {
     if (tx_seq_be_ == 0xffffffffu) {
@@ -617,6 +620,8 @@ void Connection::HandleAuthenticated(const WirePacket& pkt, const IpEndpoint& fr
   }
   if (fresh) {
     last_auth_rx_ms_ = now_ms;
+    ++auth_rx_count_;
+    unanswered_since_ms_ = 0;
     MaybeLearnPath(from);
   }
 

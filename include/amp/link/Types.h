@@ -198,6 +198,13 @@ struct PeerLinkConfig {
    * evicted (reason network-changed); it is re-probed every quarter of it meanwhile.
    */
   std::chrono::milliseconds network_change_grace{2000};
+  /**
+   * A Connected ADP link that has sent data and heard nothing authenticated back for its cold liveness window
+   * (AdpTuning::alive_timeout_ms, 5 s), whatever its keepalive tier, is probed as VerifyLink does and evicted
+   * (`unresponsive`) if the probe goes unanswered within network_change_grace: a peer that vanished while a link
+   * sends to it is let go in ~7 s, not after a hot link's 50 s window. A peer that only receives answers the probe.
+   */
+  bool probe_unanswered_sends = true;
   /** When set, derives remote PeerId string from authenticated MSH identity key. */
   std::function<std::string(const ByteVector& identity_public_key)> peer_id_from_identity;
 
