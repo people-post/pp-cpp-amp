@@ -53,12 +53,14 @@ The stack's design history, contracts and test matrices live here, with the code
 ## Build
 
 ```bash
-cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DPP_AMP_BUILD_TESTS=ON
+cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j$(nproc)
 ctest --test-dir build --output-on-failure
 ```
 
-Sibling checkouts (`../pp-cpp-common`, `../pp-cpp-crypto`) are used automatically when present. Override with `-DPP_CPP_COMMON_SOURCE_DIR=` / `-DPP_CPP_CRYPTO_SOURCE_DIR=`.
+Tests and the lab node are on when this is the top-level project. pp-cpp-common and pp-cpp-crypto come at the pins in
+`cmake/PpPins.cmake`; `-DPP_CPP_COMMON_SOURCE_DIR=` / `-DPP_CPP_CRYPTO_SOURCE_DIR=` (or `-DPP_SIBLINGS_DIR=..`) build
+against local checkouts. Building inside another project, and the pins: [docs/BUILD.md](docs/BUILD.md).
 
 ## CMake targets
 
