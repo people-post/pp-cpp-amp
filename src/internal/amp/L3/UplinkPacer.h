@@ -53,6 +53,9 @@ public:
    * relayed for others take at most this share, and go after this side's own of their tier. 1 (the default): no bound.
    */
   void SetForwardedShare(double share, int64_t now_ms);
+  /** The device's policy (TC013): every mux on this uplink holds its classes (read where they schedule). */
+  void SetPolicy(const TrafficPolicy& policy) { policy_ = policy; }
+  const TrafficPolicy& Policy() const { return policy_; }
   double ForwardedShare() const { return forwarded_share_; }
 
   /**
@@ -85,6 +88,7 @@ private:
   /** The forwarding share's bucket: bounded only with a rate and a share below 1. */
   bool ForwardedBounded() const { return rate_ > 0 && forwarded_share_ < 1.0; }
   double forwarded_share_ = 1.0;
+  TrafficPolicy policy_;
   double forwarded_tokens_ = 0;
   uint64_t cap_ = 0;
   uint64_t estimate_ = 0;

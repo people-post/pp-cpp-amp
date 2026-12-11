@@ -128,6 +128,14 @@ void AmpRuntime::PostToIo(IoTask task, const TrafficTier tier) {
   core_->PostToIo(std::move(task), tier);
 }
 
+void AmpRuntime::SetTrafficPolicy(const TrafficPolicy& policy) {
+  core_->SetTrafficPolicy(policy);
+}
+
+TrafficPolicy AmpRuntime::TrafficPolicyNow() const {
+  return core_->TrafficPolicyNow();
+}
+
 void AmpRuntime::SetUplinkRate(const uint64_t bytes_per_s) {
   core_->SetUplinkRate(bytes_per_s);
 }
@@ -309,6 +317,9 @@ TrafficBudget AmpRuntime::TransferBudget(const TrafficClass cls) const {
   const TrafficTier tier = TrafficPreset(cls).tier;
   if (tier == TrafficTier::Leftover && core_->UplinkLeftoverHeld()) {
     budget.paused = true; // a path's delay is rising: tier 3 stands back (the scavenger)
+  }
+  if (core_->TrafficPolicyNow().Holds(cls)) {
+    budget.paused = true; // the device's policy holds the class (TC013: metered, low power, in the background)
   }
   if (tier != TrafficTier::Immediate) {
     budget.bytes_per_s = core_->UplinkRate(); // what the uplink allows now (0: no limit)

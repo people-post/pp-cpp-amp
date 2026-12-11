@@ -268,7 +268,17 @@ Roe<void> ChannelMux::SendWire(const uint32_t channel_id, const adp::QosClass qo
   const TrafficOrigin origin = sending_origin_;
   const bool forwarded = origin == TrafficOrigin::Forwarded;
   const int64_t now = NowMs();
+  // The device's policy holds the class (TC013): its frame waits in its stream, in order — a lossy one until its
+  // deadline drops it, a reliable one until the class is let go (each tick looks again).
+  const bool held = uplink_ && uplink_->Policy().Holds(cls);
   if (lossy) {
+    if (held) {
+      scheduler_.Push(channel_id, cls, std::move(wire), now, /*lossy=*/true, forwarded);
+      if (UplinkLimited()) {
+        uplink_->Wait(this);
+      }
+      return Roe<void>();
+    }
     if (!UplinkLimited()) {
       FlushQueued(); // what waited under a limit since lifted goes first, in order
       counters_->NoteSent(cls, wire.size(), 0, false, now, origin);
@@ -287,7 +297,7 @@ Roe<void> ChannelMux::SendWire(const uint32_t channel_id, const adp::QosClass qo
   }
   FlushQueued();
   // FlushQueued sent all it could: with window left, nothing else waits (caps never hold the link idle).
-  if (!scheduler_.Waiting(channel_id) && HasReliableCredit(TrafficPreset(cls).tier) &&
+  if (!held && !scheduler_.Waiting(channel_id) && HasReliableCredit(TrafficPreset(cls).tier) &&
       (!uplink_ || uplink_->MaySendNow(now, TrafficPreset(cls).tier, forwarded))) {
     scheduler_.Charge(channel_id, cls, wire.size(), now);
     if (uplink_) {
@@ -296,7 +306,7 @@ Roe<void> ChannelMux::SendWire(const uint32_t channel_id, const adp::QosClass qo
     counters_->NoteSent(cls, wire.size(), 0, false, now, origin);
     return Transport(qos, cls, wire);
   }
-  // Window full, the uplink spent, or this channel already waiting: hold it, in order.
+  // Held by the policy, the window full, the uplink spent, or this channel already waiting: hold it, in order.
   if (scheduler_.Bytes() + wire.size() > tuning_.max_queued_bytes) {
     counters_->NoteRefused(cls);
     return Error("amp mux: send queue full");
@@ -308,10 +318,15 @@ Roe<void> ChannelMux::SendWire(const uint32_t channel_id, const adp::QosClass qo
   return Roe<void>();
 }
 
+void ChannelMux::SyncPolicy() {
+  scheduler_.SetPolicy(uplink_ ? uplink_->Policy() : TrafficPolicy{});
+}
+
 void ChannelMux::FlushQueued() {
   if (scheduler_.Frames() == 0) {
     return;
   }
+  SyncPolicy();
   const int64_t now = NowMs();
   if (UplinkLimited()) {
     // The uplink decides what goes, across links: this link joins its queue (again, if its window had been full).
@@ -334,12 +349,14 @@ void ChannelMux::FlushQueued() {
 }
 
 std::optional<SendScheduler::Head> ChannelMux::PacedHead(const int64_t now_ms, const bool forwarded_ok) {
+  SyncPolicy();
   auto head = scheduler_.Peek(now_ms, ReliableCredit(), forwarded_ok);
   CountDrops();
   return head;
 }
 
 size_t ChannelMux::PacedSend(const int64_t now_ms, const bool forwarded_ok, bool& forwarded) {
+  SyncPolicy();
   auto taken = scheduler_.Take(now_ms, ReliableCredit(), forwarded_ok);
   CountDrops();
   if (!taken) {

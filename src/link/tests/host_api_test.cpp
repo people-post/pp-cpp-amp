@@ -217,6 +217,20 @@ TEST(HostApiTest, TrafficByClassCountsEveryLinksSends) {
   EXPECT_FALSE(h->runtime_a->TransferBudget(pp::amp::TrafficClass::Background).paused) << "no call, no live session";
 }
 
+// The device's traffic policy (TC013): set on the runtime, read back, and its held classes' transfers are paused.
+TEST(HostApiTest, ATrafficPolicyIsPublishedAndPausesItsHeldClassesTransfers) {
+  auto h = Harness();
+  EXPECT_FALSE(h->runtime_a->TrafficPolicyNow().HoldsAny());
+  h->runtime_a->SetTrafficPolicy(pp::amp::TrafficPolicy{}.Hold(pp::amp::TrafficClass::Background));
+  DriveBoth(*h); // posted to the io lane
+  EXPECT_TRUE(h->runtime_a->TrafficPolicyNow().Holds(pp::amp::TrafficClass::Background));
+  EXPECT_TRUE(h->runtime_a->TransferBudget(pp::amp::TrafficClass::Background).paused) << "metered: waits";
+  EXPECT_FALSE(h->runtime_a->TransferBudget(pp::amp::TrafficClass::ForegroundTransfer).paused);
+  h->runtime_a->SetTrafficPolicy({});
+  DriveBoth(*h);
+  EXPECT_FALSE(h->runtime_a->TransferBudget(pp::amp::TrafficClass::Background).paused) << "let go";
+}
+
 // Ordering per channel (v9; pp-specs traffic-classes TC004): a lost packet of one channel no longer holds another
 // channel's messages back — they arrive while the lost one waits for its resend — and each channel keeps its order.
 TEST(HostApiTest, ALostPacketOnOneChannelDoesNotHoldAnotherBack) {
