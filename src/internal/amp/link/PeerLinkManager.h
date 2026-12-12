@@ -375,6 +375,8 @@ private:
   /** Tick's walk over every link (requires strand_mu_). */
   void SweepLinksLocked(int64_t now);
   /** After the walk: the earliest time-bound step any link waits for (requires strand_mu_). */
+  /** How long a link's sends may go unanswered before it is probed; 0: never (PeerLinkConfig). */
+  int64_t UnansweredSendWindowMsLocked() const;
   int64_t ComputeSweepDueLocked(int64_t now);
   /** The handshake budget of a dialing / handshaking link (the walk's timeout). */
   int64_t HandshakeBudgetMsLocked(const PeerLink& link) const;

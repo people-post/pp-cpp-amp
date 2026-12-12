@@ -134,11 +134,10 @@ public:
   int64_t LastAuthRxMs() const { return last_auth_rx_ms_; }
   /**
    * Amp-clock ms of the first data packet sent since the last authenticated RX; 0 when nothing sent since is
-   * unanswered. A link that sends and hears nothing back for its cold window is probed (docs/KEEPALIVE.md).
+   * unanswered. A link that sends and hears nothing back for PeerLinkConfig::unanswered_send_window is probed
+   * (docs/KEEPALIVE.md).
    */
   int64_t UnansweredSinceMs() const { return unanswered_since_ms_; }
-  /** The cold liveness window (AdpTuning::alive_timeout_ms): how long a sender waits to hear back before it probes. */
-  int64_t AliveTimeoutMs() const { return params_.alive_timeout_ms; }
   /** Authenticated packets received so far: "heard since" by count, not by a clock's millisecond. */
   uint64_t AuthRxCount() const { return auth_rx_count_; }
   AssocId Id() const { return id_; }

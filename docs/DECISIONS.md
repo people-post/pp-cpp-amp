@@ -299,9 +299,9 @@ tier's frames on a carrier the peer never read).
 ## A032 — A link that sends and hears nothing is judged by the cold window
 
 **Date:** 2026-12-11  
-**Status:** Accepted (Net, the owner), built in v9.6.0.  
-**Decision:** A Connected ADP link that has sent data and heard nothing authenticated back for its cold liveness window
-(`alive_timeout_ms`, 5 s) — whatever its keepalive tier — is probed as `VerifyLink` probes, and evicted
+**Status:** Accepted (Net, the owner), built in v9.6.0; window amended to 15 s (Hongwei), v9.7.0.  
+**Decision:** A Connected ADP link that has sent data and heard nothing authenticated back for
+`unanswered_send_window` (15 s; v9.6 used the cold window, 5 s) — whatever its keepalive tier — is probed as `VerifyLink` probes, and evicted
 (`unresponsive`) if nothing authenticated arrives within `network_change_grace` (2 s). The connection stamps the first
 data send since its last authenticated receive (`UnansweredSinceMs`); the link's walk marks it, and the suspicion
 clears on any authenticated packet counted after the mark (`AuthRxCount`), not on a millisecond compare.
@@ -313,5 +313,11 @@ answers (acks, receiver reports), and one that only listens answers a probe. Gen
 relay case.  
 **Alternatives rejected:** a shorter hot cadence (more keepalives on every idle link, to fix sending ones); a timeout
 in the relay (each host would rebuild liveness above the link, and differently); a new packet type (the echo-requesting
-keepalive already is the probe, and released peers answer it).
+keepalive already is the probe, and released peers answer it).  
+**Amended 2026-12-11 (Hongwei): the window is 15 s, its own setting.** With the cold window (5 s, ~7 s in all) a device
+whose own network went for 8 s while it sent lost its link and its relay seat, where it had ridden through (a serving
+node's lab, N3). Both ends must be as patient — an end that let go discards the other's later packets without a word —
+so a relay-only probe was not an option; the choice was one window for both: ~7 s (frees fastest, redials after longer
+outages), 15 s (rides through short outages, frees in ~17 s), or 50 s (the old hot window). 15 s, tunable
+(`PeerLinkConfig::unanswered_send_window`, carried by a host's limits).
 

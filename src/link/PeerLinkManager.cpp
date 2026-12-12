@@ -1977,9 +1977,9 @@ void PeerLinkManager::SweepLinksLocked(const int64_t now) {
     }
     auto* conn = link.ConnectionOrNull();
     if (conn && link.Phase() == PeerLinkPhase::Connected && link.SuspectSinceMs() == 0 && !conn->IsClosed() &&
-        book_.Config().probe_unanswered_sends && conn->UnansweredSinceMs() != 0 &&
-        now - conn->UnansweredSinceMs() >= conn->AliveTimeoutMs()) {
-      // Sending and hearing nothing back: judged as a cold link is, whatever its tier (docs/KEEPALIVE.md).
+        UnansweredSendWindowMsLocked() > 0 && conn->UnansweredSinceMs() != 0 &&
+        now - conn->UnansweredSinceMs() >= UnansweredSendWindowMsLocked()) {
+      // Sending and hearing nothing back for the window, whatever its tier: probed (docs/KEEPALIVE.md).
       link.MarkVerifying(now);
     }
     if (conn && link.Phase() == PeerLinkPhase::Connected && link.SuspectSinceMs() != 0 && !conn->IsClosed()) {
@@ -2014,6 +2014,11 @@ void PeerLinkManager::SweepLinksLocked(const int64_t now) {
     DropLinkByHandle(handle, reason);
   }
   sweep_due_ms_ = ComputeSweepDueLocked(now);
+}
+
+int64_t PeerLinkManager::UnansweredSendWindowMsLocked() const {
+  const auto& config = book_.Config();
+  return config.probe_unanswered_sends ? config.unanswered_send_window.count() : 0;
 }
 
 int64_t PeerLinkManager::ComputeSweepDueLocked(const int64_t now) {
@@ -2069,8 +2074,8 @@ int64_t PeerLinkManager::ComputeSweepDueLocked(const int64_t now) {
       return;
     }
     note(conn->LastAuthRxMs() + conn->LivenessWindowMs() + 1); // LooksAlive ends
-    if (book_.Config().probe_unanswered_sends && link.SuspectSinceMs() == 0 && conn->UnansweredSinceMs() != 0) {
-      note(conn->UnansweredSinceMs() + conn->AliveTimeoutMs()); // its sends unanswered for the cold window
+    if (UnansweredSendWindowMsLocked() > 0 && link.SuspectSinceMs() == 0 && conn->UnansweredSinceMs() != 0) {
+      note(conn->UnansweredSinceMs() + UnansweredSendWindowMsLocked()); // its sends unanswered for the window
     }
     if (link.SuspectSinceMs() != 0) {
       note(link.SuspectSinceMs() + grace);

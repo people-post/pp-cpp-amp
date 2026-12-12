@@ -430,13 +430,14 @@ cls, TrafficOrigin::Forwarded)`** (and the mux's `SendData`) marks a message as 
 
 `TrafficClass::Forwarded` stays for a relay that cannot tell what it carries.
 
-## A link that sends and hears nothing (v9.6)
+## A link that sends and hears nothing (v9.6, window v9.7)
 
-A Connected link that sends data and hears nothing back for the cold window (`alive_timeout_ms`, 5 s), whatever its
-keepalive tier, is probed and evicted as **`unresponsive`** after `network_change_grace` (2 s) unless something
-authenticated arrives: a vanished peer is let go in ~7 s, not after a hot link's 50 s. Hosts see it as a link drop like
-any other; nothing to call. A peer that only receives answers the probe. `PeerLinkConfig::probe_unanswered_sends`
-(on) turns it off (docs/KEEPALIVE.md, DECISIONS A032).
+A Connected link that sends data and hears nothing back for `PeerLinkConfig::unanswered_send_window` (15 s; v9.6 used
+5 s), whatever its keepalive tier, is probed and evicted as **`unresponsive`** after `network_change_grace` (2 s) unless
+something authenticated arrives: a vanished peer is let go in ~17 s, not after a hot link's 50 s, and a sender whose own
+network is gone for less than the window rides through. Hosts see it as a link drop like any other; nothing to call. A
+peer that only receives answers the probe. Tune the window alike for every role (an end that let go discards the other's
+packets without a word); `probe_unanswered_sends` (on) turns it off (docs/KEEPALIVE.md, DECISIONS A032).
 
 ## A channel's keepalive tier, changed alone (v9.4)
 

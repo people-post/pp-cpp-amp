@@ -2470,10 +2470,10 @@ TEST(PeerLinkTest, NetworkChangeResendsALostProbe) {
   EXPECT_EQ(link->SuspectSinceMs(), 0);
 }
 
-// A link that sends and hears nothing back is judged as a cold link is, whatever its tier: probed after the cold window
-// (5 s) of unanswered sends, and evicted as Unresponsive after the grace (2 s) — a peer that vanished while a relay
-// forwards to it is let go in ~7 s, not after the hot window (50 s).
-TEST(PeerLinkTest, AHotLinkWhoseSendsGoUnansweredIsEvictedAfterTheColdWindowAndTheGrace) {
+// A link that sends and hears nothing back, whatever its tier, is probed after the unanswered-send window (15 s) and
+// evicted as Unresponsive after the grace (2 s) — a peer that vanished while a relay forwards to it is let go in ~17 s,
+// not after the hot window (50 s).
+TEST(PeerLinkTest, AHotLinkWhoseSendsGoUnansweredIsEvictedAfterTheWindowAndTheGrace) {
   ASSERT_GE(sodium_init(), 0);
   auto fixture = PeerLinkFixture::Create(/*lossy=*/true);
   ASSERT_TRUE(static_cast<bool>(fixture));
@@ -2484,9 +2484,9 @@ TEST(PeerLinkTest, AHotLinkWhoseSendsGoUnansweredIsEvictedAfterTheColdWindowAndT
   fixture->mgr_a->AddLinkEventListener([&](const LinkEvent& event) { events.push_back(event); });
 
   fixture->lossy_b->SetDropRate(1.0); // bob vanished: nothing of his reaches alice
-  const int dropped_after = SendUntilDropped(*fixture, *channel, handle, 20000, events);
-  EXPECT_GE(dropped_after, 5000 + 2000) << "not before the cold window and the grace";
-  EXPECT_LE(dropped_after, 5000 + 2000 + 400);
+  const int dropped_after = SendUntilDropped(*fixture, *channel, handle, 30000, events);
+  EXPECT_GE(dropped_after, 15000 + 2000) << "not before the window and the grace";
+  EXPECT_LE(dropped_after, 15000 + 2000 + 400);
   ASSERT_FALSE(events.empty());
   EXPECT_EQ(events.back().reason, LinkDropReason::Unresponsive);
 }
@@ -2507,6 +2507,46 @@ TEST(PeerLinkTest, ALinkThatSendsToALivePeerThatOnlyReceivesIsKept) {
   EXPECT_EQ(link->Handle(), handle);
 }
 
+// The window is the link's config (PeerLinkConfig::unanswered_send_window): shorter frees a vanished peer sooner.
+TEST(PeerLinkTest, TheUnansweredSendWindowIsTunable) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(
+      /*lossy=*/true, [](PeerLinkConfig& config) { config.unanswered_send_window = std::chrono::milliseconds{5000}; });
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  const LinkHandle handle = ConnectHotLink(*fixture);
+  const auto channel = OpenBestEffort(*fixture);
+  ASSERT_TRUE(channel.has_value());
+  std::vector<LinkEvent> events;
+  fixture->mgr_a->AddLinkEventListener([&](const LinkEvent& event) { events.push_back(event); });
+  fixture->lossy_b->SetDropRate(1.0);
+  const int dropped_after = SendUntilDropped(*fixture, *channel, handle, 20000, events);
+  EXPECT_GE(dropped_after, 5000 + 2000);
+  EXPECT_LE(dropped_after, 5000 + 2000 + 400);
+}
+
+// The sender's own network gone for 8 s while it sends (a tunnel, a slow handover): inside the window, the link rides
+// through and carries on once the network is back — no redial, at either end.
+TEST(PeerLinkTest, AShortOutageWhileSendingIsRiddenThrough) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(/*lossy=*/true);
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  const LinkHandle handle = ConnectHotLink(*fixture);
+  const auto channel = OpenBestEffort(*fixture);
+  ASSERT_TRUE(channel.has_value());
+  std::vector<LinkEvent> events;
+  fixture->mgr_a->AddLinkEventListener([&](const LinkEvent& event) { events.push_back(event); });
+  fixture->lossy_a->SetDropRate(1.0); // nothing either way for 8 s
+  fixture->lossy_b->SetDropRate(1.0);
+  EXPECT_GT(SendUntilDropped(*fixture, *channel, handle, 8000, events), 8000) << "kept through the outage";
+  fixture->lossy_a->SetDropRate(0.0);
+  fixture->lossy_b->SetDropRate(0.0);
+  EXPECT_GT(SendUntilDropped(*fixture, *channel, handle, 20000, events), 20000) << "and after it";
+  auto* link = fixture->mgr_a->FindLink("bob");
+  ASSERT_NE(link, nullptr);
+  EXPECT_EQ(link->Handle(), handle);
+  EXPECT_NE(fixture->mgr_b->FindConnectedInboundLink(), nullptr) << "bob kept his end too";
+}
+
 // Off (PeerLinkConfig::probe_unanswered_sends): a hot link keeps its own window, as before.
 TEST(PeerLinkTest, UnansweredSendsAreNotProbedWhenTurnedOff) {
   ASSERT_GE(sodium_init(), 0);
@@ -2519,7 +2559,7 @@ TEST(PeerLinkTest, UnansweredSendsAreNotProbedWhenTurnedOff) {
   std::vector<LinkEvent> events;
   fixture->mgr_a->AddLinkEventListener([&](const LinkEvent& event) { events.push_back(event); });
   fixture->lossy_b->SetDropRate(1.0);
-  EXPECT_GT(SendUntilDropped(*fixture, *channel, handle, 15000, events), 15000) << "inside the hot window";
+  EXPECT_GT(SendUntilDropped(*fixture, *channel, handle, 30000, events), 30000) << "inside the hot window";
 }
 
 // VerifyLink: a link whose peer is gone is evicted as Unresponsive within the grace, and the
