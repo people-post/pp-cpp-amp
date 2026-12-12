@@ -3,6 +3,7 @@
   AmpDriver.cpp
   DriverThread.cpp
   ProtocolPort.cpp
+  RequestServer.cpp
   AmpGuest.cpp
   AmpAdpCarrier.cpp
   CarrierLane.cpp

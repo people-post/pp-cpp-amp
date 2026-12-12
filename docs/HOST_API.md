@@ -430,6 +430,30 @@ cls, TrafficOrigin::Forwarded)`** (and the mux's `SendData`) marks a message as 
 
 `TrafficClass::Forwarded` stays for a relay that cannot tell what it carries.
 
+## A request/reply server (v9.8)
+
+Hosts served protocols to peers by hand, each its own way (pp-specs mesh-node-boundary MB004). `RequestServer`
+(`amp/link/RequestServer.h`) is one server for them, on a guest's ports (`AmpRuntime::Guest()`, a host's guest), or for
+channels from any port's Serve (`Accept`, e.g. a host's port to peers, which hands the same `PortChannel`).
+
+- **One request per channel.** A channel's first frame is its request; later frames are ignored (the channel stays,
+  no error). Each `ServedProtocol` gives its wire policy as the protocol has it (the server only clears `read_once`) and
+  a `request_deadline`: no request in time closes the channel without a word.
+- **At the open, on the io lane:** `admit(peer, protocol)` and `trusted(peer, protocol)` must not block (read a pushed
+  snapshot). Caps `max_per_peer` and `max_total` (trusted peers outside the total) count a channel as receiving until
+  its request arrived or its reply went (`count_until`). A refused open gets the host's bytes for the reason
+  (`refusal`: NotAllowed, PeerBusy, NodeBusy), then the close — or a reset when it gives none.
+- **The handler** gets the request (protocol, authenticated PeerId, link, bytes) and a `ServedReply`, on the host's
+  executor (`run_handler`) or the io lane.
+- **`ServedReply`, from any thread:** `Reply(bytes)` sends then closes, counted once, a no-op after the channel ended;
+  `reply_policy` (a reply larger than a request may be) is applied just before it. `Hold()` makes the call a stream —
+  `Send` frames as they come, the protocol's `held_keepalive` bytes every interval meanwhile, then `Close` or a final
+  `Reply` — and answers false past `max_held_per_peer` / `max_held_total` (answer in the protocol instead) or after a
+  reply. `OnClosed` is told once when the channel ends. When its last owner drops it unanswered, the channel closes.
+- **`Stop`** ends new opens only: channels awaiting a reply or held stay with their holders.
+
+`InboundReply` (`amp/link/InboundReply.h`), the reply half alone, moved here too.
+
 ## A link that sends and hears nothing (v9.6, window v9.7)
 
 A Connected link that sends data and hears nothing back for `PeerLinkConfig::unanswered_send_window` (15 s; v9.6 used

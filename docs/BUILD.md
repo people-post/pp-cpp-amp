@@ -23,7 +23,7 @@ Add the repository's root, at a release tag (pp-specs
 include(FetchContent)
 FetchContent_Declare(pp_cpp_amp
   GIT_REPOSITORY https://github.com/people-post/pp-cpp-amp.git
-  GIT_TAG v9.5.0)
+  GIT_TAG v9.8.0)
 FetchContent_MakeAvailable(pp_cpp_amp)   # or add_subdirectory(<checkout>), or pp_pin + pp_pin_make_available
 target_link_libraries(your_target PRIVATE pp_amp_link)
 ```
