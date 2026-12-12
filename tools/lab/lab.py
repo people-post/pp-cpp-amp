@@ -135,19 +135,21 @@ def nat_timeout(s):
     hot link keeps its mapping and b reaches a1. A warm link's mapping is gone 30 s after its last packet; its next
     keepalive maps it anew (on another port: the NAT gives the old one to no one twice) and tells b where it is now,
     so b reaches a2 again. a3 is a warm link b sends to while it is unmapped: what happens is recorded, not checked
-    (b's sends go unanswered)."""
+    (b's sends go unanswered). a4 is warm at 25 s, a cadence a host sets for such networks (KEEPALIVE.md § Cadences
+    and NAT timeouts): like the hot link, it keeps its mapping and b reaches it between keepalives."""
     n = s.net
     n.bridge("inet")
     n.bridge("lan")
     n.router("ra", "inet", "11.0.0.2/24", "lan", "10.1.0.1/24", "cone")
     n.udp_timeout("ra", 30)
     n.host("b", "inet", "11.0.0.3/24")
-    tiers = {"a1": "hot", "a2": "warm", "a3": "warm"}
-    ips = {"a1": "10.1.0.2", "a2": "10.1.0.3", "a3": "10.1.0.4"}
+    tiers = {"a1": "hot", "a2": "warm", "a3": "warm", "a4": "warm"}
+    ips = {"a1": "10.1.0.2", "a2": "10.1.0.3", "a3": "10.1.0.4", "a4": "10.1.0.5"}
+    args = {"a4": ["--warm-ms", "25000"]}
     for name, ip in ips.items():
         n.host(name, "lan", f"{ip}/24", "10.1.0.1")
     b = s.node("b", "b")
-    nodes = {name: s.node(name, name) for name in ips}
+    nodes = {name: s.node(name, name, *args.get(name, [])) for name in ips}
     for name, a in nodes.items():
         a.register(b, s.addr(b, "11.0.0.3"))
         s.expect(f"{name}: dial", a.dial(b).get("ok"), "")
@@ -163,6 +165,9 @@ def nat_timeout(s):
     s.expect("a1 (hot): its mapping is kept", mapped(entries, ips["a1"], "11.0.0.3", PORT), entries)
     hot = b.echo(nodes["a1"], 5, timeout_ms=5000)
     s.expect("a1 (hot): b reaches it between keepalives", hot.get("received") == 5, hot)
+    s.expect("a4 (warm, 25 s): its mapping is kept", mapped(entries, ips["a4"], "11.0.0.3", PORT), entries)
+    short = b.echo(nodes["a4"], 5, timeout_ms=5000)
+    s.expect("a4 (warm, 25 s): b reaches it between keepalives", short.get("received") == 5, short)
     s.expect("a2 (warm): its mapping is gone (the NAT's timeout is in effect)",
              not mapped(entries, ips["a2"], "11.0.0.3", PORT), entries)
     s.results["a3 (warm): b sends to it unmapped"] = b.echo(nodes["a3"], 5, timeout_ms=5000)
