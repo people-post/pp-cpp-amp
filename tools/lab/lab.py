@@ -129,6 +129,149 @@ def path_mtu(s):
     s.expect("the control: a 1240 B path loses Amp's largest packets", not control, dialed)
 
 
+def mapped_port(entries, src, dst, dport):
+    """The port a NAT gave a flow from `src` to `dst`:`dport` (its reply direction's dport), or None."""
+    for e in entries:
+        if f"src={src} dst={dst} " in e and f"dport={dport} " in e.split("src=")[1]:
+            reply = e.split("src=")[2]
+            return int(reply.split("dport=")[1].split()[0])
+    return None
+
+
+def rebinding(s):
+    """A2 — a NAT rebinds a live session: mid-link, the NAT in front of a forgets its mappings and maps anew on another
+    port (a NAT that restarted, a carrier moving flows), so b sees a at another address without a word. The link
+    survives: a's next packets reach b from the new address, b answers there, and b reaches a from then on. a2, a hot
+    link behind the same NAT that sends nothing but its keepalives, moves the same way: after its next keepalive b
+    reaches it at its new address."""
+    n = s.net
+    n.bridge("inet")
+    n.bridge("lan")
+    n.router("ra", "inet", "11.0.0.2/24", "lan", "10.2.0.1/24", "cone")
+    n.host("b", "inet", "11.0.0.3/24")
+    ips = {"a": "10.2.0.2", "a2": "10.2.0.3"}
+    for name, ip in ips.items():
+        n.host(name, "lan", f"{ip}/24", "10.2.0.1")
+    b = s.node("b", "b")
+    a, a2 = (s.node(name, name) for name in ips)
+    for node in (a, a2):
+        node.register(b, s.addr(b, "11.0.0.3"))
+        s.expect(f"{node.name}: dial", node.dial(b).get("ok"), "")
+    s.expect("a2: mark hot", a2.mark(b, "hot").get("ok"), "")
+    marked = time.monotonic()
+    before = b.echo(a, 5, timeout_ms=5000)
+    s.expect("b reaches a before", before.get("received") == 5, before)
+    entries = n.conntrack("ra")
+    s.results["before: a's mapped port"] = mapped_port(entries, ips["a"], "11.0.0.3", PORT)
+
+    n.rebind("ra")
+    moved = a.echo(b, 5, timeout_ms=5000)
+    s.expect("after rebinding: a's frames reach b, and b's answers reach a", moved.get("received") == 5, moved)
+    entries = n.conntrack("ra")
+    port = mapped_port(entries, ips["a"], "11.0.0.3", PORT)
+    s.expect("a is mapped on another port (the rebinding took)", port is not None and 40000 <= port <= 40999, entries)
+    s.expect("a2 is not mapped until it sends (the control)",
+             mapped_port(entries, ips["a2"], "11.0.0.3", PORT) is None, entries)
+    back = b.echo(a, 5, timeout_ms=5000)
+    s.expect("b reaches a at its new address", back.get("received") == 5, back)
+
+    # a2 sends nothing until its next hot keepalive (20 s after its mark), which moves its path too.
+    time.sleep(max(0.0, marked + 24 - time.monotonic()))
+    entries = n.conntrack("ra")
+    port = mapped_port(entries, ips["a2"], "11.0.0.3", PORT)
+    s.expect("a2: its keepalive mapped it on another port", port is not None and 40000 <= port <= 40999, entries)
+    hot = b.echo(a2, 5, timeout_ms=5000)
+    s.expect("a2: b reaches it at its new address", hot.get("received") == 5, hot)
+
+
+def rtt_loss(s):
+    """A4 — a long, lossy path: a router between a and b that holds each packet 100 ms and drops 5 % of them, each way
+    (200 ms RTT). The handshake still completes, and a reliable channel delivers everything — small frames, and 60 KB
+    frames of 50 fragments each, both ways — in bounded time. Recorded, not checked: the same at 15 % loss (c, d),
+    and how long each transfer took."""
+    n = s.net
+    for side in ("pa", "pb", "pc", "pd"):
+        n.bridge(side)
+    n.core("r", [("pa", "10.4.1.1/24"), ("pb", "10.4.2.1/24")], [])
+    n.core("r2", [("pc", "10.5.1.1/24"), ("pd", "10.5.2.1/24")], [])
+    for router, loss in (("r", 5), ("r2", 15)):
+        for ifname in ("c0", "c1"):  # each way: what leaves towards a, and what leaves towards b
+            n.netem(router, ifname, f"delay 100ms loss {loss}%")
+    n.host("a", "pa", "10.4.1.2/24", "10.4.1.1")
+    n.host("b", "pb", "10.4.2.2/24", "10.4.2.1")
+    n.host("c", "pc", "10.5.1.2/24", "10.5.1.1")
+    n.host("d", "pd", "10.5.2.2/24", "10.5.2.1")
+    a, b, c, d = (s.node(name, name) for name in ("a", "b", "c", "d"))
+
+    def timed(call):
+        started = time.monotonic()
+        answer = call()
+        answer["seconds"] = round(time.monotonic() - started, 1)
+        return answer
+
+    a.register(b, s.addr(b, "10.4.2.2"))
+    dialed = timed(lambda: a.dial(b, timeout_ms=15000))
+    s.expect("dial across 200 ms RTT and 5 % loss", dialed.get("ok"), dialed)
+    small = timed(lambda: a.echo(b, 20, timeout_ms=20000))
+    s.expect("small frames all arrive", small.get("received") == 20, small)
+    large = timed(lambda: a.echo(b, 20, timeout_ms=60000, size=60000))
+    s.expect("60 KB frames all arrive (as fragments)", large.get("received") == 20, large)
+    back = timed(lambda: b.echo(a, 20, timeout_ms=60000, size=60000))
+    s.expect("and back the other way", back.get("received") == 20, back)
+
+    c.register(d, s.addr(d, "10.5.2.2"))
+    harsh = timed(lambda: c.dial(d, timeout_ms=15000))
+    s.results["15 %: dial"] = harsh
+    if harsh.get("ok"):
+        s.results["15 %: 60 KB frames"] = timed(lambda: c.echo(d, 20, timeout_ms=60000, size=60000))
+
+
+def ipv6(s):
+    """A7 — IPv6. a and b, each on its own network and both dual-stack (bound to [::]), linked over IPv6 across a router
+    whose next hop towards b takes IPv6's smallest MTU (1280) and that says nothing when a packet is too large (no
+    "packet too big"). Amp's largest datagram is 1232 B, 1280 B with IPv6's and UDP's headers: the handshake, small
+    frames and 60 KB frames cross, both ways (the control: a 1281 B ping is lost on that hop, a 1280 B one crosses). The
+    same sockets speak IPv4 too: c, IPv4 only, reaches b at its IPv4 address, and a reaches c at its."""
+    n = s.net
+    n.bridge("pa")
+    n.bridge("pb")
+    n.core("r", [("pa", "10.9.1.1/24"), ("pb", "10.9.2.1/24")], [])
+    n.address("r", "c0", "fd00:9:1::1/64")
+    n.address("r", "c1", "fd00:9:2::1/64")
+    n.mtu("r", "c1", 1280)
+    n.black_hole_pmtu("r")
+    n.host("a", "pa", "10.9.1.2/24", "10.9.1.1")
+    n.host("b", "pb", "10.9.2.2/24", "10.9.2.1")
+    n.host("c", "pa", "10.9.1.3/24", "10.9.1.1")
+    n.mtu("b", "eth0", 1280)
+    for ns, ip, via in (("a", "fd00:9:1::2/64", "fd00:9:1::1"), ("b", "fd00:9:2::2/64", "fd00:9:2::1")):
+        n.address(ns, "eth0", ip)
+        n.gateway(ns, via)
+    s.expect("the control: a 1280 B packet crosses the hop", n.ping("a", "fd00:9:2::2", 1280), "")
+    s.expect("and a 1281 B one is lost without a word", not n.ping("a", "fd00:9:2::2", 1281), "")
+    a = s.node("a", "a", "--ipv6")
+    b = s.node("b", "b", "--ipv6")
+    c = s.node("c", "c")
+
+    a.register(b, s.addr(b, "fd00:9:2::2"))
+    s.expect("dial over IPv6", a.dial(b).get("ok"), "")
+    small = a.echo(b, 20)
+    s.expect("small frames cross", small.get("received") == 20, small)
+    large = a.echo(b, 20, timeout_ms=15000, size=60000)
+    s.expect("60 KB frames cross a 1280 hop (as fragments)", large.get("received") == 20, large)
+    back = b.echo(a, 20, timeout_ms=15000, size=60000)
+    s.expect("and back the other way", back.get("received") == 20, back)
+
+    c.register(b, s.addr(b, "10.9.2.2"))
+    s.expect("c (IPv4 only) dials b's IPv4 address: a dual-stack socket answers", c.dial(b).get("ok"), "")
+    v4 = c.echo(b, 5, timeout_ms=5000)
+    s.expect("and carries its frames", v4.get("received") == 5, v4)
+    a.register(c, s.addr(c, "10.9.1.3"))
+    s.expect("a dials c's IPv4 address from its dual-stack socket", a.dial(c).get("ok"), "")
+    out = a.echo(c, 5, timeout_ms=5000)
+    s.expect("and carries its frames too", out.get("received") == 5, out)
+
+
 def nat_timeout(s):
     """A1 — a NAT that forgets an idle UDP mapping after 30 s (a carrier's), against Amp's keepalive tiers. Behind it,
     each linked to b outside: a1 hot (a keepalive every 20 s), a2 and a3 warm (every 60 s). Between two keepalives the
@@ -180,7 +323,15 @@ def nat_timeout(s):
     s.results["a3 (warm): b after its next keepalive"] = b.echo(nodes["a3"], 5, timeout_ms=5000)
 
 
-SCENARIOS = {"A1": nat_timeout, "A3": primers, "A5": socket_check, "A6": path_mtu}
+SCENARIOS = {
+    "A1": nat_timeout,
+    "A2": rebinding,
+    "A3": primers,
+    "A4": rtt_loss,
+    "A5": socket_check,
+    "A6": path_mtu,
+    "A7": ipv6,
+}
 
 if __name__ == "__main__":
     sys.exit(run(SCENARIOS, AmpNode))

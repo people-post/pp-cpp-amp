@@ -2,7 +2,8 @@
 // AmpDriver, serving an echo protocol on a ProtocolPort; on commands read from stdin it dials, echoes, sends NAT
 // primers, checks its socket and reports its counters. One JSON object per line in and out.
 //
-//   pp-amp-lab-node [--port N] [--warm-ms N]   (--warm-ms: the warm keepalive cadence; Amp's default otherwise)
+//   pp-amp-lab-node [--port N] [--warm-ms N] [--ipv6]
+//     --warm-ms: the warm keepalive cadence (Amp's default otherwise); --ipv6: bind [::], dual-stack (else 0.0.0.0)
 //
 // In:  {"cmd":"register","key":K,"multiaddr":M}   {"cmd":"dial","key":K,"timeout_ms":N}
 //      {"cmd":"echo","key":K,"count":N,"bytes":N,"timeout_ms":N}   {"cmd":"prime","ip":"a.b.c.d","port":N,"ttl":N}
@@ -63,7 +64,8 @@ void Fail(const std::string& event, const std::string& message) {
 
 class AmpLabNode {
 public:
-  AmpLabNode(const uint16_t port, const std::chrono::milliseconds warm) : port_(port), warm_(warm) {}
+  AmpLabNode(const uint16_t port, const std::chrono::milliseconds warm, const bool ipv6)
+      : port_(port), warm_(warm), ipv6_(ipv6) {}
 
   bool Start() {
     auto keys = pp::crypto::MlDsa::GenerateKeyPair();
@@ -81,7 +83,8 @@ public:
     if (warm_.count() > 0) {
       config.link_config.keepalive_warm_interval = warm_;
     }
-    auto io = pp::adp::OsUdpDatagramIo::Bind(pp::adp::IpEndpoint::V4(0, 0, 0, 0, port_));
+    auto io = pp::adp::OsUdpDatagramIo::Bind(ipv6_ ? pp::adp::IpEndpoint::V6({}, port_)
+                                                   : pp::adp::IpEndpoint::V4(0, 0, 0, 0, port_));
     if (!io) {
       Fail("ready", "bind: " + io.error().message);
       return false;
@@ -347,6 +350,7 @@ private:
 
   uint16_t port_;
   std::chrono::milliseconds warm_;
+  bool ipv6_;
   std::unique_ptr<pp::amp::AmpStack> stack_;
   std::unique_ptr<pp::amp::AmpDriver> driver_;
   std::shared_ptr<pp::amp::ProtocolPort> port_obj_;
@@ -361,21 +365,24 @@ private:
 int main(int argc, char** argv) {
   uint16_t port = 4001;
   std::chrono::milliseconds warm{0};
+  bool ipv6 = false;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     if (arg == "--port" && i + 1 < argc) {
       port = static_cast<uint16_t>(std::atoi(argv[++i]));
     } else if (arg == "--warm-ms" && i + 1 < argc) {
       warm = std::chrono::milliseconds(std::atoll(argv[++i]));
+    } else if (arg == "--ipv6") {
+      ipv6 = true;
     } else {
-      std::cerr << "usage: pp-amp-lab-node [--port N] [--warm-ms N]\n";
+      std::cerr << "usage: pp-amp-lab-node [--port N] [--warm-ms N] [--ipv6]\n";
       return 2;
     }
   }
   if (sodium_init() < 0) {
     return 2;
   }
-  AmpLabNode node(port, warm);
+  AmpLabNode node(port, warm, ipv6);
   if (!node.Start()) {
     return 1;
   }
