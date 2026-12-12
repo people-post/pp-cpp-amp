@@ -169,9 +169,14 @@ TEST(DriveDueTest, AnIdleWarmLinkIsDrivenByItsDeadlinesAndStaysUp) {
 }
 
 // A peer that goes silent is dropped when its liveness window ends, as when the driver polled: the deadline the walk
-// reports is the window's end.
+// reports is the window's end. The window alone (unanswered sends not probed): with the probe, a keepalive gone
+// unanswered finds the peer sooner (PeerLinkTest.AnIdleLinkWhoseKeepalivesGoUnansweredIsEvictedAsUnresponsive).
 TEST(DriveDueTest, ASilentPeerIsDroppedWhenItsWindowEnds) {
-  auto h = Harness();
+  EXPECT_GE(sodium_init(), 0);
+  auto h = std::make_unique<AmpTestHarness>();
+  pp::amp::PeerLinkConfig config = AmpTestLinkConfig();
+  config.probe_unanswered_sends = false;
+  ASSERT_TRUE(AmpTestHarness::Build(*h, config).isOk());
   ASSERT_TRUE(Associate(*h));
   h->runtime_a->MarkHot("b");
   DeadlineDriver driver{*h};
