@@ -1,5 +1,7 @@
 #include "amp/link/RequestServer.h"
 
+#include "common/SerialExecutor.h"
+
 #include <map>
 #include <mutex>
 #include <tuple>
@@ -41,6 +43,11 @@ struct RequestServer::State : std::enable_shared_from_this<RequestServer::State>
   };
 
   AmpGuest guest;
+  /**
+   * The node's io lane as an executor: posts and timers through it are no-ops once the runtime is gone, so a reply or a
+   * timer outliving the node never reaches freed memory (the guest's own posts reach the runtime directly).
+   */
+  std::shared_ptr<SerialExecutor> io;
   RequestServerOptions options;
   std::atomic<bool> stopped{false};
   mutable std::mutex mu;
@@ -51,7 +58,7 @@ struct RequestServer::State : std::enable_shared_from_this<RequestServer::State>
   std::map<std::pair<std::string, std::string>, size_t> held;
   std::map<std::string, size_t> held_total;
 
-  State(AmpGuest g, RequestServerOptions o) : guest(std::move(g)), options(std::move(o)) {}
+  State(AmpGuest g, RequestServerOptions o) : guest(std::move(g)), io(guest.IoExecutor()), options(std::move(o)) {}
 
   /** A receiving slot for `peer` on `protocol`, or why not. Any thread. */
   std::unique_ptr<CountHold> AcquireReceiving(const ServedProtocol& protocol, const std::string& peer,
@@ -134,7 +141,8 @@ struct ServedReply::Shared {
   enum Phase : int { Pending = 0, Replied = 1, Held = 2 };
 
   std::weak_ptr<RequestServer::State> state;
-  AmpGuest guest;
+  /** The node's io lane (State::io): every write and timer goes through it, a no-op once the runtime is gone. */
+  std::shared_ptr<SerialExecutor> io;
   ServedProtocol protocol;
   std::string peer_id;
   std::shared_ptr<ChannelSession> session;
@@ -147,7 +155,14 @@ struct ServedReply::Shared {
   std::unique_ptr<CountHold> held;
   std::vector<std::function<void()>> on_closed;
 
-  Shared(AmpGuest g, ServedProtocol p) : guest(std::move(g)), protocol(std::move(p)) {}
+  Shared(std::shared_ptr<SerialExecutor> lane, ServedProtocol p) : io(std::move(lane)), protocol(std::move(p)) {}
+
+  /** Run `task` on the io lane; nothing when there is none (the runtime went). */
+  void Post(std::function<void()> task) const {
+    if (io) {
+      io->Post(std::move(task));
+    }
+  }
 
   void ReleaseReceiving() {
     std::unique_ptr<CountHold> gone;
@@ -183,7 +198,10 @@ struct ServedReply::Shared {
     if (!self || self->protocol.held_keepalive.interval.count() <= 0) {
       return;
     }
-    self->guest.PostAfter(self->protocol.held_keepalive.interval, [weak]() {
+    if (!self->io) {
+      return;
+    }
+    self->io->PostAfter(self->protocol.held_keepalive.interval, [weak]() {
       auto shared = weak.lock();
       if (!shared || shared->closed.load() || shared->phase.load() != Held || !shared->session) {
         return;
@@ -225,7 +243,7 @@ void RequestServer::State::AcceptOn(const std::shared_ptr<State>& state, const s
     return;
   }
 
-  auto shared = std::make_shared<ServedReply::Shared>(state->guest, protocol);
+  auto shared = std::make_shared<ServedReply::Shared>(state->io, protocol);
   shared->state = state;
   shared->peer_id = peer;
   shared->session = session;
@@ -259,8 +277,8 @@ void RequestServer::State::AcceptOn(const std::shared_ptr<State>& state, const s
     }
     return true;
   });
-  if (protocol.request_deadline.count() > 0) {
-    state->guest.PostAfter(protocol.request_deadline, [weak]() {
+  if (protocol.request_deadline.count() > 0 && state->io) {
+    state->io->PostAfter(protocol.request_deadline, [weak]() {
       auto s = weak.lock();
       if (s && !s->requested.load() && !s->closed.load() && s->session && !s->session->IsClosed()) {
         s->session->Close(); // no request in time: closed without a word
@@ -289,7 +307,7 @@ bool ServedReply::Reply(std::vector<uint8_t> body) {
   if (shared_->closed.load()) {
     return false;
   }
-  shared_->guest.PostToIo([shared = shared_, body = std::move(body)]() mutable {
+  shared_->Post([shared = shared_, body = std::move(body)]() mutable {
     if (shared->closed.load() || !shared->session || shared->session->IsClosed()) {
       return; // a reply after the channel ended is a no-op
     }
@@ -332,7 +350,7 @@ bool ServedReply::Send(std::vector<uint8_t> frame) {
   if (shared_->phase.load() != Shared::Held || shared_->closed.load()) {
     return false;
   }
-  shared_->guest.PostToIo([shared = shared_, frame = std::move(frame)]() mutable {
+  shared_->Post([shared = shared_, frame = std::move(frame)]() mutable {
     if (!shared->closed.load() && shared->session && !shared->session->IsClosed()) {
       (void)shared->session->Send(std::move(frame));
     }
@@ -341,7 +359,10 @@ bool ServedReply::Send(std::vector<uint8_t> frame) {
 }
 
 void ServedReply::Close() {
-  shared_->guest.PostToIo([shared = shared_]() {
+  if (shared_->closed.load()) {
+    return; // ended already: nothing to close
+  }
+  shared_->Post([shared = shared_]() {
     if (!shared->closed.load() && shared->session && !shared->session->IsClosed()) {
       shared->session->Close();
     }

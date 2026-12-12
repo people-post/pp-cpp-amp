@@ -355,6 +355,37 @@ TEST(RequestServerTest, TheReplyPolicyLetsAReplyBeLargerThanTheRequest) {
   EXPECT_EQ(client.frames->front().size(), big.size());
 }
 
+// A reply that outlives the node (a call still on a worker at shutdown): its writes, its close and its drop are no-ops
+// through the io lane's executor, never a post into the gone runtime (run under ASan).
+TEST(RequestServerTest, AReplyOutlivingTheNodeIsHarmless) {
+  auto h = Harness();
+  auto held = std::make_shared<std::shared_ptr<ServedReply>>();
+  auto watch = std::make_shared<std::shared_ptr<ServedReply>>();
+  {
+    RequestServer server(h->runtime_b->Guest());
+    ServedProtocol protocol = Protocol();
+    protocol.held_keepalive = {std::chrono::milliseconds{1000}, Bytes("ping")};
+    ASSERT_TRUE(server.Serve(protocol, [held, watch](ServedRequest, std::shared_ptr<ServedReply> reply) {
+      (*held ? *watch : *held) = std::move(reply);
+    }));
+    Client one;
+    ASSERT_TRUE(one.Open(*h));
+    one.Send(*h, "call");
+    Client two;
+    ASSERT_TRUE(two.Open(*h));
+    two.Send(*h, "watch");
+    ASSERT_TRUE(*held && *watch);
+    ASSERT_TRUE((*watch)->Hold());
+  }
+  h.reset(); // the node goes first, both replies unanswered
+  (*held)->Reply(Bytes("late"));
+  (*watch)->Send(Bytes("late"));
+  (*watch)->Close();
+  held->reset();
+  watch->reset();
+  SUCCEED();
+}
+
 // A reply from another thread is posted to the io lane and counted once.
 TEST(RequestServerTest, AReplyFromAnotherThreadIsCountedOnce) {
   auto h = Harness();
