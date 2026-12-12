@@ -451,6 +451,13 @@ channels from any port's Serve (`Accept`, e.g. a host's port to peers, which han
   `Reply` — and answers false past `max_held_per_peer` / `max_held_total` (answer in the protocol instead) or after a
   reply. `OnClosed` is told once when the channel ends. When its last owner drops it unanswered, the channel closes.
 - **`Stop`** ends new opens only: channels awaiting a reply or held stay with their holders.
+- **Byte caps are the policies':** a request is capped by `policy.max_message_bytes` (larger is reset by Amp's
+  reassembly), a reply by `reply_policy`'s (or `policy`'s) — no second cap.
+- **A reply may outlive the node** (v9.8.1): its writes, close and drop go through the io lane's executor, no-ops once
+  the runtime is gone.
+- **Replies from another thread wake the lane only if the runtime has a wake handler.** `AmpDriver` sets one; a host
+  that pumps the runtime on a thread of its own must set `AmpRuntime::SetWakeHandler`, or each reply waits for the next
+  pump turn (a pump waiting up to its idle bound: replies late by up to that).
 
 `InboundReply` (`amp/link/InboundReply.h`), the reply half alone, moved here too.
 
