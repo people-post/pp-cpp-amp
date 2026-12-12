@@ -92,12 +92,19 @@ and rejoin once back. 15 s rides through a short outage of the sender's own netw
 Wi-Fi ↔ cellular handover) and still frees a vanished peer three times sooner than the hot window. Shorter frees faster
 and turns a longer outage into a redial.
 
+**An idle link's keepalive counts too** (v9.9): it asks for an echo, so it is a send that expects an answer. An idle
+warm or hot link whose peer let it go — the peer's own unanswered sends evicted it, or it vanished — learns within the
+window and the grace after its next keepalive, not its liveness window (150 s warm). The lab found the case (A1): a
+warm device behind a carrier's NAT, unmapped between its 60 s keepalives, whose peer gave up on it while it could not
+be reached; the device stayed half-linked for its whole window. A live peer's echo answers every keepalive.
+
 "Heard since" counts authenticated packets (`Connection::AuthRxCount`), not milliseconds: an echo in the same
 millisecond as the mark (a LAN round trip, or a test's jumping clock) clears it too.
 
 Tests: `PeerLinkTest.AHotLinkWhoseSendsGoUnansweredIsEvictedAfterTheWindowAndTheGrace`,
 `ALinkThatSendsToALivePeerThatOnlyReceivesIsKept`, `AShortOutageWhileSendingIsRiddenThrough`,
-`TheUnansweredSendWindowIsTunable`, `UnansweredSendsAreNotProbedWhenTurnedOff` (FAULT_CASES N17).
+`TheUnansweredSendWindowIsTunable`, `UnansweredSendsAreNotProbedWhenTurnedOff` (FAULT_CASES N17);
+`AnIdleLinkWhoseKeepalivesGoUnansweredIsEvictedAsUnresponsive`, `AnIdleLinkToALivePeerIsKept` (N18).
 
 ## Verifying one link
 

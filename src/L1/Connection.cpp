@@ -145,6 +145,11 @@ int64_t Connection::LivenessWindowMs() const {
 
 Connection::Roe<void> Connection::SendKeepalive(const int64_t now_ms, const uint32_t interval_ms) {
   local_keepalive_interval_ms_ = interval_ms;
+  if (unanswered_since_ms_ == 0) {
+    // It asks for an echo, so it expects an answer as a data send does: a peer that let the link go (it discards our
+    // sealed packets without a word) is found within the unanswered-send window, not the tier's liveness window.
+    unanswered_since_ms_ = now_ms;
+  }
   return SendKeepalivePacket(now_ms, interval_ms, kKeepaliveFlagEchoRequest);
 }
 

@@ -1106,8 +1106,11 @@ TEST_F(AmpIntegrationTest, HotDialerKeepsColdInboundAlive) {
 
 // Dead-peer detection: a hot link whose peer goes silent is evicted after its widened window,
 // no longer kept forever because it is warm/hot.
+// The window alone (unanswered keepalives not probed, which would find the peer sooner: PeerLinkTest).
 TEST_F(AmpIntegrationTest, HotLinkEvictedWhenPeerGoesSilent) {
-  auto created = MakeAmpIntegrationHarness();
+  pp::amp::PeerLinkConfig config = amp_test::AmpTestLinkConfig();
+  config.probe_unanswered_sends = false;
+  auto created = MakeAmpIntegrationHarness(config);
   ASSERT_TRUE(static_cast<bool>(created));
   auto& h = **created;
   ASSERT_TRUE(h.Associate());

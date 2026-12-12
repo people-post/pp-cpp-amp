@@ -46,6 +46,7 @@ Injection knobs:
 | **N15** | Path migrate + loss | Mid-session | Reliable | Survive on new/primary path | Integ | **landed** (`PathMigrateSurvivesLoss`) |
 | **N16** | OsUdp + DropNext / rate / reorder | Steady | Reliable | Survive (real sockets) | L1 | **landed** (`AdpOsUdpFaultTest.*`; Bind fail → skip) |
 | **N17** | Peer vanishes while a hot link sends to it; or the sender's own network goes for 8 s | Steady | BestEffort | Vanished: evicted `unresponsive` after the unanswered-send window + grace (~17 s), not the hot window (50 s). An 8 s outage: ridden through. A live receive-only peer is kept | Link | **landed** (`PeerLinkTest.AHotLinkWhoseSendsGoUnansweredIsEvictedAfterTheWindowAndTheGrace`, `AShortOutageWhileSendingIsRiddenThrough`, `ALinkThatSendsToALivePeerThatOnlyReceivesIsKept`, `TheUnansweredSendWindowIsTunable`, `UnansweredSendsAreNotProbedWhenTurnedOff`) |
+| **N18** | An idle warm/hot link whose peer let it go (or vanished): its keepalives' echoes never come | Idle | none | Evicted `unresponsive` within the unanswered-send window + grace after its next keepalive (≤ 37 s hot), not its liveness window (50 s hot, 150 s warm): a keepalive asks for an echo, so it is a send that expects an answer. A live peer's echo keeps it. Found by the lab (A1: a warm device behind a carrier's NAT, its peer gone) | Link | **landed** (`PeerLinkTest.AnIdleLinkWhoseKeepalivesGoUnansweredIsEvictedAsUnresponsive`, `AnIdleLinkToALivePeerIsKept`) |
 
 ## L1 Reliable in-order delivery
 

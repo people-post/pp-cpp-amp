@@ -1599,7 +1599,9 @@ TEST(PeerLinkTest, NestedLinkIsDroppedWhenItsReliableLaneGivesUp) {
 TEST(PeerLinkTest, ADroppedLinkReportsTheKeepaliveCadenceItRanAt) {
   ASSERT_GE(sodium_init(), 0);
   for (const bool hot : {false, true}) {
-    auto fixture = PeerLinkFixture::Create();
+    // The window's drop (ConnectionDead): unanswered keepalives not probed, which would find the peer sooner.
+    auto fixture = PeerLinkFixture::Create(
+        /*lossy=*/false, [](PeerLinkConfig& config) { config.probe_unanswered_sends = false; });
     ASSERT_TRUE(static_cast<bool>(fixture));
     auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
     ASSERT_TRUE(static_cast<bool>(bob_addr));
@@ -2505,6 +2507,50 @@ TEST(PeerLinkTest, ALinkThatSendsToALivePeerThatOnlyReceivesIsKept) {
   auto* link = fixture->mgr_a->FindLink("bob");
   ASSERT_NE(link, nullptr);
   EXPECT_EQ(link->Handle(), handle);
+}
+
+// An idle link's keepalive asks for an echo, so it is a send that expects an answer: a peer that let the link go (or
+// vanished) is found within the unanswered-send window after the next keepalive, not after the tier's liveness window
+// (5/2 × the cadence: 50 s hot, 150 s warm). A lab found a warm device behind a carrier's NAT half-linked for its whole
+// window after its peer dropped it.
+TEST(PeerLinkTest, AnIdleLinkWhoseKeepalivesGoUnansweredIsEvictedAsUnresponsive) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(/*lossy=*/true);
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  const LinkHandle handle = ConnectHotLink(*fixture);
+  std::vector<LinkEvent> events;
+  fixture->mgr_a->AddLinkEventListener([&](const LinkEvent& event) { events.push_back(event); });
+
+  fixture->lossy_b->SetDropRate(1.0); // bob is gone: nothing of his reaches alice
+  bool dropped = false;
+  int elapsed_ms = 0;
+  for (; elapsed_ms <= 60000 && !dropped; elapsed_ms += 100) {
+    fixture->clock->Advance(100);
+    fixture->PumpBoth();
+    for (const auto& event : events) {
+      dropped = dropped || (event.kind == LinkEvent::Kind::Dropped && event.handle == handle);
+    }
+  }
+  ASSERT_TRUE(dropped);
+  EXPECT_LE(elapsed_ms, 20000 + 15000 + 2000 + 400) << "the next keepalive, the window and the grace";
+  EXPECT_LT(elapsed_ms, 50000) << "before the hot liveness window";
+  EXPECT_EQ(events.back().reason, LinkDropReason::Unresponsive);
+}
+
+// An idle link to a live peer is kept: each keepalive's echo answers it.
+TEST(PeerLinkTest, AnIdleLinkToALivePeerIsKept) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(/*lossy=*/true);
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  const LinkHandle handle = ConnectHotLink(*fixture);
+  for (int i = 0; i < 1200; ++i) { // 120 s: six keepalives
+    fixture->clock->Advance(100);
+    fixture->PumpBoth();
+  }
+  auto* link = fixture->mgr_a->FindLink("bob");
+  ASSERT_NE(link, nullptr);
+  EXPECT_EQ(link->Handle(), handle);
+  EXPECT_EQ(link->SuspectSinceMs(), 0);
 }
 
 // The window is the link's config (PeerLinkConfig::unanswered_send_window): shorter frees a vanished peer sooner.
