@@ -101,6 +101,28 @@ class Topology:
     def netem(self, ns, ifname, spec):
         sh(f"ip netns exec {ns} tc qdisc add dev {ifname} root netem {spec}")
 
+    def mtu(self, ns, ifname, mtu):
+        """`ifname`'s MTU in `ns`: a narrower hop on the path (a tunnel, a VPN, IPv6's minimum)."""
+        sh(f"ip -n {ns} link set {ifname} mtu {mtu}")
+
+    def black_hole_pmtu(self, ns):
+        """`ns` sends no "fragmentation needed" (a router or firewall that drops ICMP): a packet too large for its next
+        hop is lost without a word, and the sender never learns the path's MTU."""
+        rules = (
+            "table ip pmtu {\n"
+            "  chain out {\n"
+            "    type filter hook output priority 0;\n"
+            "    icmp type destination-unreachable icmp code frag-needed drop\n"
+            "  }\n"
+            "}\n"
+        )
+        subprocess.run(["ip", "netns", "exec", ns, "nft", "-f", "-"], input=rules, text=True, check=True)
+
+    def udp_timeout(self, router, seconds):
+        """How long `router`'s NAT keeps an idle UDP mapping, one-way and answered alike (a carrier NAT: 20–30 s)."""
+        sh(f"ip netns exec {router} sysctl -qw net.netfilter.nf_conntrack_udp_timeout={seconds}")
+        sh(f"ip netns exec {router} sysctl -qw net.netfilter.nf_conntrack_udp_timeout_stream={seconds}")
+
     def close(self):
         for ns in reversed(self.namespaces):
             subprocess.run(["ip", "netns", "del", ns], stderr=subprocess.DEVNULL)

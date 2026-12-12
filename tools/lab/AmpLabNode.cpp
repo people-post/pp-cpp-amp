@@ -5,8 +5,8 @@
 //   pp-amp-lab-node [--port N]
 //
 // In:  {"cmd":"register","key":K,"multiaddr":M}   {"cmd":"dial","key":K,"timeout_ms":N}
-//      {"cmd":"echo","key":K,"count":N,"timeout_ms":N}   {"cmd":"prime","ip":"a.b.c.d","port":N,"ttl":N}
-//      {"cmd":"check_socket"}   {"cmd":"snapshot"}   {"cmd":"quit"}
+//      {"cmd":"echo","key":K,"count":N,"bytes":N,"timeout_ms":N}   {"cmd":"prime","ip":"a.b.c.d","port":N,"ttl":N}
+//      {"cmd":"mark","key":K,"tier":"cold"|"warm"|"hot"}   {"cmd":"check_socket"}   {"cmd":"snapshot"}   {"cmd":"quit"}
 // Out: {"event":"ready","peer_id":…,"port":…}, then one answer per command (`"event"` names it; `"ok"`).
 
 #include "amp/L1/Clock.h"
@@ -152,6 +152,8 @@ public:
       Echo(cmd);
     } else if (name == "prime") {
       Prime(cmd);
+    } else if (name == "mark") {
+      Mark(cmd);
     } else if (name == "check_socket") {
       CheckSocket();
     } else if (name == "snapshot") {
@@ -210,6 +212,8 @@ private:
   void Echo(const Object& cmd) {
     const auto key = cmd.getString("key").value_or("");
     const auto count = static_cast<int>(cmd.getNonNegInt("count").value_or(20));
+    // Each frame's size (at least its label): a large one goes as L3 fragments, each in a datagram of its own.
+    const auto bytes = static_cast<size_t>(cmd.getNonNegInt("bytes").value_or(0));
     const auto timeout = std::chrono::milliseconds(cmd.getNonNegInt("timeout_ms").value_or(10000));
     struct Tally {
       std::mutex mu;
@@ -240,10 +244,14 @@ private:
       return;
     }
     auto session = std::move(channel->session);
-    OnLane([&session, count]() {
+    OnLane([&session, count, bytes]() {
       for (int i = 0; i < count; ++i) {
         std::string text = "lab " + std::to_string(i);
-        (void)session->Send(std::vector<uint8_t>(text.begin(), text.end()));
+        std::vector<uint8_t> frame(text.begin(), text.end());
+        if (frame.size() < bytes) {
+          frame.resize(bytes, static_cast<uint8_t>('.'));
+        }
+        (void)session->Send(std::move(frame));
       }
     });
     int received = 0;
@@ -280,6 +288,27 @@ private:
       o.set("error", sent.error().message);
     }
     Emit(o);
+  }
+
+  /** The link's keepalive tier, as a product marks it (KEEPALIVE.md § Link policy). */
+  void Mark(const Object& cmd) {
+    const auto key = cmd.getString("key").value_or("");
+    const auto tier = cmd.getString("tier").value_or("");
+    if (tier != "cold" && tier != "warm" && tier != "hot") {
+      Fail("mark", "tier is cold, warm or hot: " + tier);
+      return;
+    }
+    OnLane([&]() {
+      auto& runtime = stack_->Runtime();
+      if (tier == "hot") {
+        runtime.MarkHot(key);
+      } else if (tier == "warm") {
+        runtime.MarkWarm(key);
+      } else {
+        runtime.ClearWarm(key);
+      }
+    });
+    Emit(Event("mark", true));
   }
 
   void CheckSocket() {

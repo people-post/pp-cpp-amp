@@ -4,6 +4,7 @@ show. Runs inside the lab's privileged container (run.sh) on netlab's shapes; ex
 
 import subprocess
 import sys
+import time
 
 from labnode import LabNode
 from netlab import PORT, run
@@ -18,10 +19,14 @@ class AmpNode(LabNode):
     def dial(self, peer, timeout_ms=15000):
         return self.command("dial", timeout_ms / 1000 + 5, cmd="dial", key=peer.peer_id, timeout_ms=timeout_ms)
 
-    def echo(self, peer, count=20, timeout_ms=10000):
+    def echo(self, peer, count=20, timeout_ms=10000, size=0):
         return self.command(
-            "echo", 2 * timeout_ms / 1000 + 5, cmd="echo", key=peer.peer_id, count=count, timeout_ms=timeout_ms
+            "echo", 2 * timeout_ms / 1000 + 5, cmd="echo", key=peer.peer_id, count=count, bytes=size,
+            timeout_ms=timeout_ms
         )
+
+    def mark(self, peer, tier):
+        return self.command("mark", 10, cmd="mark", key=peer.peer_id, tier=tier)
 
     def prime(self, ip, port, ttl):
         return self.command("prime", 10, cmd="prime", ip=ip, port=port, ttl=ttl)
@@ -86,7 +91,91 @@ def socket_check(s):
     s.expect("the link carries data again", echoed.get("received") == 10, echoed)
 
 
-SCENARIOS = {"A3": primers, "A5": socket_check}
+def path_mtu(s):
+    """A6 — a link crosses a path of IPv6's smallest MTU (1280) whole, where the path drops what is too large without a
+    word: a router between a and b whose next hop takes 1280 B and that sends no "fragmentation needed". Amp's
+    datagrams are at most 1232 B (1260 B with IPv4's and UDP's headers), so the handshake, small frames and frames of
+    many fragments all cross, both ways. The control: the same shape at 1240 B loses Amp's largest packets, so the
+    check can tell."""
+    n = s.net
+    for side in ("pa", "pb", "pc", "pd"):
+        n.bridge(side)
+    # r: 1280 towards b; r2: the control, 1240 towards d. Neither says when a packet is too large.
+    n.core("r", [("pa", "10.6.1.1/24"), ("pb", "10.6.2.1/24")], [])
+    n.core("r2", [("pc", "10.7.1.1/24"), ("pd", "10.7.2.1/24")], [])
+    for router, mtu in (("r", 1280), ("r2", 1240)):
+        n.mtu(router, "c1", mtu)
+        n.black_hole_pmtu(router)
+    n.host("a", "pa", "10.6.1.2/24", "10.6.1.1")
+    n.host("b", "pb", "10.6.2.2/24", "10.6.2.1")
+    n.host("c", "pc", "10.7.1.2/24", "10.7.1.1")
+    n.host("d", "pd", "10.7.2.2/24", "10.7.2.1")
+    for ns, ifname in (("b", "eth0"), ("d", "eth0")):  # the far host's own link is as narrow as its router's
+        n.mtu(ns, ifname, 1280 if ns == "b" else 1240)
+    a, b, c, d = (s.node(name, name) for name in ("a", "b", "c", "d"))
+
+    a.register(b, s.addr(b, "10.6.2.2"))
+    s.expect("dial across 1280", a.dial(b).get("ok"), "")
+    small = a.echo(b, 20)
+    s.expect("small frames cross", small.get("received") == 20, small)
+    large = a.echo(b, 20, timeout_ms=15000, size=60000)
+    s.expect("60 KB frames cross (as fragments)", large.get("received") == 20, large)
+    back = b.echo(a, 20, timeout_ms=15000, size=60000)
+    s.expect("and back the other way", back.get("received") == 20, back)
+
+    c.register(d, s.addr(d, "10.7.2.2"))
+    dialed = c.dial(d, timeout_ms=8000)
+    control = dialed.get("ok") and c.echo(d, 5, timeout_ms=5000, size=60000).get("received") == 5
+    s.expect("the control: a 1240 B path loses Amp's largest packets", not control, dialed)
+
+
+def nat_timeout(s):
+    """A1 — a NAT that forgets an idle UDP mapping after 30 s (a carrier's), against Amp's keepalive tiers. Behind it,
+    each linked to b outside: a1 hot (a keepalive every 20 s), a2 and a3 warm (every 60 s). Between two keepalives the
+    hot link keeps its mapping and b reaches a1. A warm link's mapping is gone 30 s after its last packet; its next
+    keepalive maps it anew (on another port: the NAT gives the old one to no one twice) and tells b where it is now,
+    so b reaches a2 again. a3 is a warm link b sends to while it is unmapped: what happens is recorded, not checked
+    (b's sends go unanswered)."""
+    n = s.net
+    n.bridge("inet")
+    n.bridge("lan")
+    n.router("ra", "inet", "11.0.0.2/24", "lan", "10.1.0.1/24", "cone")
+    n.udp_timeout("ra", 30)
+    n.host("b", "inet", "11.0.0.3/24")
+    tiers = {"a1": "hot", "a2": "warm", "a3": "warm"}
+    ips = {"a1": "10.1.0.2", "a2": "10.1.0.3", "a3": "10.1.0.4"}
+    for name, ip in ips.items():
+        n.host(name, "lan", f"{ip}/24", "10.1.0.1")
+    b = s.node("b", "b")
+    nodes = {name: s.node(name, name) for name in ips}
+    for name, a in nodes.items():
+        a.register(b, s.addr(b, "11.0.0.3"))
+        s.expect(f"{name}: dial", a.dial(b).get("ok"), "")
+        s.expect(f"{name}: mark {tiers[name]}", a.mark(b, tiers[name]).get("ok"), "")
+    marked = time.monotonic()
+
+    def at(seconds):
+        time.sleep(max(0.0, marked + seconds - time.monotonic()))
+
+    # 42 s: past the NAT's 30 s since a warm link's last packet (its mark's keepalive), before its next (60 s).
+    at(42)
+    entries = n.conntrack("ra")
+    s.expect("a1 (hot): its mapping is kept", mapped(entries, ips["a1"], "11.0.0.3", PORT), entries)
+    hot = b.echo(nodes["a1"], 5, timeout_ms=5000)
+    s.expect("a1 (hot): b reaches it between keepalives", hot.get("received") == 5, hot)
+    s.expect("a2 (warm): its mapping is gone (the NAT's timeout is in effect)",
+             not mapped(entries, ips["a2"], "11.0.0.3", PORT), entries)
+    s.results["a3 (warm): b sends to it unmapped"] = b.echo(nodes["a3"], 5, timeout_ms=5000)
+    # 70 s: a warm link's next keepalive (60 s) mapped it again, and told b where it is now.
+    at(70)
+    entries = n.conntrack("ra")
+    s.expect("a2 (warm): its next keepalive maps it again", mapped(entries, ips["a2"], "11.0.0.3", PORT), entries)
+    again = b.echo(nodes["a2"], 5, timeout_ms=5000)
+    s.expect("a2 (warm): b reaches it again", again.get("received") == 5, again)
+    s.results["a3 (warm): b after its next keepalive"] = b.echo(nodes["a3"], 5, timeout_ms=5000)
+
+
+SCENARIOS = {"A1": nat_timeout, "A3": primers, "A5": socket_check, "A6": path_mtu}
 
 if __name__ == "__main__":
     sys.exit(run(SCENARIOS, AmpNode))
