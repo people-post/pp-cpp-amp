@@ -8,19 +8,21 @@ cannot show. Run nightly on `main` (`.github/workflows/lab-nightly.yml`); soft-r
   per line: `register` (key, multiaddr), `dial` (key), `echo` (key, count, bytes — each frame's size), `prime` (ip,
   port, ttl — a NAT primer), `mark` (key, tier — cold, warm or hot), `check_socket` (`AmpRuntime::CheckSocket`),
   `snapshot`, `quit`. It prints `ready` (peer_id, port) first. Options: `--port N`, `--warm-ms N` (the warm
-  keepalive cadence; Amp's default otherwise).
+  keepalive cadence; Amp's default otherwise), `--ipv6` (bind [::], dual-stack; 0.0.0.0 otherwise).
 - **The shared machinery**, which a host's lab can use too (it points `LAB_LIB` here): `netlab.py` (namespaces,
-  bridges, NAT routers — cone and symmetric — core routers, netem, conntrack, the runner with `--repeat`),
-  `labnode.py` (drives a node), `Dockerfile` and `run.sh` (one privileged container), `nightly_issues.py` (an issue
-  per failing scenario, closed when it passes again).
+  bridges, IPv4 and IPv6 addresses, NAT routers — cone and symmetric — and their rebinding, core routers, netem, MTU
+  and ICMP black holes, conntrack, ping, the runner with `--repeat`), `labnode.py` (drives a node), `Dockerfile` and
+  `run.sh` (one privileged container), `nightly_issues.py` (an issue per failing scenario, closed when it passes
+  again).
 - **`lab.py`**: Amp's scenarios. `tools/lab/run.sh <pp-amp-lab-node> [--repeat N] [scenario …]`.
 
 | Scenario | Shape | Checks |
 |---|---|---|
 | A1 | Four nodes behind a NAT that forgets an idle UDP mapping after 30 s (a carrier's), linked to b outside: a1 hot (a keepalive every 20 s), a2 and a3 warm (every 60 s, Amp's default), a4 warm at 25 s (`--warm-ms`) | Between keepalives the hot link and the 25 s warm link keep their mappings and b reaches a1 and a4. A warm link's mapping is gone 30 s after its last packet (the control). Its next keepalive maps it anew, on another port, and b reaches a2 again. Recorded, not checked: b sending to a3 while it is unmapped (b's sends go unanswered) |
+| A2 | a and a2 behind a NAT, linked to b outside; mid-link the NAT forgets its mappings and maps anew on other ports (`rebind`) | a's next frames reach b from its new address and b answers there; b then reaches a. a2 (hot) stays unmapped until it sends (the control); its next keepalive maps it anew, and b reaches it there |
 | A3 | A behind a cone NAT, the peer's NAT four hops away (two core routers between) | A primer at TTL 2 or 3 maps our NAT and never reaches the peer's (its conntrack); TTL 1 dies before our NAT; a TTL of 8 does reach the peer's NAT (the control) |
 | A4 | A router between a and b that holds each packet 100 ms and drops 5 % of them, each way (200 ms RTT) | The handshake completes; a reliable channel delivers 20 small frames and 20 frames of 60 KB (50 fragments each), both ways, within 60 s (they take 3–16 s). Recorded, not checked: the same at 15 % loss (c, d), and each transfer's time |
 | A5 | Two hosts on a LAN, linked | A socket that receives nothing (nft drops its port, loopback included) is found dead and reopened; once traffic flows it answers, and the link carries data again |
 | A6 | A router between a and b whose next hop takes 1280 B (IPv6's smallest MTU) and that sends no "fragmentation needed" | The handshake, small frames and 60 KB frames (many fragments) cross both ways: Amp's datagrams are at most 1232 B, 1260 B with IPv4's and UDP's headers. The control: the same shape at 1240 B loses Amp's largest packets |
+| A7 | a and b dual-stack (bound to [::]), linked over IPv6 across a router whose hop towards b takes 1280 B and that sends no "packet too big"; c IPv4 only | Amp's largest datagram is 1280 B with IPv6's and UDP's headers: the handshake, small frames and 60 KB frames cross, both ways (the control: a 1280 B ping crosses, a 1281 B one is lost). The same sockets speak IPv4: c reaches b at its IPv4 address, a reaches c at its |
 
-Next: A2 the NAT rebinding a session (path migration); A7 IPv6.

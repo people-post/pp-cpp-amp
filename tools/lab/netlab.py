@@ -50,10 +50,20 @@ class Topology:
         self.host_veths.append(host)
         sh(f"ip link add {host} type veth peer name {peer}")
         sh(f"ip link set {peer} netns {ns} && ip -n {ns} link set {peer} name {ifname}")
-        sh(f"ip -n {ns} addr add {cidr} dev {ifname} && ip -n {ns} link set {ifname} up")
+        self.address(ns, ifname, cidr)
+        sh(f"ip -n {ns} link set {ifname} up")
         sh(f"ip link set {host} master {bridge} && ip link set {host} up")
         if gateway:
-            sh(f"ip -n {ns} route add default via {gateway}")
+            self.gateway(ns, gateway)
+
+    @staticmethod
+    def address(ns, ifname, cidr):
+        """Another address on `ifname` in `ns`, IPv4 or IPv6 (an IPv6 one usable at once: no duplicate detection)."""
+        sh(f"ip -n {ns} addr add {cidr} dev {ifname}" + (" nodad" if ":" in cidr else ""))
+
+    @staticmethod
+    def gateway(ns, via):
+        sh(f"ip -n {ns} {'-6 ' if ':' in via else ''}route add default via {via}")
 
     def host(self, name, bridge, cidr, gateway=None):
         self.namespace(name)
@@ -83,6 +93,7 @@ class Topology:
         for index, (bridge, cidr) in enumerate(links):
             self.attach(name, f"c{index}", bridge, cidr)
         sh(f"ip netns exec {name} sysctl -qw net.ipv4.ip_forward=1")
+        sh(f"ip netns exec {name} sysctl -qw net.ipv6.conf.all.forwarding=1")
         for prefix, via in routes:
             sh(f"ip -n {name} route add {prefix} via {via}")
 
@@ -106,8 +117,8 @@ class Topology:
         sh(f"ip -n {ns} link set {ifname} mtu {mtu}")
 
     def black_hole_pmtu(self, ns):
-        """`ns` sends no "fragmentation needed" (a router or firewall that drops ICMP): a packet too large for its next
-        hop is lost without a word, and the sender never learns the path's MTU."""
+        """`ns` sends no "fragmentation needed" nor IPv6's "packet too big" (a router or firewall that drops ICMP): a
+        packet too large for its next hop is lost without a word, and the sender never learns the path's MTU."""
         rules = (
             "table ip pmtu {\n"
             "  chain out {\n"
@@ -115,13 +126,46 @@ class Topology:
             "    icmp type destination-unreachable icmp code frag-needed drop\n"
             "  }\n"
             "}\n"
+            "table ip6 pmtu {\n"
+            "  chain out {\n"
+            "    type filter hook output priority 0;\n"
+            "    icmpv6 type packet-too-big drop\n"
+            "  }\n"
+            "}\n"
         )
         subprocess.run(["ip", "netns", "exec", ns, "nft", "-f", "-"], input=rules, text=True, check=True)
+
+    @staticmethod
+    def ping(ns, ip, packet_bytes):
+        """Whether a ping of `packet_bytes` (IP header included) from `ns` to `ip`, sent unfragmented, comes back (any
+        of three: a fresh network's first can wait on neighbour discovery)."""
+        header = 48 if ":" in ip else 28  # IP's and ICMP's headers
+        out = subprocess.run(
+            ["ip", "netns", "exec", ns, "ping", "-c", "3", "-i", "0.5", "-W", "2", "-M", "do", "-s",
+             str(packet_bytes - header), ip],
+            capture_output=True, text=True,
+        ).stdout
+        return " 0 received" not in out and " received" in out
 
     def udp_timeout(self, router, seconds):
         """How long `router`'s NAT keeps an idle UDP mapping, one-way and answered alike (a carrier NAT: 20–30 s)."""
         sh(f"ip netns exec {router} sysctl -qw net.netfilter.nf_conntrack_udp_timeout={seconds}")
         sh(f"ip netns exec {router} sysctl -qw net.netfilter.nf_conntrack_udp_timeout_stream={seconds}")
+
+    def rebind(self, router):
+        """`router`'s NAT forgets every mapping and maps anew on other ports (40000–40999): a NAT that restarted, or a
+        carrier that moved the flows. A host behind it is seen from another address, without a word."""
+        rules = (
+            "flush chain ip nat post\n"
+            "table ip nat {\n"
+            "  chain post {\n"
+            '    oifname "wan" meta l4proto udp masquerade to :40000-40999\n'
+            '    oifname "wan" masquerade\n'
+            "  }\n"
+            "}\n"
+        )
+        subprocess.run(["ip", "netns", "exec", router, "nft", "-f", "-"], input=rules, text=True, check=True)
+        subprocess.run(["ip", "netns", "exec", router, "conntrack", "-F"], stderr=subprocess.DEVNULL, check=True)
 
     def close(self):
         for ns in reversed(self.namespaces):
@@ -164,7 +208,7 @@ class Scenario:
 
     @staticmethod
     def addr(node, ip):
-        return f"/ip4/{ip}/udp/{PORT}/adp/2/p2p/{node.peer_id}"
+        return f"/{'ip6' if ':' in ip else 'ip4'}/{ip}/udp/{PORT}/adp/2/p2p/{node.peer_id}"
 
     def expect(self, what, ok, detail):
         self.results[what] = detail
