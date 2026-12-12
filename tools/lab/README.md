@@ -5,8 +5,10 @@ cannot show. Run nightly on `main` (`.github/workflows/lab-nightly.yml`); soft-r
 
 - **`pp-amp-lab-node`** (`AmpLabNode.cpp`; `-DPP_AMP_BUILD_LAB=ON`): an `AmpRuntime` on a real UDP socket, driven by
   `AmpDriver`, serving an echo protocol on a `ProtocolPort`. Commands on stdin, answers on stdout, one JSON object
-  per line: `register` (key, multiaddr), `dial` (key), `echo` (key, count), `prime` (ip, port, ttl — a NAT primer),
-  `check_socket` (`AmpRuntime::CheckSocket`), `snapshot`, `quit`. It prints `ready` (peer_id, port) first.
+  per line: `register` (key, multiaddr), `dial` (key), `echo` (key, count, bytes — each frame's size), `prime` (ip,
+  port, ttl — a NAT primer), `mark` (key, tier — cold, warm or hot), `check_socket` (`AmpRuntime::CheckSocket`),
+  `snapshot`, `quit`. It prints `ready` (peer_id, port) first. Options: `--port N`, `--warm-ms N` (the warm
+  keepalive cadence; Amp's default otherwise).
 - **The shared machinery**, which a host's lab can use too (it points `LAB_LIB` here): `netlab.py` (namespaces,
   bridges, NAT routers — cone and symmetric — core routers, netem, conntrack, the runner with `--repeat`),
   `labnode.py` (drives a node), `Dockerfile` and `run.sh` (one privileged container), `nightly_issues.py` (an issue
@@ -15,8 +17,9 @@ cannot show. Run nightly on `main` (`.github/workflows/lab-nightly.yml`); soft-r
 
 | Scenario | Shape | Checks |
 |---|---|---|
+| A1 | Four nodes behind a NAT that forgets an idle UDP mapping after 30 s (a carrier's), linked to b outside: a1 hot (a keepalive every 20 s), a2 and a3 warm (every 60 s, Amp's default), a4 warm at 25 s (`--warm-ms`) | Between keepalives the hot link and the 25 s warm link keep their mappings and b reaches a1 and a4. A warm link's mapping is gone 30 s after its last packet (the control). Its next keepalive maps it anew, on another port, and b reaches a2 again. Recorded, not checked: b sending to a3 while it is unmapped (b's sends go unanswered) |
 | A3 | A behind a cone NAT, the peer's NAT four hops away (two core routers between) | A primer at TTL 2 or 3 maps our NAT and never reaches the peer's (its conntrack); TTL 1 dies before our NAT; a TTL of 8 does reach the peer's NAT (the control) |
 | A5 | Two hosts on a LAN, linked | A socket that receives nothing (nft drops its port, loopback included) is found dead and reopened; once traffic flows it answers, and the link carries data again |
+| A6 | A router between a and b whose next hop takes 1280 B (IPv6's smallest MTU) and that sends no "fragmentation needed" | The handshake, small frames and 60 KB frames (many fragments) cross both ways: Amp's datagrams are at most 1232 B, 1260 B with IPv4's and UDP's headers. The control: the same shape at 1240 B loses Amp's largest packets |
 
-Next: A1 a NAT's UDP timeout against keepalive cadence; A2 the NAT rebinding a session
-(path migration); A4 delivery under 200 ms RTT and loss; A6 a 1280 path MTU; A7 IPv6.
+Next: A2 the NAT rebinding a session (path migration); A4 delivery under 200 ms RTT and loss; A7 IPv6.

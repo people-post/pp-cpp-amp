@@ -58,6 +58,15 @@ A link keeps the **highest** of three sources (the first two since v3.5.0):
 
 Configure cadences via `PeerLinkConfig::keepalive_hot_interval` / `keepalive_warm_interval`; products choose tiers.
 
+### Cadences and NAT timeouts
+
+A warm or hot link stays reachable from outside only if its cadence is shorter than the NAT's UDP timeout: between
+two keepalives the mapping must not lapse. Amp's defaults (warm 60 s, hot 20 s) fit home routers (30–120 s); behind a
+carrier NAT (20–30 s) a 60 s warm link loses its mapping between keepalives, and its peer cannot reach it until its
+next keepalive maps it anew. So a host sets its own cadences below the shortest timeout it expects — e.g. warm 25 s,
+hot 10 s. Lab A1 (`tools/lab`) shows both sides: behind a 30 s NAT the 60 s warm link is unreachable between
+keepalives, the 25 s one and the hot one are not.
+
 ## Network change
 
 A link's liveness window can be long (5/2 × a 20 s hot cadence = 50 s), and a local network change — Wi-Fi ↔ cellular, new address, sleep / wake — can kill every path at once or leave them reachable only from the new address. The product reports it with `AmpRuntime::NotifyNetworkChanged()` (any thread; runs `PeerLinkManager::OnNetworkChanged()` on the IO lane):

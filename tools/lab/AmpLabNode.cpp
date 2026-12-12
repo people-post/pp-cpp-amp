@@ -2,11 +2,11 @@
 // AmpDriver, serving an echo protocol on a ProtocolPort; on commands read from stdin it dials, echoes, sends NAT
 // primers, checks its socket and reports its counters. One JSON object per line in and out.
 //
-//   pp-amp-lab-node [--port N]
+//   pp-amp-lab-node [--port N] [--warm-ms N]   (--warm-ms: the warm keepalive cadence; Amp's default otherwise)
 //
 // In:  {"cmd":"register","key":K,"multiaddr":M}   {"cmd":"dial","key":K,"timeout_ms":N}
-//      {"cmd":"echo","key":K,"count":N,"timeout_ms":N}   {"cmd":"prime","ip":"a.b.c.d","port":N,"ttl":N}
-//      {"cmd":"check_socket"}   {"cmd":"snapshot"}   {"cmd":"quit"}
+//      {"cmd":"echo","key":K,"count":N,"bytes":N,"timeout_ms":N}   {"cmd":"prime","ip":"a.b.c.d","port":N,"ttl":N}
+//      {"cmd":"mark","key":K,"tier":"cold"|"warm"|"hot"}   {"cmd":"check_socket"}   {"cmd":"snapshot"}   {"cmd":"quit"}
 // Out: {"event":"ready","peer_id":…,"port":…}, then one answer per command (`"event"` names it; `"ok"`).
 
 #include "amp/L1/Clock.h"
@@ -63,7 +63,7 @@ void Fail(const std::string& event, const std::string& message) {
 
 class AmpLabNode {
 public:
-  explicit AmpLabNode(const uint16_t port) : port_(port) {}
+  AmpLabNode(const uint16_t port, const std::chrono::milliseconds warm) : port_(port), warm_(warm) {}
 
   bool Start() {
     auto keys = pp::crypto::MlDsa::GenerateKeyPair();
@@ -78,6 +78,9 @@ public:
     config.link_config.peer_id_from_identity = [](const pp::amp::ByteVector& key) {
       return pp::amp::PeerIdFromIdentityKey(key);
     };
+    if (warm_.count() > 0) {
+      config.link_config.keepalive_warm_interval = warm_;
+    }
     auto io = pp::adp::OsUdpDatagramIo::Bind(pp::adp::IpEndpoint::V4(0, 0, 0, 0, port_));
     if (!io) {
       Fail("ready", "bind: " + io.error().message);
@@ -152,6 +155,8 @@ public:
       Echo(cmd);
     } else if (name == "prime") {
       Prime(cmd);
+    } else if (name == "mark") {
+      Mark(cmd);
     } else if (name == "check_socket") {
       CheckSocket();
     } else if (name == "snapshot") {
@@ -210,6 +215,8 @@ private:
   void Echo(const Object& cmd) {
     const auto key = cmd.getString("key").value_or("");
     const auto count = static_cast<int>(cmd.getNonNegInt("count").value_or(20));
+    // Each frame's size (at least its label): a large one goes as L3 fragments, each in a datagram of its own.
+    const auto bytes = static_cast<size_t>(cmd.getNonNegInt("bytes").value_or(0));
     const auto timeout = std::chrono::milliseconds(cmd.getNonNegInt("timeout_ms").value_or(10000));
     struct Tally {
       std::mutex mu;
@@ -240,10 +247,14 @@ private:
       return;
     }
     auto session = std::move(channel->session);
-    OnLane([&session, count]() {
+    OnLane([&session, count, bytes]() {
       for (int i = 0; i < count; ++i) {
         std::string text = "lab " + std::to_string(i);
-        (void)session->Send(std::vector<uint8_t>(text.begin(), text.end()));
+        std::vector<uint8_t> frame(text.begin(), text.end());
+        if (frame.size() < bytes) {
+          frame.resize(bytes, static_cast<uint8_t>('.'));
+        }
+        (void)session->Send(std::move(frame));
       }
     });
     int received = 0;
@@ -282,6 +293,27 @@ private:
     Emit(o);
   }
 
+  /** The link's keepalive tier, as a product marks it (KEEPALIVE.md § Link policy). */
+  void Mark(const Object& cmd) {
+    const auto key = cmd.getString("key").value_or("");
+    const auto tier = cmd.getString("tier").value_or("");
+    if (tier != "cold" && tier != "warm" && tier != "hot") {
+      Fail("mark", "tier is cold, warm or hot: " + tier);
+      return;
+    }
+    OnLane([&]() {
+      auto& runtime = stack_->Runtime();
+      if (tier == "hot") {
+        runtime.MarkHot(key);
+      } else if (tier == "warm") {
+        runtime.MarkWarm(key);
+      } else {
+        runtime.ClearWarm(key);
+      }
+    });
+    Emit(Event("mark", true));
+  }
+
   void CheckSocket() {
     std::unique_lock lock(check_mu_);
     last_check_.reset();
@@ -314,6 +346,7 @@ private:
   }
 
   uint16_t port_;
+  std::chrono::milliseconds warm_;
   std::unique_ptr<pp::amp::AmpStack> stack_;
   std::unique_ptr<pp::amp::AmpDriver> driver_;
   std::shared_ptr<pp::amp::ProtocolPort> port_obj_;
@@ -327,19 +360,22 @@ private:
 
 int main(int argc, char** argv) {
   uint16_t port = 4001;
+  std::chrono::milliseconds warm{0};
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     if (arg == "--port" && i + 1 < argc) {
       port = static_cast<uint16_t>(std::atoi(argv[++i]));
+    } else if (arg == "--warm-ms" && i + 1 < argc) {
+      warm = std::chrono::milliseconds(std::atoll(argv[++i]));
     } else {
-      std::cerr << "usage: pp-amp-lab-node [--port N]\n";
+      std::cerr << "usage: pp-amp-lab-node [--port N] [--warm-ms N]\n";
       return 2;
     }
   }
   if (sodium_init() < 0) {
     return 2;
   }
-  AmpLabNode node(port);
+  AmpLabNode node(port, warm);
   if (!node.Start()) {
     return 1;
   }
