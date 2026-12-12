@@ -129,6 +129,48 @@ def path_mtu(s):
     s.expect("the control: a 1240 B path loses Amp's largest packets", not control, dialed)
 
 
+def rtt_loss(s):
+    """A4 — a long, lossy path: a router between a and b that holds each packet 100 ms and drops 5 % of them, each way
+    (200 ms RTT). The handshake still completes, and a reliable channel delivers everything — small frames, and 60 KB
+    frames of 50 fragments each, both ways — in bounded time. Recorded, not checked: the same at 15 % loss (c, d),
+    and how long each transfer took."""
+    n = s.net
+    for side in ("pa", "pb", "pc", "pd"):
+        n.bridge(side)
+    n.core("r", [("pa", "10.4.1.1/24"), ("pb", "10.4.2.1/24")], [])
+    n.core("r2", [("pc", "10.5.1.1/24"), ("pd", "10.5.2.1/24")], [])
+    for router, loss in (("r", 5), ("r2", 15)):
+        for ifname in ("c0", "c1"):  # each way: what leaves towards a, and what leaves towards b
+            n.netem(router, ifname, f"delay 100ms loss {loss}%")
+    n.host("a", "pa", "10.4.1.2/24", "10.4.1.1")
+    n.host("b", "pb", "10.4.2.2/24", "10.4.2.1")
+    n.host("c", "pc", "10.5.1.2/24", "10.5.1.1")
+    n.host("d", "pd", "10.5.2.2/24", "10.5.2.1")
+    a, b, c, d = (s.node(name, name) for name in ("a", "b", "c", "d"))
+
+    def timed(call):
+        started = time.monotonic()
+        answer = call()
+        answer["seconds"] = round(time.monotonic() - started, 1)
+        return answer
+
+    a.register(b, s.addr(b, "10.4.2.2"))
+    dialed = timed(lambda: a.dial(b, timeout_ms=15000))
+    s.expect("dial across 200 ms RTT and 5 % loss", dialed.get("ok"), dialed)
+    small = timed(lambda: a.echo(b, 20, timeout_ms=20000))
+    s.expect("small frames all arrive", small.get("received") == 20, small)
+    large = timed(lambda: a.echo(b, 20, timeout_ms=60000, size=60000))
+    s.expect("60 KB frames all arrive (as fragments)", large.get("received") == 20, large)
+    back = timed(lambda: b.echo(a, 20, timeout_ms=60000, size=60000))
+    s.expect("and back the other way", back.get("received") == 20, back)
+
+    c.register(d, s.addr(d, "10.5.2.2"))
+    harsh = timed(lambda: c.dial(d, timeout_ms=15000))
+    s.results["15 %: dial"] = harsh
+    if harsh.get("ok"):
+        s.results["15 %: 60 KB frames"] = timed(lambda: c.echo(d, 20, timeout_ms=60000, size=60000))
+
+
 def nat_timeout(s):
     """A1 — a NAT that forgets an idle UDP mapping after 30 s (a carrier's), against Amp's keepalive tiers. Behind it,
     each linked to b outside: a1 hot (a keepalive every 20 s), a2 and a3 warm (every 60 s). Between two keepalives the
@@ -180,7 +222,7 @@ def nat_timeout(s):
     s.results["a3 (warm): b after its next keepalive"] = b.echo(nodes["a3"], 5, timeout_ms=5000)
 
 
-SCENARIOS = {"A1": nat_timeout, "A3": primers, "A5": socket_check, "A6": path_mtu}
+SCENARIOS = {"A1": nat_timeout, "A3": primers, "A4": rtt_loss, "A5": socket_check, "A6": path_mtu}
 
 if __name__ == "__main__":
     sys.exit(run(SCENARIOS, AmpNode))

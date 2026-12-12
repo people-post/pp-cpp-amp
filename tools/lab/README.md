@@ -19,7 +19,8 @@ cannot show. Run nightly on `main` (`.github/workflows/lab-nightly.yml`); soft-r
 |---|---|---|
 | A1 | Four nodes behind a NAT that forgets an idle UDP mapping after 30 s (a carrier's), linked to b outside: a1 hot (a keepalive every 20 s), a2 and a3 warm (every 60 s, Amp's default), a4 warm at 25 s (`--warm-ms`) | Between keepalives the hot link and the 25 s warm link keep their mappings and b reaches a1 and a4. A warm link's mapping is gone 30 s after its last packet (the control). Its next keepalive maps it anew, on another port, and b reaches a2 again. Recorded, not checked: b sending to a3 while it is unmapped (b's sends go unanswered) |
 | A3 | A behind a cone NAT, the peer's NAT four hops away (two core routers between) | A primer at TTL 2 or 3 maps our NAT and never reaches the peer's (its conntrack); TTL 1 dies before our NAT; a TTL of 8 does reach the peer's NAT (the control) |
+| A4 | A router between a and b that holds each packet 100 ms and drops 5 % of them, each way (200 ms RTT) | The handshake completes; a reliable channel delivers 20 small frames and 20 frames of 60 KB (50 fragments each), both ways, within 60 s (they take 3–16 s). Recorded, not checked: the same at 15 % loss (c, d), and each transfer's time |
 | A5 | Two hosts on a LAN, linked | A socket that receives nothing (nft drops its port, loopback included) is found dead and reopened; once traffic flows it answers, and the link carries data again |
 | A6 | A router between a and b whose next hop takes 1280 B (IPv6's smallest MTU) and that sends no "fragmentation needed" | The handshake, small frames and 60 KB frames (many fragments) cross both ways: Amp's datagrams are at most 1232 B, 1260 B with IPv4's and UDP's headers. The control: the same shape at 1240 B loses Amp's largest packets |
 
-Next: A2 the NAT rebinding a session (path migration); A4 delivery under 200 ms RTT and loss; A7 IPv6.
+Next: A2 the NAT rebinding a session (path migration); A7 IPv6.
