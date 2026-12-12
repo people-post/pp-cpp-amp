@@ -58,7 +58,8 @@ v8**, at a desktop's preset (the defaults below); a host overrides them by its r
 
 The existing `PeerLinkConfig` fields (dial timeouts, keepalive intervals, link
 caps, `network_change_grace`) are tunable as before. `probe_unanswered_sends` (on, v9.6) probes a link whose sends go
-unanswered for `alive_timeout_ms`, whatever its keepalive tier (docs/KEEPALIVE.md § Sending and hearing nothing).
+unanswered for `unanswered_send_window` (15 s, v9.7), whatever its keepalive tier; tune it alike at both ends
+(docs/KEEPALIVE.md § Sending and hearing nothing).
 Links behave like TCP connections:
 
 | Field | Default | Meaning |

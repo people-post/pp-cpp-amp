@@ -199,12 +199,19 @@ struct PeerLinkConfig {
    */
   std::chrono::milliseconds network_change_grace{2000};
   /**
-   * A Connected ADP link that has sent data and heard nothing authenticated back for its cold liveness window
-   * (AdpTuning::alive_timeout_ms, 5 s), whatever its keepalive tier, is probed as VerifyLink does and evicted
-   * (`unresponsive`) if the probe goes unanswered within network_change_grace: a peer that vanished while a link
-   * sends to it is let go in ~7 s, not after a hot link's 50 s window. A peer that only receives answers the probe.
+   * A Connected ADP link that has sent data and heard nothing authenticated back for unanswered_send_window, whatever
+   * its keepalive tier, is probed as VerifyLink does and evicted (`unresponsive`) if the probe goes unanswered within
+   * network_change_grace: a peer that vanished while a link sends to it is let go in ~17 s, not after a hot link's
+   * 50 s window. A peer that only receives answers the probe. Off: probe_unanswered_sends false (or a window of 0).
    */
   bool probe_unanswered_sends = true;
+  /**
+   * How long a link's sends may go unanswered before it is probed (v9.7). Both ends of a link must be as patient: an end
+   * that let go discards the other's later packets without a word, so the other learns only from its own window. 15 s
+   * rides through a short outage of the sender's own network (a tunnel, a slow handover) and frees a vanished peer in
+   * ~17 s; shorter frees faster and turns a longer outage into a redial (docs/KEEPALIVE.md).
+   */
+  std::chrono::milliseconds unanswered_send_window{15000};
   /** When set, derives remote PeerId string from authenticated MSH identity key. */
   std::function<std::string(const ByteVector& identity_public_key)> peer_id_from_identity;
 
