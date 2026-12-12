@@ -34,6 +34,9 @@ class AmpNode(LabNode):
     def check_socket(self):
         return self.command("check_socket", 15, cmd="check_socket")
 
+    def snapshot(self):
+        return self.command("snapshot", 10, cmd="snapshot")
+
 
 def mapped(entries, src, dst, dport):
     """A conntrack entry for a flow from `src` to `dst`:`dport` (its original direction)."""
@@ -277,9 +280,10 @@ def nat_timeout(s):
     each linked to b outside: a1 hot (a keepalive every 20 s), a2 and a3 warm (every 60 s). Between two keepalives the
     hot link keeps its mapping and b reaches a1. A warm link's mapping is gone 30 s after its last packet; its next
     keepalive maps it anew (on another port: the NAT gives the old one to no one twice) and tells b where it is now,
-    so b reaches a2 again. a3 is a warm link b sends to while it is unmapped: what happens is recorded, not checked
-    (b's sends go unanswered). a4 is warm at 25 s, a cadence a host sets for such networks (KEEPALIVE.md § Cadences
-    and NAT timeouts): like the hot link, it keeps its mapping and b reaches it between keepalives."""
+    so b reaches a2 again. a3 is a warm link b sends to while it is unmapped: what b sees is recorded, not checked (its
+    sends go unanswered, and it lets the link go); a3's next keepalive then goes unanswered, and a3 lets it go too. a4
+    is warm at 25 s, a cadence a host sets for such networks (KEEPALIVE.md § Cadences and NAT timeouts): like the hot
+    link, it keeps its mapping and b reaches it between keepalives."""
     n = s.net
     n.bridge("inet")
     n.bridge("lan")
@@ -321,6 +325,11 @@ def nat_timeout(s):
     again = b.echo(nodes["a2"], 5, timeout_ms=5000)
     s.expect("a2 (warm): b reaches it again", again.get("received") == 5, again)
     s.results["a3 (warm): b after its next keepalive"] = b.echo(nodes["a3"], 5, timeout_ms=5000)
+    # b let a3's link go (its sends went unanswered), so a3's next keepalive (60 s) goes unanswered too: a3 learns so
+    # within the unanswered-send window and grace (15 s + 2 s) and lets it go, not half-open for its window (150 s).
+    at(82)
+    snap = nodes["a3"].snapshot()
+    s.expect("a3 (warm): learns b let the link go", snap.get("links") == 0, snap)
 
 
 SCENARIOS = {
