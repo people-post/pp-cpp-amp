@@ -1979,7 +1979,7 @@ void PeerLinkManager::SweepLinksLocked(const int64_t now) {
     if (conn && link.Phase() == PeerLinkPhase::Connected && link.SuspectSinceMs() == 0 && !conn->IsClosed() &&
         UnansweredSendWindowMsLocked() > 0 && conn->UnansweredSinceMs() != 0 &&
         now - conn->UnansweredSinceMs() >= UnansweredSendWindowMsLocked()) {
-      // Sending and hearing nothing back for the window, whatever its tier: probed (docs/KEEPALIVE.md).
+      // Sending and hearing nothing back for the window, whatever its tier: probed (docs/architecture/KEEPALIVE.md).
       link.MarkVerifying(now);
     }
     if (conn && link.Phase() == PeerLinkPhase::Connected && link.SuspectSinceMs() != 0 && !conn->IsClosed()) {
@@ -1997,7 +1997,7 @@ void PeerLinkManager::SweepLinksLocked(const int64_t now) {
     }
     // Closed, or silent past its liveness window. Warm/hot links are no longer exempt: their
     // keepalives request an echo and widen the window to 5/2 × cadence, so silence past it
-    // means the peer / path is dead (dead-peer detection, docs/KEEPALIVE.md).
+    // means the peer / path is dead (dead-peer detection, docs/architecture/KEEPALIVE.md).
     if (conn && link.Phase() == PeerLinkPhase::Connected && (conn->IsClosed() || !conn->LooksAlive(now))) {
       evict.emplace_back(link.Handle(),
                          conn->IsClosed() ? LinkDropReason::ConnectionClosed : LinkDropReason::ConnectionDead);

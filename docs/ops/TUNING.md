@@ -42,7 +42,7 @@ so Karn's rule never took a sample, the link never learned its round trip and re
 
 ### Budgets (`PeerLinkConfig::budgets`)
 
-`PeerLinkBudgets`: what a stranger or a peer may make this node do ([HOST_API](HOST_API.md) 3d). **On by default since
+`PeerLinkBudgets`: what a stranger or a peer may make this node do ([HOST_API](../HOST_API.md) 3d). **On by default since
 v8**, at a desktop's preset (the defaults below); a host overrides them by its role (a phone, a serving node). 0 turns a limit off; `PeerLinkBudgets::Off()` turns them all off (v7.x's default). The layers' own
 `PreSessionBudget` and `OpenBudget` are off when made bare: these are what a node gets.
 
@@ -59,7 +59,7 @@ v8**, at a desktop's preset (the defaults below); a host overrides them by its r
 The existing `PeerLinkConfig` fields (dial timeouts, keepalive intervals, link
 caps, `network_change_grace`) are tunable as before. `probe_unanswered_sends` (on, v9.6) probes a link whose sends go
 unanswered for `unanswered_send_window` (15 s, v9.7), whatever its keepalive tier; tune it alike at both ends
-(docs/KEEPALIVE.md § Sending and hearing nothing).
+(docs/architecture/KEEPALIVE.md § Sending and hearing nothing).
 Links behave like TCP connections:
 
 | Field | Default | Meaning |

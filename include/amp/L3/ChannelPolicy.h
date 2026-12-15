@@ -12,7 +12,7 @@
 namespace pp::amp {
 
 /**
- * Scheduled keepalive tier on a connected link (see docs/KEEPALIVE.md). A link keeps the highest tier
+ * Scheduled keepalive tier on a connected link (see docs/architecture/KEEPALIVE.md). A link keeps the highest tier
  * that its product mark (AmpRuntime::MarkWarm / MarkHot) or any channel open on it (ChannelPolicy::keepalive)
  * asks for.
  */
@@ -92,7 +92,7 @@ inline ChannelPolicy BulkChannelPolicy() {
  * channel; under overload frames are lost where the bytes wait — the sockets, the network). No read timeout by default:
  * a muted or paused stream is legitimately silent. No keepalive tier: carriers and relay data lanes build on it, and
  * their links' tiers are their owners' (a call's own control channel keeps its path hot — a host's call-control policy;
- * a carrier's link keeps the tier of the nested link it carries — docs/KEEPALIVE.md).
+ * a carrier's link keeps the tier of the nested link it carries — docs/architecture/KEEPALIVE.md).
  */
 inline ChannelPolicy CallMediaChannelPolicy(std::chrono::milliseconds read_timeout = std::chrono::milliseconds{0}) {
   ChannelPolicy policy;

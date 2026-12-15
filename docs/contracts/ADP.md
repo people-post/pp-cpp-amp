@@ -1,10 +1,10 @@
 # ADP — Association Datagram Protocol
 
-**Status:** Wire v2 (pp-cpp-amp v4.0.0, [A029](../DECISIONS.md#a029--a-smaller-packet-one-sealed-header-derived-nonces-no-second-tag) H1). Normative wire for amp L1. A peer on wire v1 is refused (version byte); there is no bridge.
+**Status:** Wire v2 (pp-cpp-amp v4.0.0, [A029](../architecture/DECISIONS.md#a029--a-smaller-packet-one-sealed-header-derived-nonces-no-second-tag) H1). Normative wire for amp L1. A peer on wire v1 is refused (version byte); there is no bridge.
 
-**AMP stack (L2–L4):** [AMP-SESSION.md](AMP-SESSION.md), [AMP-CHANNEL.md](AMP-CHANNEL.md), [STACK.md](../STACK.md).
+**AMP stack (L2–L4):** [AMP-SESSION.md](AMP-SESSION.md), [AMP-CHANNEL.md](AMP-CHANNEL.md), [STACK.md](../architecture/STACK.md).
 
-**Design and history:** [DESIGN.md](../DESIGN.md) (L1), [DECISIONS.md](../DECISIONS.md)
+**Design and history:** [DESIGN.md](../architecture/DESIGN.md) (L1), [DECISIONS.md](../architecture/DECISIONS.md)
 
 ## Role
 

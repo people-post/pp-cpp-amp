@@ -143,7 +143,7 @@ public:
    */
   void StopKeepaliveIfUnheld();
 
-  /** Scheduled keepalive announcing `interval_ms` (echo requested — docs/KEEPALIVE.md). */
+  /** Scheduled keepalive announcing `interval_ms` (echo requested — docs/architecture/KEEPALIVE.md). */
   LinkRoe SendKeepalive(int64_t now_ms, uint32_t interval_ms);
   int64_t LastKeepaliveTxMs() const { return last_keepalive_tx_ms_; }
   void SetLastKeepaliveTxMs(int64_t ms) { last_keepalive_tx_ms_ = ms; }

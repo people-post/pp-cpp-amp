@@ -102,7 +102,7 @@ inline constexpr int64_t kKeepaliveLivenessDenominator = 2;
 inline constexpr uint32_t kMaxPeerKeepaliveIntervalMs = 600'000; // 10 minutes
 
 /**
- * ADP transport policy a deployment may tune (see docs/TUNING.md). Defaults are
+ * ADP transport policy a deployment may tune (see docs/ops/TUNING.md). Defaults are
  * the k* constants above; wire-format sizes are not tunable.
  */
 struct AdpTuning {
@@ -133,7 +133,7 @@ struct PreSessionBudget {
   int64_t window_ms = 1000;
   /**
    * Plain (pre-key) datagrams one association takes before it has keys. A handshake's need grows with the RTT (its
-   * chunks are resent and acked plain until it is done): ~64 at 100 ms, ~128 at 2 s (docs/TUNING.md). Beyond the
+   * chunks are resent and acked plain until it is done): ~64 at 100 ms, ~128 at 2 s (docs/ops/TUNING.md). Beyond the
    * budget its datagrams are dropped unread and the handshake ends at its deadline. 0: no limit.
    */
   uint32_t per_association = 0;
@@ -153,7 +153,7 @@ enum class PacketType : uint8_t {
   DataReliable = 1,
   Ack = 2,
   Close = 3,
-  /** Sender interval + flags (kKeepalivePayloadBytes); liveness + NAT maintenance (docs/KEEPALIVE.md). */
+  /** Sender interval + flags (kKeepalivePayloadBytes); liveness + NAT maintenance (docs/architecture/KEEPALIVE.md). */
   Keepalive = 4,
   /** HMAC'd plain data: the handshake, before the association has session keys. */
   PlainBestEffort = 5,

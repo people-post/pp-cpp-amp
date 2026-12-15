@@ -1,7 +1,7 @@
 # AMP L2 (MSH session) functional test matrix
 
 **Tier:** A (pure L2; in-memory handshake + crypto unit tests)  
-**Contract:** [docs/contracts/AMP-SESSION.md](../contracts/AMP-SESSION.md) · **Design:** [STACK.md](../STACK.md)  
+**Contract:** [docs/contracts/AMP-SESSION.md](../contracts/AMP-SESSION.md) · **Design:** [STACK.md](../architecture/STACK.md)  
 **Suite:** `pp_amp_l2_test` (`src/L2/tests/`)
 
 Cross-layer checks live in [TEST_MATRIX.md](TEST_MATRIX.md) (Tier B).

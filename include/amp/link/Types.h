@@ -79,7 +79,7 @@ struct PeerLinkSnapshot {
 };
 
 /**
- * What a stranger or a peer may make this node do (docs/HOST_API.md "Budgets"; docs/TUNING.md). On by default since v8,
+ * What a stranger or a peer may make this node do (docs/HOST_API.md "Budgets"; docs/ops/TUNING.md). On by default since v8,
  * at a desktop's preset: a host overrides them (by its role — a phone, a serving node), and 0 turns one off (Off()
  * turns them all off). What each refused is in AmpRuntime::BudgetStats. (The layers' own PreSessionBudget and
  * OpenBudget are off when made bare; these are what a node gets.)
@@ -209,15 +209,15 @@ struct PeerLinkConfig {
    * How long a link's sends may go unanswered before it is probed (v9.7). Both ends of a link must be as patient: an end
    * that let go discards the other's later packets without a word, so the other learns only from its own window. 15 s
    * rides through a short outage of the sender's own network (a tunnel, a slow handover) and frees a vanished peer in
-   * ~17 s; shorter frees faster and turns a longer outage into a redial (docs/KEEPALIVE.md).
+   * ~17 s; shorter frees faster and turns a longer outage into a redial (docs/architecture/KEEPALIVE.md).
    */
   std::chrono::milliseconds unanswered_send_window{15000};
   /** When set, derives remote PeerId string from authenticated MSH identity key. */
   std::function<std::string(const ByteVector& identity_public_key)> peer_id_from_identity;
 
-  /** ADP transport tuning for every link's connection (docs/TUNING.md). */
+  /** ADP transport tuning for every link's connection (docs/ops/TUNING.md). */
   adp::AdpTuning adp;
-  /** Channel-mux tuning for every link (docs/TUNING.md). */
+  /** Channel-mux tuning for every link (docs/ops/TUNING.md). */
   MuxTuning mux;
   /** Limits on strangers and peers (A-ADV-01/05/07); all off by default in v7.x. */
   PeerLinkBudgets budgets;

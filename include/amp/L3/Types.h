@@ -65,7 +65,7 @@ enum class ChannelState : uint8_t {
  */
 inline constexpr uint32_t kChannelResetCodeDefault = 1;
 
-/** Channel-mux policy a deployment may tune (PeerLinkConfig::mux; docs/TUNING.md). In L3/ChannelMux.h until v7.8. */
+/** Channel-mux policy a deployment may tune (PeerLinkConfig::mux; docs/ops/TUNING.md). In L3/ChannelMux.h until v7.8. */
 struct MuxTuning {
   size_t max_concurrent_channels = AmpChannelLimits::kMaxConcurrentChannels;
   /** Reliable bytes waiting for transport window space; SendData beyond it fails. */

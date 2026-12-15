@@ -1,12 +1,12 @@
 # STACK
 
-Amp's big picture and layer map: the four layers and the objects they hold, how failures travel, one association per peer, QoS, security, the capability channel, fragmentation, circuits, addressing; then the entry points an embedder uses and the lifetimes it can rely on. Normative detail: [ADP](contracts/ADP.md) (L1), [AMP-SESSION](contracts/AMP-SESSION.md) (L2), [AMP-CHANNEL](contracts/AMP-CHANNEL.md) (L3); why: [DECISIONS.md](DECISIONS.md).
+Amp's big picture and layer map: the four layers and the objects they hold, how failures travel, one association per peer, QoS, security, the capability channel, fragmentation, circuits, addressing; then the entry points an embedder uses and the lifetimes it can rely on. Normative detail: [ADP](../contracts/ADP.md) (L1), [AMP-SESSION](../contracts/AMP-SESSION.md) (L2), [AMP-CHANNEL](../contracts/AMP-CHANNEL.md) (L3); why: [DECISIONS.md](DECISIONS.md).
 
 > The big picture (§ Names to § Non-goals, and § Related docs) is merged here with this file's layer map and product entry. It is the stack as first designed (2026-08-30); *Since then* / *Now* notes say where it has changed.
 
 **Status:** Foundation spec (2026-08-30)  
 **Owner:** Hongwei + agents  
-**Related:** [ADP.md](contracts/ADP.md) (L1), [AMP-SESSION.md](contracts/AMP-SESSION.md) (L2), [AMP-CHANNEL.md](contracts/AMP-CHANNEL.md) (L3), [DECISIONS.md](DECISIONS.md) (the transport's; an app's stay with the app)
+**Related:** [ADP.md](../contracts/ADP.md) (L1), [AMP-SESSION.md](../contracts/AMP-SESSION.md) (L2), [AMP-CHANNEL.md](../contracts/AMP-CHANNEL.md) (L3), [DECISIONS.md](DECISIONS.md) (the transport's; an app's stay with the app)
 
 ## Names
 
@@ -68,7 +68,7 @@ Libp2p shrinks to retained crypto/identity utilities; `Host::newStream` and stre
 
 Since v8 the headers a host may include are under `include/amp/` (supported and testing); the internal ones (the
 endpoint, the session, the mux, the link manager) are under `src/internal/amp/`, on Amp's own include path only
-([HOST_API § The headers](HOST_API.md#the-headers)).
+([HOST_API § The headers](../HOST_API.md#the-headers)).
 
 Dependencies: `pp-cpp-common` + `pp-cpp-crypto` only. No product L4.
 
@@ -154,7 +154,7 @@ Domain state (call roster, SQLite, jitter buffers) lives on L4 consumers — not
 
 **Dual-dial:** both sides may dial briefly; the link plane **elects** one Connected link (higher base58 PeerId’s outbound wins when both initiated; else keep already-Connected), then drops the loser **on Tick** (never `DropLink` the existing winner’s rival mid-`OnLinkEstablished` — UAF). Call-media OPEN glare stays on that single mux.
 
-**Ownership:** only the parent destroys a child (manager → link/mux → `ChannelSession` → callbacks signal only) — [A027](DECISIONS.md#a027--parent-only-destroy-l3l4-ownership-hierarchy), [AMP-CHANNEL § Ownership](contracts/AMP-CHANNEL.md#ownership-hierarchy-a027).
+**Ownership:** only the parent destroys a child (manager → link/mux → `ChannelSession` → callbacks signal only) — [A027](DECISIONS.md#a027--parent-only-destroy-l3l4-ownership-hierarchy), [AMP-CHANNEL § Ownership](../contracts/AMP-CHANNEL.md#ownership-hierarchy-a027).
 
 Media vs control separation uses **channels + QoS**, not separate UDP associations.
 
@@ -173,7 +173,7 @@ Port today’s `StreamIoPolicy` concepts (`CallMediaIoPolicy`, `ControlJsonIoPol
 ### Traffic classes (local, not on the wire)
 
 Beside its class on the wire, a channel has a **traffic class** on each side: how urgent that side's sends on it are
-(pp-specs [traffic-classes](https://github.com/people-post/pp-specs/tree/main/programs/traffic-classes); [HOST_API § Traffic classes](HOST_API.md#traffic-classes-v81)). The mux's
+(pp-specs [traffic-classes](https://github.com/people-post/pp-specs/tree/main/programs/traffic-classes); [HOST_API § Traffic classes](../HOST_API.md#traffic-classes-v81)). The mux's
 `SendScheduler` orders frames waiting for window space by it: tier 1 earliest deadline first, tier 2 by weight,
 tier 3 last, each stream within a work-conserving rate cap; a channel's own frames stay in order. Per-class counts
 are kept per runtime (`AmpRuntime::TrafficByClass`).
@@ -186,7 +186,7 @@ are kept per runtime (`AmpRuntime::TrafficByClass`).
   - `K_assoc` → ADP L1 HMAC only
   - `K_session` → L2 AEAD only (never reuse labels)
 - **AEAD AAD:** `session_epoch || channel_id || channel_seq || direction`
-  *Now* (wire v2): the clear packet header is the associated data and the nonce derives from the packet number; channel id and seq travel sealed ([AMP-SESSION § Sealing packets](contracts/AMP-SESSION.md#sealing-packets)).
+  *Now* (wire v2): the clear packet header is the associated data and the nonce derives from the packet number; channel id and seq travel sealed ([AMP-SESSION § Sealing packets](../contracts/AMP-SESSION.md#sealing-packets)).
 - L4 E2E (chat body, call-media AEAD) remains; L2 hides metadata (envelope JSON, Identify addrs, relay control).
 
 Transitional call Opus path (`CallMediaAdpPath`) used TCP-hello `K_assoc`; **delete when AMP call-media ships** ([A015](DECISIONS.md#a015--k_assoc-and-k_session-from-msh-transcript)).
@@ -205,7 +205,7 @@ Dynamic protocols use `OPEN` with `protocol_id` (the same `/pp/*/1.0.0` and othe
 
 **L1 ADP payload cap stays 1200 B.** Multi-datagram **L3 messages** for L4 frames up to app max ([A018](DECISIONS.md#a018--fragmentation-at-l3-not-l1)) — analogous to today’s `u64` length-prefixed stream frames, but message-native.
 
-*Now:* the limit is the datagram's, 1232 B, and each link fragments to its own frame budget (`ChannelMux::SetMaxFrameBytes`; [AMP-CHANNEL § Fragmentation (L3)](contracts/AMP-CHANNEL.md#fragmentation-l3)).
+*Now:* the limit is the datagram's, 1232 B, and each link fragments to its own frame budget (`ChannelMux::SetMaxFrameBytes`; [AMP-CHANNEL § Fragmentation (L3)](../contracts/AMP-CHANNEL.md#fragmentation-l3)).
 
 ## Circuit / media-relay (big-picture)
 
@@ -221,7 +221,7 @@ A ──Session──► R ──Session──► B
 - **Future:** nested A↔B Session so relay sees only L2 ciphertext (full [A019](DECISIONS.md#a019--circuit-relay--channel-tunnel) blind)
 - Target `protocol_id` in bridge JSON (replaces stream-bridge target protocol)
 
-*Now:* the nested A↔B Session is built ([A024](DECISIONS.md#a024--amp-call-media-over-circuit--nested-session), [AMP-CHANNEL § Nested Session carrier](contracts/AMP-CHANNEL.md#nested-session-carrier-a024)); the circuit and media-relay coordinators are a host's.
+*Now:* the nested A↔B Session is built ([A024](DECISIONS.md#a024--amp-call-media-over-circuit--nested-session), [AMP-CHANNEL § Nested Session carrier](../contracts/AMP-CHANNEL.md#nested-session-carrier-a024)); the circuit and media-relay coordinators are a host's.
 
 ## Addressing
 
@@ -231,12 +231,12 @@ A ──Session──► R ──Session──► B
 
 Listen: one UDP socket per host (`Endpoint` demuxes many associations). Dial: create association toward `(ip, port)`; MSH binds PeerId.
 
-*Now:* an address names its wire version, `/adp/2/`, and may name a host (`/dns4|dns6|dns/…`); the versionless `/adp/1.0.0/` is refused ([ADP § Addresses](contracts/ADP.md#addresses), § [Lifetimes](#lifetimes-product-code-can-rely-on)).
+*Now:* an address names its wire version, `/adp/2/`, and may name a host (`/dns4|dns6|dns/…`); the versionless `/adp/1.0.0/` is refused ([ADP § Addresses](../contracts/ADP.md#addresses), § [Lifetimes](#lifetimes-product-code-can-rely-on)).
 
 ## Product entry
 
 **`AmpRuntime`** is the sole product-facing composer (ADR_LINK_PLANE), made by `AmpStack::Create` and driven by an
-`AmpDriver` (or by hand). What a host is given, and which headers are supported or testing: [HOST_API](HOST_API.md).
+`AmpDriver` (or by hand). What a host is given, and which headers are supported or testing: [HOST_API](../HOST_API.md).
 Its entry points:
 
 - Dial / channel: `EnsureAssociation`, `OpenChannel`, `AwaitChannelOpen`, `BindChannel` (by key, or on a `LinkHandle`)
@@ -391,7 +391,7 @@ Its entry points:
 - **A full node answers like a TCP server.** A full link table evicts its longest-idle inbound
   link, else refuses the newcomer at once (`Err::TransportFailed`, "refused by the peer"); a full
   handshake backlog drops the hello silently and the dialer resends it on a doubling interval; a
-  failed dial backs off from 1 s, doubling to 30 s, jittered ([TUNING.md](TUNING.md)).
+  failed dial backs off from 1 s, doubling to 30 s, jittered ([TUNING.md](../ops/TUNING.md)).
 - **A key's candidates are tried in turn.** With another candidate still to try, one that has
   not answered within `dial_attempt_timeout` gives way to the next; one that answered is the peer,
   only slow, and keeps the whole `dial_timeout` (a distant node, a post-quantum handshake). A
@@ -408,7 +408,7 @@ Its entry points:
   `PeerLinkManager` has no resolver (`SetHostResolver`): there, a hostname candidate fails.
 
 Since v8 a host reaches no `PeerLinkManager`, `PeerLink`, mux or endpoint: `Links()`, `FindLink`, `WithLiveLink`,
-`GetEndpoint()` and `ChannelSession::Mux()` are gone, each with a supported replacement ([HOST_API § v8](HOST_API.md#v8-what-left-and-what-to-use-instead)).
+`GetEndpoint()` and `ChannelSession::Mux()` are gone, each with a supported replacement ([HOST_API § v8](../HOST_API.md#v8-what-left-and-what-to-use-instead)).
 Amp's white-box tests reach the internals through `RuntimeAccess` (internal).
 
 ## Threading — the driver
@@ -430,7 +430,7 @@ L3 channel objects are **pump/control affine** (same rule as former io-thread af
 ## Code layout (planned)
 
 *History:* the layout planned before the stack had a repo of its own (`src/lib/amp/L1/` … `L3/`, the link layer beside
-them; no libp2p below the link layer). This repo's: [README § Layout](../README.md#layout).
+them; no libp2p below the link layer). This repo's: [README § Layout](../../README.md#layout).
 
 ## Transition
 
@@ -453,16 +453,15 @@ No scattered `if (amp) … else (libp2p) …` in features — single `ChannelSes
 
 ## Ownership
 
-See [OWNERSHIP.md](OWNERSHIP.md). Keepalive: [KEEPALIVE.md](KEEPALIVE.md). Fault matrix: [FAULT_CASES.md](FAULT_CASES.md).
+See [OWNERSHIP.md](OWNERSHIP.md). Keepalive: [KEEPALIVE.md](KEEPALIVE.md). Fault matrix: [FAULT_CASES.md](../testing/FAULT_CASES.md).
 
 ## Related docs
 
 | Doc | What |
 |-----|------|
 | [DESIGN.md](DESIGN.md) | L1 detail |
-| [AMP-SESSION.md](contracts/AMP-SESSION.md) | L2 normative |
-| [AMP-CHANNEL.md](contracts/AMP-CHANNEL.md) | L3 normative |
+| [AMP-SESSION.md](../contracts/AMP-SESSION.md) | L2 normative |
+| [AMP-CHANNEL.md](../contracts/AMP-CHANNEL.md) | L3 normative |
 | [OWNERSHIP.md](OWNERSHIP.md) | What Amp owns, and what is the embedder's L4 |
 | [DECISIONS.md](DECISIONS.md) | Why the stack is as it is |
-| [testing/TEST_MATRIX.md](testing/TEST_MATRIX.md) | Test matrices: across layers (Tier B), and per layer from there |
-| [STATUS.md](STATUS.md) | What is left to do |
+| [testing/TEST_MATRIX.md](../testing/TEST_MATRIX.md) | Test matrices: across layers (Tier B), and per layer from there |
