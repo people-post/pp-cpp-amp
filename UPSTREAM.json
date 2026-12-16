@@ -1,0 +1,12 @@
+{
+  "googletest": {
+    "name": "GoogleTest",
+    "version": "1.14.0",
+    "tag": "v1.14.0",
+    "spdx": "BSD-3-Clause",
+    "shipped": false,
+    "fetched_in": "cmake/consumers/basic/CMakeLists.txt",
+    "source": "https://github.com/google/googletest",
+    "use": "the CI consumer check's own googletest"
+  }
+}
