@@ -10,7 +10,7 @@ cannot show. Run nightly on `main` (`.github/workflows/lab-nightly.yml`); soft-r
   `snapshot`, `quit`. It prints `ready` (peer_id, port) first. Options: `--port N`, `--warm-ms N` (the warm
   keepalive cadence; Amp's default otherwise), `--ipv6` (bind [::], dual-stack; 0.0.0.0 otherwise).
 - **The shared machinery**, which a host's lab can use too (it points `LAB_LIB` here): `netlab.py` (namespaces,
-  bridges, IPv4 and IPv6 addresses, NAT routers — cone and symmetric — and their rebinding, core routers, netem, MTU
+  bridges, IPv4 and IPv6 addresses, NAT routers — cone and symmetric — and their rebinding, a router's port mapping (miniupnpd: UPnP-IGD, NAT-PMP, PCP), core routers, netem, MTU
   and ICMP black holes, conntrack, ping, the runner with `--repeat`), `labnode.py` (drives a node), `Dockerfile` and
   `run.sh` (one privileged container), `nightly_issues.py` (an issue per failing scenario, closed when it passes
   again).
