@@ -34,6 +34,7 @@ class Topology:
         self.routers = []
         self.bridges = []
         self.host_veths = []
+        self.daemons = []  # processes inside a namespace (a router's miniupnpd): stopped on close
 
     def bridge(self, name):
         sh(f"ip link add {name} type bridge && ip link set {name} up")
@@ -86,6 +87,59 @@ class Topology:
             "}\n"
         )
         subprocess.run(["ip", "netns", "exec", name, "nft", "-f", "-"], input=rules, text=True, check=True)
+
+    def mapping(self, router, out, upnp=True, pcp=True):
+        """Router mapping on `router` (made by `router`): miniupnpd answering its LAN with UPnP-IGD (v2, its IPv6
+        firewall control included) and, with `pcp`, PCP and NAT-PMP (miniupnpd serves both on 5351; it cannot serve
+        one without the other). It maps any LAN host's ports 1024 and up, and answers even when the router's own WAN
+        address is private (a router behind another NAT, or behind a carrier NAT in 100.64.0.0/10): what that router
+        hands out is a mapping nobody outside can reach, as a real one's would be. Its log is `out`/<router>-miniupnpd.log."""
+        rules = (
+            "table inet filter {\n"
+            "  chain forward {\n"
+            "    type filter hook forward priority 0; policy accept;\n"
+            "    jump miniupnpd\n"
+            "  }\n"
+            "  chain miniupnpd {\n  }\n"
+            "  chain prerouting {\n"
+            "    type nat hook prerouting priority -100; policy accept;\n"
+            "    jump prerouting_miniupnpd\n"
+            "  }\n"
+            "  chain prerouting_miniupnpd {\n  }\n"
+            # Before the router's masquerade (100): a mapped port leaves with its mapped port.
+            "  chain postrouting {\n"
+            "    type nat hook postrouting priority 99; policy accept;\n"
+            "    jump postrouting_miniupnpd\n"
+            "  }\n"
+            "  chain postrouting_miniupnpd {\n  }\n"
+            "}\n"
+        )
+        subprocess.run(["ip", "netns", "exec", router, "nft", "-f", "-"], input=rules, text=True, check=True)
+        conf = os.path.join("/tmp", f"{router}-miniupnpd.conf")
+        with open(conf, "w") as f:
+            f.write(
+                "ext_ifname=wan\n"
+                "listening_ip=lan\n"
+                "port=0\n"
+                f"enable_upnp={'yes' if upnp else 'no'}\n"
+                f"enable_pcp_pmp={'yes' if pcp else 'no'}\n"
+                "ext_allow_private_ipv4=yes\n"
+                "secure_mode=yes\n"
+                "system_uptime=yes\n"
+                f"lease_file=/tmp/{router}-miniupnpd.leases\n"
+                "uuid=6d5c0b6e-3c6e-4d0c-9a51-0c2f6a7b1e01\n"
+                "allow 1024-65535 0.0.0.0/0 1024-65535\n"
+                "deny 0-65535 0.0.0.0/0 0-65535\n"
+            )
+        log = open(os.path.join(out, f"{router}-miniupnpd.log"), "w")
+        self.daemons.append(
+            subprocess.Popen(
+                ["ip", "netns", "exec", router, "miniupnpd", "-d", "-f", conf, "-P", f"/tmp/{router}-miniupnpd.pid"],
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
+        )
+        time.sleep(0.5)  # listening before the first request
 
     def core(self, name, links, routes):
         """A core router: `links` are (bridge, cidr) it sits on, `routes` (prefix, via) it adds."""
@@ -168,6 +222,12 @@ class Topology:
         subprocess.run(["ip", "netns", "exec", router, "conntrack", "-F"], stderr=subprocess.DEVNULL, check=True)
 
     def close(self):
+        for daemon in self.daemons:
+            daemon.terminate()  # miniupnpd removes its mappings and leases on the way out
+            try:
+                daemon.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                daemon.kill()
         for ns in reversed(self.namespaces):
             subprocess.run(["ip", "netns", "del", ns], stderr=subprocess.DEVNULL)
         for veth in self.host_veths:
