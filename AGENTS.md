@@ -19,6 +19,9 @@ All pinned in `cmake/PpPins.cmake`:
 
 Nothing else. A new dependency is a design decision, not a build change.
 
+No third-party code ships from here; `THIRD_PARTY_NOTICES.md` and `UPSTREAM.json` say so and list the test-only
+googletest (pp-specs cpp-source-layout CS023).
+
 ## Docs
 
 - [README.md](README.md): the layout, the docs table, the targets, "Versions".
