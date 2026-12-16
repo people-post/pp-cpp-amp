@@ -20,7 +20,8 @@ All pinned in `cmake/PpPins.cmake`:
 Nothing else. A new dependency is a design decision, not a build change.
 
 No third-party code ships from here; `THIRD_PARTY_NOTICES.md` and `UPSTREAM.json` say so and list the test-only
-googletest (pp-specs cpp-source-layout CS023).
+googletest (pp-specs cpp-source-layout CS023). `scripts/check_third_party_notices.py` (pp-cpp-common's, copied
+unchanged) keeps them true.
 
 ## Docs
 
