@@ -31,22 +31,21 @@ commit of its feature PR (`chore: vX.Y.Z`), not in a chore PR of its own as befo
 
 | Doc | What |
 |-----|------|
-| [docs/STACK.md](docs/STACK.md) | **Start here.** The big picture and layer map: layers, objects, failure propagation, QoS, security, channel 0, circuits, addressing; the product entry (`AmpRuntime`) and the lifetimes product code can rely on |
+| [docs/architecture/STACK.md](docs/architecture/STACK.md) | **Start here.** The big picture and layer map: layers, objects, failure propagation, QoS, security, channel 0, circuits, addressing; the product entry (`AmpRuntime`) and the lifetimes product code can rely on |
 | [docs/contracts/ADP.md](docs/contracts/ADP.md) | L1 wire (normative): packets, version negotiation, addresses |
 | [docs/contracts/AMP-SESSION.md](docs/contracts/AMP-SESSION.md) | L2 session (normative): MSH handshake, keys, sealing packets, rekey |
 | [docs/contracts/AMP-CHANNEL.md](docs/contracts/AMP-CHANNEL.md) | L3 channels (normative): frames, lifecycle, channel 0, fragmentation, policies, the nested Session carrier, ownership |
-| [docs/DESIGN.md](docs/DESIGN.md) | L1 design: threat model, API, I/O (and the retired wire v1) |
-| [docs/DECISIONS.md](docs/DECISIONS.md) | Why: the stack's decisions (A001–A029, the transport's; ids unchanged since they moved here) |
+| [docs/architecture/DESIGN.md](docs/architecture/DESIGN.md) | L1 design: threat model, API, I/O (and the retired wire v1) |
+| [docs/architecture/DECISIONS.md](docs/architecture/DECISIONS.md) | Why: the stack's decisions (A001–A029, the transport's; ids unchanged since they moved here) |
 | [docs/testing/](docs/testing/TEST_MATRIX.md) | Test matrices: [Tier B](docs/testing/TEST_MATRIX.md) across layers; Tier A per layer, [L1](docs/testing/L1_TEST_MATRIX.md), [L2](docs/testing/L2_TEST_MATRIX.md), [L3](docs/testing/L3_TEST_MATRIX.md), [link](docs/testing/LINK_TEST_MATRIX.md) |
-| [docs/FAULT_CASES.md](docs/FAULT_CASES.md) | Fault / bad-network correctness matrix (N1–N16) |
-| [docs/PERF_CASES.md](docs/PERF_CASES.md) | Performance case matrix and scaffold (`pp_amp_perf`) |
-| [docs/STATUS.md](docs/STATUS.md) | What is left to do |
-| [docs/OWNERSHIP.md](docs/OWNERSHIP.md) | Ownership boundary: what Amp shares, what is the product's L4 |
+| [docs/testing/FAULT_CASES.md](docs/testing/FAULT_CASES.md) | Fault / bad-network correctness matrix (N1–N16) |
+| [docs/testing/PERF_CASES.md](docs/testing/PERF_CASES.md) | Performance case matrix and scaffold (`pp_amp_perf`) |
+| [docs/architecture/OWNERSHIP.md](docs/architecture/OWNERSHIP.md) | Ownership boundary: what Amp shares, what is the product's L4 |
 | [docs/HOST_API.md](docs/HOST_API.md) | **The host API:** what a host is given (a node, one driver, a dial, a channel, a snapshot, budgets), which headers are supported or testing (the internal ones are private since v8), and what replaced each escape — v8's migration table |
-| [docs/ADR_LINK_PLANE.md](docs/ADR_LINK_PLANE.md) | Link plane ADR |
-| [docs/ADR_STREAM_TRANSPORT.md](docs/ADR_STREAM_TRANSPORT.md) | Stream transport for networks without UDP (TCP / TLS / WebSocket, Bluetooth; proposed, not built) |
-| [docs/KEEPALIVE.md](docs/KEEPALIVE.md) | NAT / association keepalive |
-| [docs/TUNING.md](docs/TUNING.md) | Tunable transport policy (`PeerLinkConfig::adp` / `::mux` / `::budgets`) |
+| [docs/architecture/ADR_LINK_PLANE.md](docs/architecture/ADR_LINK_PLANE.md) | Link plane ADR |
+| [projects/stream-transport/DESIGN.md](projects/stream-transport/DESIGN.md) | Stream transport for networks without UDP (TCP / TLS / WebSocket, Bluetooth; proposed, not built) |
+| [docs/architecture/KEEPALIVE.md](docs/architecture/KEEPALIVE.md) | NAT / association keepalive |
+| [docs/ops/TUNING.md](docs/ops/TUNING.md) | Tunable transport policy (`PeerLinkConfig::adp` / `::mux` / `::budgets`) |
 
 The stack's design history, contracts and test matrices live here, with the code they describe.
 
@@ -75,9 +74,9 @@ against local checkouts. Building inside another project, and the pins: [docs/BU
 
 About 520 tests across the ctest targets (`pp_amp_l1_test` … `pp_amp_integration_test`, `pp_amp_perf`, and `amp_supported_headers_stand_alone`, which checks the two header roots). Unit tests are co-located per layer; integration tests live under `tests/integration/`. White-box tests of internal classes take `src/internal` on their include path; anything a host does, they do through the supported surface.
 
-Performance harness (A–F matrix + C5/D3/E4/OsUdpAmp): `pp_amp_perf` under `tests/perf/` — see [docs/PERF_CASES.md](docs/PERF_CASES.md).
+Performance harness (A–F matrix + C5/D3/E4/OsUdpAmp): `pp_amp_perf` under `tests/perf/` — see [docs/testing/PERF_CASES.md](docs/testing/PERF_CASES.md).
 
-Bad-network / adversarial correctness IDs: [docs/FAULT_CASES.md](docs/FAULT_CASES.md).
+Bad-network / adversarial correctness IDs: [docs/testing/FAULT_CASES.md](docs/testing/FAULT_CASES.md).
 
 ## Formatting
 

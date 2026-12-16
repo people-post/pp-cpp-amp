@@ -1,7 +1,7 @@
 # ADP L1 functional test matrix
 
 **Tier:** A (pure L1 on `MemoryDatagramIo` + `VirtualClock`; OsUdp smoke in harden suite)  
-**Contract:** [docs/contracts/ADP.md](../contracts/ADP.md) · **Design:** [DESIGN.md](../DESIGN.md)  
+**Contract:** [docs/contracts/ADP.md](../contracts/ADP.md) · **Design:** [DESIGN.md](../architecture/DESIGN.md)  
 **Suite:** `pp_amp_l1_test` (`src/L1/tests/`)
 
 Cross-layer L1 checks live in [TEST_MATRIX.md](TEST_MATRIX.md) (`A-INT-02`, `A-INT-05`, `A-INT-06`; `A-INT-10` deferred).

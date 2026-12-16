@@ -1,7 +1,7 @@
 # AMP integration test matrix (Track A)
 
 **Tier:** B (local integration on `MemoryDatagramIo`)  
-**Stack:** [STACK.md](../STACK.md) · [AMP-SESSION.md](../contracts/AMP-SESSION.md) · [AMP-CHANNEL.md](../contracts/AMP-CHANNEL.md)  
+**Stack:** [STACK.md](../architecture/STACK.md) · [AMP-SESSION.md](../contracts/AMP-SESSION.md) · [AMP-CHANNEL.md](../contracts/AMP-CHANNEL.md)  
 **Suite:** `pp_amp_integration_test` (`tests/integration/amp_integration_test.cpp`)
 
 Rekey receive path uses a **grace window ≤ 1 s** for the previous epoch ([AMP-SESSION.md § Rekey](../contracts/AMP-SESSION.md)).

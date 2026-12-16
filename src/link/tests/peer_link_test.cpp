@@ -3682,7 +3682,7 @@ TEST(PeerLinkConfigTest, RejectsCombinationsThatCannotWork) {
   }));
 }
 
-// v8: a node's budgets are on by default, at a desktop's preset (docs/TUNING.md); Off() is v7.x's.
+// v8: a node's budgets are on by default, at a desktop's preset (docs/ops/TUNING.md); Off() is v7.x's.
 TEST(PeerLinkConfigTest, TheBudgetsAreOnByDefault) {
   const PeerLinkBudgets budgets;
   EXPECT_EQ(budgets.pre_session.per_source, 64u);

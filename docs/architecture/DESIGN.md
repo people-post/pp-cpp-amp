@@ -1,6 +1,6 @@
 # ADP — design (L1 wire)
 
-**Scope:** L1 only. Full stack: [STACK.md](STACK.md). L2/L3 contracts: [AMP-SESSION.md](contracts/AMP-SESSION.md), [AMP-CHANNEL.md](contracts/AMP-CHANNEL.md).
+**Scope:** L1 only. Full stack: [STACK.md](STACK.md). L2/L3 contracts: [AMP-SESSION.md](../contracts/AMP-SESSION.md), [AMP-CHANNEL.md](../contracts/AMP-CHANNEL.md).
 
 **Related ADRs:** [DECISIONS.md](DECISIONS.md).
 
@@ -27,7 +27,7 @@ L2 opaque payload (Noise / AEAD / RPC / Opus)
 
 ## Wire v1 (little-endian)
 
-*History: superseded by wire v2 (pp-cpp-amp v4.0.0, [A029](DECISIONS.md#a029--a-smaller-packet-one-sealed-header-derived-nonces-no-second-tag)); the wire now is [ADP.md](contracts/ADP.md).*
+*History: superseded by wire v2 (pp-cpp-amp v4.0.0, [A029](DECISIONS.md#a029--a-smaller-packet-one-sealed-header-derived-nonces-no-second-tag)); the wire now is [ADP.md](../contracts/ADP.md).*
 
 | Field | Size | Notes |
 |-------|------|-------|

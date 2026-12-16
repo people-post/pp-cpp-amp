@@ -2,8 +2,8 @@
 
 **Status:** v8.0.0 — the supported surface alone (a hard cut, no additive v7.8 release). The surface itself is v7.1.0's,
 with step 3e's additions (v7.2.0) and those since; the design was proposed in #63, not merged. Builds on
-[ADR_LINK_PLANE](ADR_LINK_PLANE.md) (`AmpRuntime` is the product entry) and
-[STACK § Product entry](STACK.md#product-entry).
+[ADR_LINK_PLANE](architecture/ADR_LINK_PLANE.md) (`AmpRuntime` is the product entry) and
+[STACK § Product entry](architecture/STACK.md#product-entry).
 
 **Versions:** v7.1 the supported surface; v7.2 step 3e's verbs, the driver, the port; v7.3 the runtime named
 `AmpRuntime`; v7.4 the socket check; v7.5 a port's open goes direct over relayed; v7.6 the guest view; v7.7 a policy
@@ -99,7 +99,7 @@ call probe, and their tests; each moves when it takes v8.
   `LinkErr` (then `PeerLinkManager::Err`) gained no value: a host switches on it exhaustively, so a new one would
   break its build on a minor. The new results have enums of their own. A layer category on `pp::CodedFailure` (so a wrapped error's layer
   is not only in its bracketed text) needs a pp-cpp-common change and is left for later.
-- **3d, the budgets:** `PeerLinkConfig::budgets` (`PeerLinkBudgets`, [TUNING](TUNING.md#budgets-peerlinkconfigbudgets)).
+- **3d, the budgets:** `PeerLinkConfig::budgets` (`PeerLinkBudgets`, [TUNING](ops/TUNING.md#budgets-peerlinkconfigbudgets)).
   Off by default in v7.x (every limit 0), when a host's role presets (phone, desktop, serving node)
   turned them on; **on by default since v8**, at the desktop preset (§ v8: two behaviour changes). No wire change: an
   old peer reads each refusal as one it already knew.
@@ -468,12 +468,12 @@ A Connected link that sends data and hears nothing back for `PeerLinkConfig::una
 something authenticated arrives: a vanished peer is let go in ~17 s, not after a hot link's 50 s, and a sender whose own
 network is gone for less than the window rides through. Hosts see it as a link drop like any other; nothing to call. A
 peer that only receives answers the probe. Tune the window alike for every role (an end that let go discards the other's
-packets without a word); `probe_unanswered_sends` (on) turns it off (docs/KEEPALIVE.md, DECISIONS A032).
+packets without a word); `probe_unanswered_sends` (on) turns it off (docs/architecture/KEEPALIVE.md, DECISIONS A032).
 
 ## A channel's keepalive tier, changed alone (v9.4)
 
 **`ChannelSession::SetKeepaliveTier(tier)`** raises or lowers the tier a channel holds its link at
-(`ChannelPolicy::keepalive`, docs/KEEPALIVE.md) while it lasts, and nothing else of its policy: unlike `SetPolicy`,
+(`ChannelPolicy::keepalive`, docs/architecture/KEEPALIVE.md) while it lasts, and nothing else of its policy: unlike `SetPolicy`,
 a message part-way through reassembly is kept. For a request kept waiting for its answer longer than a cold link's
 liveness window (5 s): the request holds its link up while it waits and lets it go once answered, without a host mark
 (`MarkWarm` / `ClearWarm`) that would undo another feature's. The link's next walk sends the keepalives, or the stop
@@ -493,7 +493,7 @@ the app in the background), is the host's.
 
 ## Carriers per tier (v9.2)
 
-Phase 4's circuit step (pp-specs traffic-classes TC008; [A031](DECISIONS.md#a031--carriers-per-tier-on-a-nested-link-joined-with-a-sealed-join-lanes-hand-over-as-frames-arrive)):
+Phase 4's circuit step (pp-specs traffic-classes TC008; [A031](architecture/DECISIONS.md#a031--carriers-per-tier-on-a-nested-link-joined-with-a-sealed-join-lanes-hand-over-as-frames-arrive)):
 a nested link can ride a carrier per tier, so the hop forwards a relayed call's control and audio first and a relayed
 file last.
 
@@ -532,7 +532,7 @@ direct. To open on the relayed link itself, open on its `LinkHandle`. (Tests: `P
 LinkIsRelayedTakesTheDirectLinkToo`, `…AnOpenByAKeyWhoseLinkIsRelayedTakesADirectLinkToTheSamePeer`.)
 
 **Budgets on by default.** `PeerLinkConfig::budgets` defaults to a desktop's preset (the defaults:
-[TUNING](TUNING.md#budgets-peerlinkconfigbudgets)): a source's pre-session datagrams 64 a second (counting 4096 sources
+[TUNING](ops/TUNING.md#budgets-peerlinkconfigbudgets)): a source's pre-session datagrams 64 a second (counting 4096 sources
 a window), an association's plain datagrams before it has keys 256, a peer's channel opens 64 a second, a peer's rekeys
 at most every 10 s. A host overrides them by its role (a phone, a serving node); `PeerLinkBudgets::Off()` is
 v7.x's all-off. No wire change: an old peer reads each refusal as one it already knew. (Tests:

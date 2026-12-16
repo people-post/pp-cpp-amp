@@ -1,7 +1,7 @@
 # AMP L3 (channel mux) functional test matrix
 
 **Tier:** A (in-memory MSH link via `amp_test_link.h`; no `PeerLinkManager`)  
-**Contract:** [docs/contracts/AMP-CHANNEL.md](../contracts/AMP-CHANNEL.md) · **Design:** [STACK.md](../STACK.md)  
+**Contract:** [docs/contracts/AMP-CHANNEL.md](../contracts/AMP-CHANNEL.md) · **Design:** [STACK.md](../architecture/STACK.md)  
 **Suite:** `pp_amp_l3_test` (`src/L3/tests/`)
 
 Cross-layer FRAG / RESET checks live in [TEST_MATRIX.md](TEST_MATRIX.md) (Tier B).

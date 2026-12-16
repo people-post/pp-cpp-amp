@@ -135,7 +135,7 @@ public:
   /**
    * Amp-clock ms of the first data packet sent since the last authenticated RX; 0 when nothing sent since is
    * unanswered. A link that sends and hears nothing back for PeerLinkConfig::unanswered_send_window is probed
-   * (docs/KEEPALIVE.md).
+   * (docs/architecture/KEEPALIVE.md).
    */
   int64_t UnansweredSinceMs() const { return unanswered_since_ms_; }
   /** Authenticated packets received so far: "heard since" by count, not by a clock's millisecond. */

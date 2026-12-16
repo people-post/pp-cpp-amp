@@ -1,7 +1,7 @@
 # AMP Session — L2 normative contract
 
 **Status:** Foundation spec (2026-08-30). Normative for amp L2 (`include/amp/L2/`, `src/L2/`).
-**Stack:** [STACK.md](../STACK.md) · L1 [ADP.md](ADP.md) · L3 [AMP-CHANNEL.md](AMP-CHANNEL.md)  
+**Stack:** [STACK.md](../architecture/STACK.md) · L1 [ADP.md](ADP.md) · L3 [AMP-CHANNEL.md](AMP-CHANNEL.md)  
 **Version axes:** `msh_version`, `session_epoch`
 
 ## Role
@@ -91,7 +91,7 @@ On **rekey**, increment `session_epoch` and derive new **directional** keys (`k_
 
 ## Sealing packets
 
-The session seals and opens its link's packets ([A029](../DECISIONS.md#a029--a-smaller-packet-one-sealed-header-derived-nonces-no-second-tag) H1). L1 (and a carrier-backed link, for its inner packets) hands it the packet's clear header, packet space and number:
+The session seals and opens its link's packets ([A029](../architecture/DECISIONS.md#a029--a-smaller-packet-one-sealed-header-derived-nonces-no-second-tag) H1). L1 (and a carrier-backed link, for its inner packets) hands it the packet's clear header, packet space and number:
 
 ```text
 nonce (24 B) = direction (u8) || packet space (u8) || session_epoch (u32 LE) || packet number (u32 LE) || 14 zero bytes
@@ -138,7 +138,7 @@ L1 `SetPeerEndpoint` does **not** reset Session. Session keys and `session_epoch
 
 Endpoint should drop obviously invalid pre-session garbage before expensive ML-KEM work. Per-source-IP and per-assoc counters — implementation detail; required for production UDP.
 
-Built as `PeerLinkConfig::budgets.pre_session` (pp-cpp-amp v7.1; off by default until v8, see [TUNING](../TUNING.md#budgets-peerlinkconfigbudgets)): datagrams naming no association are counted per source (an IPv4 address, an IPv6 /64) per window, before the HMAC; an association's plain datagrams before keys are counted per association. Over either, dropped unread.
+Built as `PeerLinkConfig::budgets.pre_session` (pp-cpp-amp v7.1; off by default until v8, see [TUNING](../ops/TUNING.md#budgets-peerlinkconfigbudgets)): datagrams naming no association are counted per source (an IPv4 address, an IPv6 /64) per window, before the HMAC; an association's plain datagrams before keys are counted per association. Over either, dropped unread.
 
 ## Session vs Association lifecycle
 
@@ -161,4 +161,4 @@ Built as `PeerLinkConfig::budgets.pre_session` (pp-cpp-amp v7.1; off by default 
 
 ## Related ADRs
 
-[A013](../DECISIONS.md#a013--l2-full-session-only) · [A015](../DECISIONS.md#a015--k_assoc-and-k_session-from-msh-transcript)
+[A013](../architecture/DECISIONS.md#a013--l2-full-session-only) · [A015](../architecture/DECISIONS.md#a015--k_assoc-and-k_session-from-msh-transcript)

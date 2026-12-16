@@ -49,5 +49,5 @@ Lower peers must not embed higher concepts:
 
 ## Related
 
-- This repo: [contracts/AMP-CHANNEL.md](contracts/AMP-CHANNEL.md) (L3)
+- This repo: [contracts/AMP-CHANNEL.md](../contracts/AMP-CHANNEL.md) (L3)
 - Link plane: [ADR_LINK_PLANE.md](ADR_LINK_PLANE.md)

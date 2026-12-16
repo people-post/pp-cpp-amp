@@ -184,7 +184,7 @@ TEST_F(AdpConnTest, BestEffortNoRtxOnDrop) {
   EXPECT_EQ(p.ep_b->Find(Aid()), nullptr);
 }
 
-// docs/KEEPALIVE.md: keepalive announces the sender's cadence, requests an echo, and widens the
+// docs/architecture/KEEPALIVE.md: keepalive announces the sender's cadence, requests an echo, and widens the
 // liveness window on both ends to max(kAliveTimeoutMs, 5/2 × cadence).
 TEST_F(AdpConnTest, KeepaliveAnnouncesCadenceAndEchoes) {
   auto p = MakePair();

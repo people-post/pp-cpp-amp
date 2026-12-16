@@ -1,7 +1,7 @@
 # AMP link layer functional test matrix
 
 **Tier:** A (link unit tests on `MemoryDatagramIo`; no Tier B adversarial matrix)  
-**Contract:** [STACK.md](../STACK.md) · **Design:** [DECISIONS.md](../DECISIONS.md) (A025, A026)  
+**Contract:** [STACK.md](../architecture/STACK.md) · **Design:** [DECISIONS.md](../architecture/DECISIONS.md) (A025, A026)  
 **Suite:** `pp_amp_link_test` (`src/link/tests/`)
 
 Tier B cross-layer integration: [TEST_MATRIX.md](TEST_MATRIX.md) → `pp_amp_integration_test`.

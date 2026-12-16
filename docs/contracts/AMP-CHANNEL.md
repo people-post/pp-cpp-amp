@@ -3,7 +3,7 @@
 > The protocols that run on channels (the protocol-id map, the call-media bundle, the circuit tunnel's requests) are a host's, not this contract's (§ Protocols on channels).
 
 **Status:** Foundation spec (2026-08-30). Normative for amp L3 (`include/amp/L3/`, `src/L3/`).
-**Stack:** [STACK.md](../STACK.md) · L2 [AMP-SESSION.md](AMP-SESSION.md) · L1 [ADP.md](ADP.md)  
+**Stack:** [STACK.md](../architecture/STACK.md) · L2 [AMP-SESSION.md](AMP-SESSION.md) · L1 [ADP.md](ADP.md)  
 **Version axes:** the ADP wire version (a packet's first byte), per-channel `protocol_id`
 
 ## Role
@@ -11,7 +11,7 @@
 L3 **AMP Channel** replaces Yamux + app `StreamFrameIo` framing:
 
 - Multiplex logical conversations on one **Session**
-- Map channel class → ADP QoS ([STACK.md § QoS](../STACK.md#qos-mapping-fixed-at-channel-open))
+- Map channel class → ADP QoS ([STACK.md § QoS](../architecture/STACK.md#qos-mapping-fixed-at-channel-open))
 - Fragment/reassemble large L4 messages (up to app max, e.g. 256 KiB)
 - Port `StreamIoPolicy` semantics (drop oldest, read_once, timeouts)
 
@@ -21,7 +21,7 @@ L2 AEAD wraps **L3 frame bytes**. L4 payloads inside L3 DATA frames are unchange
 
 | Id | Reserved use |
 |----|----------------|
-| **0** | Capability / identify plane ([A016](../DECISIONS.md#a016--channel-0--capability--identify-plane)) |
+| **0** | Capability / identify plane ([A016](../architecture/DECISIONS.md#a016--channel-0--capability--identify-plane)) |
 | **1 … 0xFFFF_FFFE** | Dynamic; allocated by opener |
 | **0xFFFF_FFFF** | Illegal |
 
@@ -47,7 +47,7 @@ All multi-byte integers **little-endian** unless noted.
 
 ### Common header
 
-9 B, sealed inside the packet (wire v2, [A029](../DECISIONS.md#a029--a-smaller-packet-one-sealed-header-derived-nonces-no-second-tag) H1): a path observer sees neither channel nor seq. The packet's first byte carries the wire version; the frame has none.
+9 B, sealed inside the packet (wire v2, [A029](../architecture/DECISIONS.md#a029--a-smaller-packet-one-sealed-header-derived-nonces-no-second-tag) H1): a path observer sees neither channel nor seq. The packet's first byte carries the wire version; the frame has none.
 
 | Field | Size | Notes |
 |-------|------|-------|
@@ -109,13 +109,13 @@ before v9 (in order across the link) is a case of the rule above.
 
 ### Failure propagation
 
-Matches [STACK.md § Failure propagation](../STACK.md#failure-propagation).
+Matches [STACK.md § Failure propagation](../architecture/STACK.md#failure-propagation).
 
 ## Channel 0 — capability plane
 
 Opened immediately after Session `Established`.
 
-**Dialer (outbound link) opens channel 0** and sends a capability payload; **responder OpenAcks and replies** with its own payload on the same channel ([A016](../DECISIONS.md#a016--channel-0--capability--identify-plane)). Wired from `PeerLinkManager::OnLinkEstablished`.
+**Dialer (outbound link) opens channel 0** and sends a capability payload; **responder OpenAcks and replies** with its own payload on the same channel ([A016](../architecture/DECISIONS.md#a016--channel-0--capability--identify-plane)). Wired from `PeerLinkManager::OnLinkEstablished`.
 
 **Payload (Transactional / Control DATA)**, leading byte `4` (`2` is session control, `5` a receiver report, below; `1`, the payload before it said what the node runs, and `3`, that alone, are retired and refused):
 
@@ -176,7 +176,7 @@ Max reassembled size defaults match today’s stream caps:
 
 ## Channel policies (port StreamIoPolicy)
 
-Core factories: pp-cpp-amp `amp/L3/ChannelPolicy.h` (Amp owns Bulk class + size). A host's L4 factories wrap them (product-only extras + `read_once` / timeouts). See [OWNERSHIP](../OWNERSHIP.md).
+Core factories: pp-cpp-amp `amp/L3/ChannelPolicy.h` (Amp owns Bulk class + size). A host's L4 factories wrap them (product-only extras + `read_once` / timeouts). See [OWNERSHIP](../architecture/OWNERSHIP.md).
 
 | Factory | Class | `read_once` | Read timeout | Home |
 |---------|-------|-------------|--------------|------|
@@ -216,15 +216,15 @@ an in-flight request, a placeholder) must be released there or by a deadline. Si
 v2.16.0 a closed session also drops its handlers, so a handler may hold the session (and
 since v2.16.1 it forgets its mux, so it may outlive its link); and dial
 keys registered for one job are dropped with `UnregisterEndpoint` when it ends
-([pp-cpp-amp STACK § Lifetimes](../STACK.md)).
+([pp-cpp-amp STACK § Lifetimes](../architecture/STACK.md)).
 The closed callback can run while the component's own lock is held (a write that fails inside
 `Send`): post the release to the io strand rather than locking inline.
 
 ## Protocols on channels
 
-What runs on a channel is the embedder's, not this library's ([OWNERSHIP](../OWNERSHIP.md)), and its docs keep it: the map of `protocol_id`s to their L4 shapes, an app's call-media bundle with its path migration, failover and end of a call, a host's circuit tunnel requests, the kinds of conversation and the gate for a new `protocol_id`.
+What runs on a channel is the embedder's, not this library's ([OWNERSHIP](../architecture/OWNERSHIP.md)), and its docs keep it: the map of `protocol_id`s to their L4 shapes, an app's call-media bundle with its path migration, failover and end of a call, a host's circuit tunnel requests, the kinds of conversation and the gate for a new `protocol_id`.
 
-## Nested Session carrier ([A024](../DECISIONS.md#a024--amp-call-media-over-circuit--nested-session))
+## Nested Session carrier ([A024](../architecture/DECISIONS.md#a024--amp-call-media-over-circuit--nested-session))
 
 For Amp **call-media** over circuit, the bridged channel is **not** the product L4 pipe. Outer `target_protocol` is Amp `kAmpCircuitCarrierProtocolId` (`/pp-amp/circuit-carrier/1.0.0`). After splice:
 
@@ -253,7 +253,7 @@ A media-relay hop reachable only through a circuit is reached the same way: a ne
 | **PeerLinkManager** | peer link — replaces dial + warm in `PeerSessionManager` |
 | **Domain session** | LiveCall, thread store, relay participant |
 
-## Ownership hierarchy ([A027](../DECISIONS.md#a027--parent-only-destroy-l3l4-ownership-hierarchy))
+## Ownership hierarchy ([A027](../architecture/DECISIONS.md#a027--parent-only-destroy-l3l4-ownership-hierarchy))
 
 Amp's case of the **parent-only destroy** rule. Only the **parent** may destroy a child. Children may **request** close; they must not drop the durable owner mid-dispatch.
 
@@ -273,7 +273,7 @@ PeerLinkManager                 // owns PeerLink by key; elects/drops links (A02
 | **Parent unbinds** | `ReleaseHandlers` / `SetDataHandler({})` is a parent step after close. `~ChannelSession` unbind is a safety net only. |
 | **No use-after-erase** | Copy fields out, then `erase(id)` — never touch the erased object (`AdoptClientChannel` pattern). |
 | **Callbacks non-owning** | Bind captures `weak_ptr` (or parent id + lookup), not a strong cycle into the L4 parent. |
-| **PeerLink parent-only** | Manager drops loser links ([A026](../DECISIONS.md#a026--one-session-per-peerid-under-dual-dial-mesh-election)). L4 must not keep a long-lived raw `PeerLink*`; resolve via `peer_key`. |
+| **PeerLink parent-only** | Manager drops loser links ([A026](../architecture/DECISIONS.md#a026--one-session-per-peerid-under-dual-dial-mesh-election)). L4 must not keep a long-lived raw `PeerLink*`; resolve via `peer_key`. |
 
 **Mux:** copy handlers before invoke so parent unbind mid-callback does not destroy the running `std::function`. Mux never owns `ChannelSession`.
 
@@ -297,4 +297,4 @@ PeerLinkManager                 // owns PeerLink by key; elects/drops links (A02
 
 ## Related ADRs
 
-[A014](../DECISIONS.md#a014--one-association-per-peer-pair) · [A016](../DECISIONS.md#a016--channel-0--capability--identify-plane) · [A018](../DECISIONS.md#a018--fragmentation-at-l3-not-l1) · [A019](../DECISIONS.md#a019--circuit-relay--channel-tunnel) · [A026](../DECISIONS.md#a026--one-session-per-peerid-under-dual-dial-mesh-election) · [A027](../DECISIONS.md#a027--parent-only-destroy-l3l4-ownership-hierarchy)
+[A014](../architecture/DECISIONS.md#a014--one-association-per-peer-pair) · [A016](../architecture/DECISIONS.md#a016--channel-0--capability--identify-plane) · [A018](../architecture/DECISIONS.md#a018--fragmentation-at-l3-not-l1) · [A019](../architecture/DECISIONS.md#a019--circuit-relay--channel-tunnel) · [A026](../architecture/DECISIONS.md#a026--one-session-per-peerid-under-dual-dial-mesh-election) · [A027](../architecture/DECISIONS.md#a027--parent-only-destroy-l3l4-ownership-hierarchy)

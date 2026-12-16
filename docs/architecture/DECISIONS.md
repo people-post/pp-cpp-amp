@@ -1,6 +1,6 @@
 # Decisions — ADP / AMP
 
-The transport's own decisions, in id order: how the wire, the session, the channels and the link work, and why. Paths and targets in them (`src/lib/amp/…`, `pp_base_*`) are from before the stack had a repo of its own; this repo's: [README § Layout](../README.md#layout). The ids not here were about an app's use of the stack, not the transport.
+The transport's own decisions, in id order: how the wire, the session, the channels and the link work, and why. Paths and targets in them (`src/lib/amp/…`, `pp_base_*`) are from before the stack had a repo of its own; this repo's: [README § Layout](../../README.md#layout). The ids not here were about an app's use of the stack, not the transport.
 
 ## A001 — Name ADP + folder/target names
 
@@ -13,7 +13,7 @@ The transport's own decisions, in id order: how the wire, the session, the chann
 
 **Date:** 2026-08-30  
 **Decision:** ADP HMAC authenticates datagram membership (sender binding / anti-inject). Content encryption stays L2. `K_assoc` is supplied out-of-band.  
-**Status:** Amended by [A029](#a029--a-smaller-packet-one-sealed-header-derived-nonces-no-second-tag) H1.3 (wire v2): a sealed data packet carries no HMAC (its AEAD tag, the clear header as associated data, does the HMAC's job); the HMAC stays on handshake and control packets. Now: [ADP.md](contracts/ADP.md).  
+**Status:** Amended by [A029](#a029--a-smaller-packet-one-sealed-header-derived-nonces-no-second-tag) H1.3 (wire v2): a sealed data packet carries no HMAC (its AEAD tag, the clear header as associated data, does the HMAC's job); the HMAC stays on handshake and control packets. Now: [ADP.md](../contracts/ADP.md).  
 **Rationale:** Mobile path churn must not force TLS/QUIC; product already has Noise/AEAD.  
 **Alternatives:** QUIC/TLS as transport.
 
@@ -59,7 +59,7 @@ The transport's own decisions, in id order: how the wire, the session, the chann
 **Decision:** AMP Session profile is **full** on the product path — MSH authenticates PeerId and **AEAD-encrypts all L3 frames**. No lite (auth-only) profile in v1.  
 **Rationale:** Parity with Noise today (metadata privacy); single security policy; L4 E2E remains for content.  
 **Alternatives:** L2-lite + per-protocol crypto; per-session lite/full negotiation.  
-**Refs:** [AMP-SESSION.md](contracts/AMP-SESSION.md).
+**Refs:** [AMP-SESSION.md](../contracts/AMP-SESSION.md).
 
 ## A014 — One Association per peer pair
 
@@ -122,7 +122,7 @@ The transport's own decisions, in id order: how the wire, the session, the chann
 ## A027 — Parent-only destroy (L3/L4 ownership hierarchy)
 
 **Date:** 2026-08-31  
-**Decision:** Mesh/L3/L4 objects follow a **strict ownership tree**: only the parent may destroy (drop last durable owner / erase map entry / unbind mux handlers) a child. Children may **request** close (`CloseQuiet`, return `false` from `on_frame_`, `on_closed` signal); they must not be the party that drops the durable owner while a mux dispatch is still on the stack. **This specializes the project-wide parent-only destroy rule.** Normative detail: [AMP-CHANNEL.md § Ownership hierarchy](contracts/AMP-CHANNEL.md#ownership-hierarchy-a027).  
+**Decision:** Mesh/L3/L4 objects follow a **strict ownership tree**: only the parent may destroy (drop last durable owner / erase map entry / unbind mux handlers) a child. Children may **request** close (`CloseQuiet`, return `false` from `on_frame_`, `on_closed` signal); they must not be the party that drops the durable owner while a mux dispatch is still on the stack. **This specializes the project-wide parent-only destroy rule.** Normative detail: [AMP-CHANNEL.md § Ownership hierarchy](../contracts/AMP-CHANNEL.md#ownership-hierarchy-a027).  
 **Tree:** `PeerLinkManager` → `PeerLink`/`ChannelMux` → `ChannelSession` (owned by L4 bundle/session slot) → frame callbacks (non-owning). Mux delivers; it does not own `ChannelSession`.  
 **Rules:** (1) one durable owner per `ChannelSession`; (2) no destroy-from-callback that can drop the last owner before dispatch returns; (3) parent unbinds (`ReleaseHandlers` / clear mux handlers) after close — dtor unbind is a safety net only; (4) never touch an object after its container erase; (5) Bind callbacks use `weak_ptr` (+ short-lived pin for the dispatch frame), not cycles into the L4 parent; (6) `PeerLink` drop is manager-only ([A026](#a026--one-session-per-peerid-under-dual-dial-mesh-election)); L4 resolves via `peer_key`.  
 **Transitional:** TearDown still runs from some L4 frame paths; `ChannelSession::Bind` pins `shared_ptr` for the dispatch so request-close does not UAF. Prefer migrating to “signal → parent drops after dispatch / next io tick.”  
@@ -134,7 +134,7 @@ The transport's own decisions, in id order: how the wire, the session, the chann
 **Date:** 2026-11-03  
 **Status:** Accepted for step 1, H1 and H2, built; H3 withdrawn (2026-11-04, below). Wire changes keep no compatibility: a major pp-cpp-amp version for H1, the host's call media for H2, and a serving node's release with each.
 - **Step 1, 40 ms Opus packets** (the app's audio packets). Measured in the lab (`voice_group_wide`, `voice_pair_wide`, 2026-11-03), per user: group, one stream up 130 → 88 kbit/s (60 → 35 pkt/s); group, two streams down 189 → 105 kbit/s; 1:1 through a circuit, up 165 → 112 and down 120 → 67 kbit/s each way.
-- **H1, amp wire v2 (pp-cpp-amp v4.0.0):** [ADP.md](contracts/ADP.md), [AMP-SESSION.md § Sealing packets](contracts/AMP-SESSION.md#sealing-packets), [AMP-CHANNEL.md](contracts/AMP-CHANNEL.md). Amends [A002](#a002--l1-hmac-binding-vs-l2-crypto) (H1.3). Built as decided below, with these changes: the association id stays dialer-chosen (item 4), the key-phase bit is not built, and fragments now fill each link's budget (§ Sizes). Measured in the lab against step 1 (2026-11-03), per user, received video the same (15.1 fps, none lost, no stalls):
+- **H1, amp wire v2 (pp-cpp-amp v4.0.0):** [ADP.md](../contracts/ADP.md), [AMP-SESSION.md § Sealing packets](../contracts/AMP-SESSION.md#sealing-packets), [AMP-CHANNEL.md](../contracts/AMP-CHANNEL.md). Amends [A002](#a002--l1-hmac-binding-vs-l2-crypto) (H1.3). Built as decided below, with these changes: the association id stays dialer-chosen (item 4), the key-phase bit is not built, and fragments now fill each link's budget (§ Sizes). Measured in the lab against step 1 (2026-11-03), per user, received video the same (15.1 fps, none lost, no stalls):
 
   | Scenario | Up | Down |
   |---|---|---|
@@ -263,7 +263,7 @@ Each phase is measured in the lab and needs a serving node's release before grou
 **Status:** Accepted (pp-specs traffic-classes TC004; how, decided 2026-12-10: receiver-side, no wire change), built in v9.0.0.  
 **Decision:** A link hands its sealed reliable packets up as they arrive; the mux reads each reliable channel's DATA,
 FRAG and CLOSE in its own `channel_seq` order and holds a frame that comes early, or before its channel opened
-([AMP-CHANNEL § Order](contracts/AMP-CHANNEL.md#order-v9)). Order across channels of one link is no longer kept. The
+([AMP-CHANNEL § Order](../contracts/AMP-CHANNEL.md#order-v9)). Order across channels of one link is no longer kept. The
 handshake's plain packets keep the link's order.  
 **Rationale:** One sequence per link held every channel back by a lost packet of any one — a file's fragment delayed a
 call's control and every heartbeat by a resend timeout, long enough for a path to look lost when it was not. Frames

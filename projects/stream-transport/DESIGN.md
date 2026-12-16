@@ -1,8 +1,8 @@
-# ADR: Stream transport (TCP, TLS, WebSocket, Bluetooth) for networks without UDP
+# Stream transport (TCP, TLS, WebSocket, Bluetooth) for networks without UDP: design
 
 **Status:** Proposed — design only; implementation not scheduled  
 **Date:** 2026-10-02; revised 2026-11-03 for wire v2 (pp-cpp-amp v4.0.0) and Bluetooth  
-**Builds on:** [ADR_LINK_PLANE.md](ADR_LINK_PLANE.md) (LinkId, `PeerPresence`, `AmpRuntime`), A024 (carrier links), A029 H1 (wire v2: packets sealed where they are numbered)
+**Builds on:** [ADR_LINK_PLANE.md](../../docs/architecture/ADR_LINK_PLANE.md) (LinkId, `PeerPresence`, `AmpRuntime`), A024 (carrier links), A029 H1 (wire v2: packets sealed where they are numbered)
 
 ## Context
 
@@ -61,7 +61,7 @@ wire v2, numbers and seals its own packets (`PeerLink::SealCarrierFrame`,
   `TransportCredits`, as the ADP window does today.
 - **Liveness:** no ADP liveness on a stream. A socket error or close drops the link
   at once; a peer that goes silent is caught by the link keepalive tiers
-  ([KEEPALIVE.md](KEEPALIVE.md)) sent as control frames on the stream.
+  ([KEEPALIVE.md](../../docs/architecture/KEEPALIVE.md)) sent as control frames on the stream.
 - **I/O:** non-blocking sockets driven by `EndpointPump` (Exclusive Drive, ADR_LINK_PLANE
   §4): listen, accept, connect with a deadline on the Amp clock.
 
