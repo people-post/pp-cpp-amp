@@ -147,7 +147,7 @@ void PeerLink::StartHandshakeCommon(const MshAdpHandshake::Role role, CompleteCb
             carrier_msh_resend_interval_ms_ = kCarrierHandshakeResendMs;
             carrier_msh_resend_at_ms_ = NowMs() + carrier_msh_resend_interval_ms_;
           }
-          auto sent = SendCarrierWire(std::move(payload));
+          auto sent = SendCarrierHandshakeWire(std::move(payload));
           if (!sent) {
             return Roe<void>(Error(sent.error().message));
           }
@@ -190,7 +190,7 @@ void PeerLink::HandleCarrierFrame(const std::span<const uint8_t> payload) {
       // The initiator resent its Finished: ours was lost.
       if (const auto msh = AmpAdpCarrier::DecodeMshType(payload); msh && *msh == MshMessageType::Finished) {
         for (const auto& piece : carrier_final_msh_) {
-          (void)SendCarrierWire(piece);
+          (void)SendCarrierHandshakeWire(piece);
         }
       }
       return;
@@ -416,7 +416,7 @@ void PeerLink::TickCarrierHandshake(const int64_t now_ms) {
   carrier_msh_resend_at_ms_ = now_ms + carrier_msh_resend_interval_ms_;
   if (auto chunks = handshake_->LastChunks()) {
     for (auto& chunk : *chunks) {
-      (void)SendCarrierWire(std::move(chunk));
+      (void)SendCarrierHandshakeWire(std::move(chunk));
     }
   }
 }
@@ -758,6 +758,13 @@ Roe<void> PeerLink::SendAdp(std::vector<uint8_t> payload, const adp::QosClass qo
 
 PeerLink::LinkRoe PeerLink::SendCarrierWire(std::vector<uint8_t> payload) {
   return SendCarrierWireOn(carrier_.get(), std::move(payload));
+}
+
+PeerLink::LinkRoe PeerLink::SendCarrierHandshakeWire(std::vector<uint8_t> payload) {
+  // Control, not the carrier's own class: a call carrier's (LiveVideo) frames wait at most 100 ms for the uplink. A
+  // handshake goes as one burst of pieces, and the tail of each burst missed that deadline whenever the path ran near
+  // its floor rate. Every resend lost the same tail, so the link never came up. Control waits for its turn instead.
+  return SendCarrierWireOn(carrier_.get(), std::move(payload), TrafficClass::Control);
 }
 
 PeerLink::LinkRoe PeerLink::SendCarrierWireOn(ChannelSession* carrier, std::vector<uint8_t> payload,

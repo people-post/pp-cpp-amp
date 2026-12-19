@@ -1556,6 +1556,47 @@ TEST(PeerLinkTest, NestedHandshakeOverALossyCarrierResendsUntilItComesUp) {
   EXPECT_TRUE(*nested_ok);
 }
 
+// A nested handshake comes up while the outer link's uplink runs at the path controller's floor (16 KiB/s). Its
+// messages go as bursts of pieces (ML-DSA keys and signatures); sent in the call carrier's class (LiveVideo: 100 ms
+// deadline), each burst's tail was dropped waiting for the uplink, every resend lost the same tail, and the link
+// never came up (a circuit to a node whose lane had stalled 8 s). Handshake pieces go as Control.
+TEST(PeerLinkTest, NestedHandshakeComesUpWhileTheUplinkRunsAtItsFloor) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  fixture->mgr_b->EnableNestedCarrierAccept(true);
+  auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
+  ASSERT_TRUE(bob_addr && fixture->mgr_a->RegisterEndpoint("bob", *bob_addr));
+  bool associated = false;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = result.isOk(); });
+  fixture->PumpUntil([&] { return associated && fixture->mgr_b->FindConnectedInboundLink() != nullptr; });
+  ASSERT_TRUE(associated);
+  std::optional<uint32_t> channel_id;
+  fixture->mgr_a->OpenChannel("bob", kAmpCircuitCarrierProtocolId, CircuitCarrierChannelPolicy(), [&](ChannelRoe ch) {
+    if (ch.isOk()) {
+      channel_id = ch.value();
+    }
+  });
+  fixture->PumpUntil([&] {
+    auto* outbound = fixture->mgr_a->FindLink("bob");
+    return channel_id && outbound && outbound->Mux() && outbound->Mux()->State(*channel_id) == ChannelState::Open;
+  });
+  ASSERT_TRUE(channel_id.has_value());
+  for (auto* mgr : {fixture->mgr_a.get(), fixture->mgr_b.get()}) {
+    mgr->SetUplinkRate(16 * 1024); // PathRateController::kMinBytesPerS
+  }
+  auto carrier = std::make_shared<ChannelSession>();
+  pp::amp::ChannelSessionAccess::Bind(*carrier, *fixture->mgr_a->FindLink("bob")->Mux(), *channel_id,
+                                      CircuitCarrierChannelPolicy(), [](Roe<std::vector<uint8_t>>) { return true; });
+  std::optional<bool> nested_ok;
+  fixture->mgr_a->EstablishNestedOverCarrier("nested:bob", carrier, true,
+                                             [&](LinkRoe result) { nested_ok = result.isOk(); });
+  // Within the dial budget (8 s).
+  PumpAdvancing(*fixture, [&] { return nested_ok.has_value(); }, 790);
+  ASSERT_TRUE(nested_ok.has_value()) << "the handshake neither came up nor failed in 7.9 s";
+  EXPECT_TRUE(*nested_ok);
+}
+
 // The relay stops forwarding while both outer links stay up: no resend of a reliable frame gets
 // through, so the end-to-end path is dead — the nested link is dropped (connection-dead) instead
 // of holding a wedged channel while its carrier looks fine.
