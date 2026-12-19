@@ -192,6 +192,14 @@ void AmpRuntime::RemoveLinkEventListener(LinkEventListenerId id) {
   core_->RemoveLinkEventListener(id);
 }
 
+ChannelOpenListenerId AmpRuntime::AddChannelOpenListener(ChannelOpenListener listener) {
+  return core_->AddChannelOpenListener(std::move(listener));
+}
+
+void AmpRuntime::RemoveChannelOpenListener(ChannelOpenListenerId id) {
+  core_->RemoveChannelOpenListener(id);
+}
+
 void AmpRuntime::PublishLinkState() {
   core_->PublishLinkState();
 }

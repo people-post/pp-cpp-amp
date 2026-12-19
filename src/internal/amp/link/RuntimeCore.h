@@ -154,6 +154,8 @@ public:
   PeerConnectedListenerId AddPeerConnectedListener(PeerConnectedListener listener);
   void RemovePeerConnectedListener(PeerConnectedListenerId id);
   void RemoveLinkEventListener(LinkEventListenerId id);
+  ChannelOpenListenerId AddChannelOpenListener(ChannelOpenListener listener);
+  void RemoveChannelOpenListener(ChannelOpenListenerId id);
 
   void PublishLinkState();
   std::shared_ptr<const LinkStateView> LinkState() const;

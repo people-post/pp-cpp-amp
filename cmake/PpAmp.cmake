@@ -9,6 +9,7 @@ function(pp_amp_add_library target)
   add_library(${target} STATIC ${ARGN})
   target_include_directories(${target} PUBLIC
     $<BUILD_INTERFACE:${PP_AMP_SOURCE_ROOT}/include>
+    $<BUILD_INTERFACE:${PP_AMP_GENERATED_INCLUDE_DIR}>
     $<INSTALL_INTERFACE:include>)
   target_include_directories(${target} PRIVATE ${PP_AMP_INTERNAL_INCLUDE_DIR})
   target_link_libraries(${target} PUBLIC pp_common)

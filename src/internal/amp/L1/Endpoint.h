@@ -13,6 +13,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -118,6 +119,18 @@ public:
   void SetPreSessionBudget(const PreSessionBudget& budget) { pre_session_budget_ = budget; }
   const PreSessionBudget& GetPreSessionBudget() const { return pre_session_budget_; }
 
+  /**
+   * Whether this socket sent anything to `peer` in the last `window_ms` (Amp clock) — a datagram, a corked one, a
+   * primer. An inbound association whose first datagram comes from an endpoint it had not sent to is *unasked*
+   * (Connection::UnaskedInbound): no NAT state this host made let it in. While the memory is over its cap
+   * (kSentToCap), every endpoint counts as sent to, for one window: an unasked mark must never be a guess. Any thread.
+   */
+  bool SentToWithin(const IpEndpoint& peer, int64_t window_ms) const;
+  /** How long an endpoint sent to stays remembered: longer than common NATs keep an idle UDP mapping. */
+  static constexpr int64_t kUnaskedWindowMs = 10 * 60 * 1000;
+  /** At most this many endpoints remembered. */
+  static constexpr size_t kSentToCap = 8192;
+
   /** Traffic totals so far. Any thread. */
   EndpointStats Stats() const;
   /**
@@ -147,6 +160,9 @@ private:
 
   /** Count a datagram naming no association against its source's budget; false: over it (A-ADV-01). */
   bool TakeSourceBudget(const IpEndpoint& from, int64_t now_ms);
+
+  /** Remember a send to `peer` (SentToWithin). */
+  void NoteSentTo(const IpEndpoint& peer);
 
   /** Send queued datagrams `order[first, last)` (one peer, in order) as GSO runs. */
   void SendRuns(const std::vector<size_t>& order, size_t first, size_t last);
@@ -179,6 +195,11 @@ private:
   /** This window's datagrams naming no association, by source (TakeSourceBudget). */
   std::unordered_map<IpEndpoint, uint32_t, IpEndpointHash> source_counts_;
   int64_t source_window_ms_ = 0;
+  /** The endpoints sent to, with the last send's Amp-clock ms (SentToWithin). Its own lock: sends come from any thread. */
+  mutable std::mutex sent_to_mu_;
+  std::unordered_map<IpEndpoint, int64_t, IpEndpointHash> sent_to_;
+  /** Over the cap: every endpoint counts as sent to until then. */
+  int64_t sent_to_overflow_until_ms_ = 0;
 
   std::atomic<uint64_t> tx_datagrams_{0};
   std::atomic<uint64_t> tx_bytes_{0};

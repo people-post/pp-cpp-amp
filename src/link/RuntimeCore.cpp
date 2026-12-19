@@ -1038,6 +1038,16 @@ void RuntimeCore::RemoveLinkEventListener(const LinkEventListenerId id) {
   links_.RemoveLinkEventListener(id);
 }
 
+ChannelOpenListenerId RuntimeCore::AddChannelOpenListener(ChannelOpenListener listener) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
+  return links_.AddChannelOpenListener(std::move(listener));
+}
+
+void RuntimeCore::RemoveChannelOpenListener(const ChannelOpenListenerId id) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
+  links_.RemoveChannelOpenListener(id);
+}
+
 size_t RuntimeCore::RequestDropLink(const DialKey& peer_key) {
   std::lock_guard lock(io_mu_);
   return links_.RequestDropLink(peer_key);

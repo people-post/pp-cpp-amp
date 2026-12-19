@@ -134,6 +134,12 @@ public:
   /** The HMAC key before UpgradeBinder (the pre-session key), kept for the handshake's own packets (see below). */
   bool HasPreUpgradeKeyForTest() const { return pre_upgrade_key_.has_value(); }
   IpEndpoint PeerEndpoint() const { return peer_; }
+  /**
+   * Accepted, and its first datagram came from an endpoint this socket had sent nothing to in the last
+   * Endpoint::kUnaskedWindowMs: no NAT state this host made let it in. False for an association this host opened.
+   */
+  bool UnaskedInbound() const { return unasked_inbound_; }
+  void SetUnaskedInbound(bool unasked) { unasked_inbound_ = unasked; }
   /** Amp-clock ms of the last authenticated RX; 0 if none yet. */
   int64_t LastAuthRxMs() const { return last_auth_rx_ms_; }
   /**
@@ -226,6 +232,7 @@ public:
   size_t ReliableHoldSizeForTest() const { return rx_rel_hold_.size(); }
 
 private:
+  bool unasked_inbound_ = false;
   Connection(Endpoint& endpoint, OpenParams params);
 
   Roe<void> SendPacket(PacketType type, uint32_t seq, std::span<const uint8_t> payload, int64_t now_ms,

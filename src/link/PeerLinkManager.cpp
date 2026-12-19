@@ -1056,6 +1056,9 @@ void PeerLinkManager::OpenChannelOnLink(PeerLink& link, const std::string& proto
     return;
   }
   auto channel_id = link.Mux()->OpenOutbound(protocol_id, policy);
+  if (channel_id) {
+    EmitChannelOpen(ChannelOpenEvent{link.Handle(), link.RemotePeerId(), protocol_id, /*outbound=*/true});
+  }
   if (on_complete) {
     if (!channel_id) {
       on_complete(ChannelRoe::error(LinkFailure::Of(LinkErr::ChannelOpenFailed, channel_id.error().message)));
@@ -1159,15 +1162,16 @@ void PeerLinkManager::ApplyProtocolHandlers(PeerLink& link) {
   link.Mux()->SetRefuseUnhandledOpens(refuse_unhandled_opens_);
   link.Mux()->ClearProtocolHandlers();
   for (const auto& [protocol_id, handler] : protocol_handlers_) {
-    link.Mux()->SetProtocolHandler(protocol_id,
-                                   [this, handle, remote, handler](const uint32_t channel_id, const std::string&) {
-                                     if (!handler) {
-                                       return;
-                                     }
-                                     if (table_.FindLive(handle)) {
-                                       handler(handle, remote, channel_id);
-                                     }
-                                   });
+    link.Mux()->SetProtocolHandler(
+        protocol_id, [this, handle, remote, handler](const uint32_t channel_id, const std::string& opened) {
+          if (!handler) {
+            return;
+          }
+          if (table_.FindLive(handle)) {
+            EmitChannelOpen(ChannelOpenEvent{handle, remote, opened, /*outbound=*/false});
+            handler(handle, remote, channel_id);
+          }
+        });
   }
 }
 
@@ -2582,6 +2586,41 @@ void PeerLinkManager::RemoveLinkEventListener(const LinkEventListenerId id) {
   link_event_listeners_.erase(id);
 }
 
+ChannelOpenListenerId PeerLinkManager::AddChannelOpenListener(ChannelOpenListener listener) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
+  std::lock_guard lock(strand_mu_);
+  const auto id = next_channel_open_listener_id_.fetch_add(1, std::memory_order_relaxed);
+  if (listener) {
+    channel_open_listeners_[id] = std::move(listener);
+  }
+  return id;
+}
+
+void PeerLinkManager::RemoveChannelOpenListener(const ChannelOpenListenerId id) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
+  std::lock_guard lock(strand_mu_);
+  channel_open_listeners_.erase(id);
+}
+
+void PeerLinkManager::EmitChannelOpen(ChannelOpenEvent event) {
+  std::vector<ChannelOpenListener> listeners;
+  {
+    std::lock_guard lock(strand_mu_);
+    if (channel_open_listeners_.empty()) {
+      return;
+    }
+    listeners.reserve(channel_open_listeners_.size());
+    for (const auto& [_, fn] : channel_open_listeners_) {
+      listeners.push_back(fn);
+    }
+  }
+  PostCompletion([listeners = std::move(listeners), event = std::move(event)]() {
+    for (const auto& fn : listeners) {
+      fn(event);
+    }
+  });
+}
+
 void PeerLinkManager::EmitLinkEvent(LinkEvent event) {
   std::vector<LinkEventListener> listeners;
   {
@@ -2614,6 +2653,7 @@ LinkEvent PeerLinkManager::MakeLinkEvent(const LinkEvent::Kind kind, PeerLink& l
   event.outbound = link.IsOutbound();
   if (auto* conn = link.ConnectionOrNull(); conn && !link.IsCarrierBacked()) {
     event.remote = conn->PeerEndpoint();
+    event.unasked = !link.IsOutbound() && conn->UnaskedInbound();
   }
   return event;
 }
