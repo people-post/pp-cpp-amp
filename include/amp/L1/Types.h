@@ -70,6 +70,12 @@ inline constexpr size_t kMinReliableCwnd = 4;
  * once, not after its timeout (acks are per packet: the gap is plain).
  */
 inline constexpr uint32_t kFastRetransmitAfter = 3;
+/**
+ * An ack that comes this long after its packet's resend was due, with no resend sent, measured this side stalled: the
+ * resend timer could not fire either (the IO lane was busy elsewhere, or the process was suspended). Its round trip is
+ * no path's and is not counted (v9.11). One such sample, an 8 s stall, held a path's rate at its floor for good.
+ */
+inline constexpr int64_t kStalledAckSlackMs = 250;
 inline constexpr int kDefaultMaxRtx = 20;
 /**
  * An authenticated association resends a Reliable packet after its own round trip (RFC 6298: SRTT +
@@ -383,6 +389,8 @@ struct ConnectionStats {
   /** The reliable window's congestion limit now (packets; kInitialReliableCwnd …) and the resends a gap made (v9.10). */
   uint32_t reliable_cwnd = static_cast<uint32_t>(kInitialReliableCwnd);
   uint64_t fast_retransmits = 0;
+  /** Round trips not counted: their ack was read past its packet's due resend, this side stalled (v9.11). */
+  uint64_t stalled_rtt_samples = 0;
 };
 
 } // namespace pp::adp

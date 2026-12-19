@@ -544,6 +544,29 @@ TEST_F(AdpReliableTest, RetransmittedPacketGivesNoRoundTrip) {
   EXPECT_EQ(a.reliable_lost, 0u);
 }
 
+// An ack read long after its packet's resend was due, with no resend sent, measured this side's stall, not the path:
+// no round trip is counted, and the path's controller never sees it (one 8 s stall held a path at its floor rate).
+TEST_F(AdpReliableTest, AnAckReadAfterThisSideStalledGivesNoRoundTrip) {
+  auto o = OpenBoth();
+  ASSERT_TRUE(o.a->Send(pp::adp::QosClass::Reliable, Bytes("stalled")));
+  o.p.ep_b->Pump();          // B takes it and acks at once
+  o.p.clock->Advance(8'000); // A's lane was busy elsewhere: no tick, no resend, the ack waits in its socket
+  o.p.ep_a->Pump();
+  const pp::adp::ConnectionStats& a = o.a->Stats();
+  EXPECT_EQ(a.rtt_samples, 0u);
+  EXPECT_EQ(a.stalled_rtt_samples, 1u);
+  EXPECT_EQ(a.srtt_ms, -1);
+  EXPECT_EQ(a.queue_delay_ms, -1) << "the path's controller saw no sample";
+  EXPECT_EQ(a.path_limit_bytes_per_s, 0u);
+
+  ASSERT_TRUE(o.a->Send(pp::adp::QosClass::Reliable, Bytes("fresh")));
+  o.p.ep_b->Pump();
+  o.p.clock->Advance(7);
+  o.p.ep_a->Pump();
+  EXPECT_EQ(o.a->Stats().rtt_samples, 1u) << "a round trip read in time counts again";
+  EXPECT_EQ(o.a->Stats().srtt_ms, 7);
+}
+
 TEST_F(AdpReliableTest, PacketGivenUpAfterTheRetransmitCapCountsAsLost) {
   auto o = OpenBoth(/*max_rtx=*/2);
   o.p.io_a->DropNext(100);

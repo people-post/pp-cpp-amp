@@ -694,8 +694,12 @@ void Connection::HandleAuthenticated(const WirePacket& pkt, const IpEndpoint& fr
       if (acked == outstanding_.end()) {
         break; // a duplicate, or for a packet given up on
       }
-      if (acked->attempts == 0) {
-        NoteRttSample(now_ms - acked->first_sent_ms); // Karn: never a retransmitted one
+      if (acked->attempts == 0) { // Karn: never a retransmitted one
+        if (now_ms - acked->next_rtx_ms > kStalledAckSlackMs) {
+          ++stats_.stalled_rtt_samples; // its resend was due and did not go: this side stalled (kStalledAckSlackMs)
+        } else {
+          NoteRttSample(now_ms - acked->first_sent_ms);
+        }
       }
       outstanding_.erase(acked);
       GrowWindowOnAck(pkt.seq);

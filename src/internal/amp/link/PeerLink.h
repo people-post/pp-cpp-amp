@@ -309,6 +309,8 @@ private:
   Roe<void> SendAdp(std::vector<uint8_t> payload, adp::QosClass qos);
   LinkRoe SendAdpLink(std::vector<uint8_t> payload, adp::QosClass qos);
   LinkRoe SendCarrierWire(std::vector<uint8_t> payload);
+  /** A nested handshake's piece, on the first carrier, as Control: no deadline drops it while it waits. */
+  LinkRoe SendCarrierHandshakeWire(std::vector<uint8_t> payload);
   /** On `carrier` (the first or a tier's), with `cls` for the outer link's scheduler (else the carrier's own class). */
   LinkRoe SendCarrierWireOn(ChannelSession* carrier, std::vector<uint8_t> payload,
                             std::optional<TrafficClass> cls = std::nullopt);

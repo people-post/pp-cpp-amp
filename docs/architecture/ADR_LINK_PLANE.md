@@ -105,6 +105,8 @@ lifetime, sync-callback reentrancy, or PeerId vs dial-alias confusion.
      resends, so a 7.5 KiB payload message does not have to come through whole on one try (until
      2026-11-12 a first send was one frame the outer mux fragmented, for builds that took no
      pieces). Found on a call over two lossy long legs.
+     The pieces go as Control (v9.11), whatever the carrier's class: in a call carrier's class (LiveVideo,
+     100 ms deadline) a burst of them lost its tail at a limited uplink, on every resend alike.
      Later (a wire version): the handshake as acked pieces on the lane.
 12. **Carriers per tier** (v9.2, [A031](DECISIONS.md#a031--carriers-per-tier-on-a-nested-link-joined-with-a-sealed-join-lanes-hand-over-as-frames-arrive)).
    The dialing end may add a tier-1 and a tier-3 carrier through the same hop (`AddNestedCarrier`); each joins with a

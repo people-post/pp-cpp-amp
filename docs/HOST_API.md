@@ -324,6 +324,25 @@ buffer it took milliseconds. Now, on the sending side alone (no wire change):
 Measured with the in-memory socket buffer (`MemoryDatagramIo::SetReceiveBuffer`, testing): 4 × 1 MiB Bulk frames into
 208 KiB took 24.9 s of virtual time (205 drops) and now take 0.52 s (39 drops); into 8 MiB, 0.30 s with no drop.
 
+## After a stall (v9.11)
+
+An app's IO lane can stop for seconds: a phone suspends the app, or a long task holds the lane. Two things went wrong
+after one, both on the sending side alone (no wire change):
+
+- **A round trip measured across the stall.** A reliable packet sent just before it was acked at once, but the ack waited
+  in the socket until the lane was back: one 8 s sample. The path's controller read it as seconds of queueing and cut
+  the path to its floor (16 KiB/s), where it stayed. Now an ack read more than `adp::kStalledAckSlackMs` (250 ms) after
+  its packet's resend was due, with no resend sent, gives no sample: the resend timer could not fire either, so this
+  side stalled, not the path. `adp::ConnectionStats::stalled_rtt_samples` counts them.
+- **A nested handshake lost at the uplink.** Its messages go as bursts of pieces (ML-DSA keys and signatures, about
+  eight full frames), and they went in the carrier's class. A call carrier's class is LiveVideo, which waits at most
+  100 ms for the uplink. Near the floor rate, each burst's tail missed that deadline and was dropped, every resend lost
+  the same tail, and the nested link never came up: a circuit to the phone failed until its link was replaced. Now
+  handshake pieces go as Control: tier 1, no deadline.
+
+Seen together in a consumer's lab: a node parked on a relay stalls its lane 8 s, after which a circuit to it through that
+relay timed out.
+
 ## Send budgets (v8.5)
 
 Phase 2's last step in Amp (TC006, "one controller per bitrate"): **`AmpRuntime::SendBudget(link)`** (and
