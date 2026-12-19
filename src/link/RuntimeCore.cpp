@@ -119,6 +119,7 @@ RuntimeCore::RuntimeCore(adp::Endpoint& endpoint, MshIdentity local_identity, st
 }
 
 RuntimeCore::~RuntimeCore() {
+  IoLaneMutex::SetupScope setup; // teardown: may wait off the lane
   // From here a post, a timer or a tick is dropped: what this destructor destroys (a queued task, a link's callback)
   // may post to the runtime it belonged to, and the members it would land in are going.
   closing_.store(true, std::memory_order_release);
