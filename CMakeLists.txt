@@ -12,6 +12,9 @@ option(PP_AMP_BUILD_LAB "Build the lab node (tools/lab: Amp's lab)" ${PROJECT_IS
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 set(PP_AMP_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
+# amp/AmpVersion.h: this release's version, for a dependent that needs at least one (it #errors on an older Amp).
+set(PP_AMP_GENERATED_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/include")
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/cmake/AmpVersion.h.in" "${PP_AMP_GENERATED_INCLUDE_DIR}/amp/AmpVersion.h" @ONLY)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PpAmp.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PpAmpDeps.cmake")
 
@@ -34,3 +37,4 @@ endif()
 
 include(GNUInstallDirs)
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES "${PP_AMP_GENERATED_INCLUDE_DIR}/amp/AmpVersion.h" DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/amp)

@@ -2358,6 +2358,8 @@ TEST(PeerLinkTest, LinkEventsConnectedThenDeadDrop) {
   ASSERT_EQ(events_b.size(), 1u);
   EXPECT_EQ(events_b[0].kind, LinkEvent::Kind::Connected);
   EXPECT_FALSE(events_b[0].outbound);
+  EXPECT_FALSE(events_a[0].unasked) << "an outbound link is never unasked";
+  EXPECT_TRUE(events_b[0].unasked) << "b's socket had sent nothing to a: a reached it unasked";
   // Inbound dial key = "inbound:" + assoc id as lowercase hex (was '0'+nibble → ":;<=>?").
   ASSERT_EQ(events_b[0].dial_key.size(), std::string("inbound:").size() + 2 * adp::kAssocIdBytes);
   EXPECT_EQ(events_b[0].dial_key.rfind("inbound:", 0), 0u);

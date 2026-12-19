@@ -2614,6 +2614,7 @@ LinkEvent PeerLinkManager::MakeLinkEvent(const LinkEvent::Kind kind, PeerLink& l
   event.outbound = link.IsOutbound();
   if (auto* conn = link.ConnectionOrNull(); conn && !link.IsCarrierBacked()) {
     event.remote = conn->PeerEndpoint();
+    event.unasked = !link.IsOutbound() && conn->UnaskedInbound();
   }
   return event;
 }

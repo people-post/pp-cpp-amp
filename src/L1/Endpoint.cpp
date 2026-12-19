@@ -52,7 +52,35 @@ void Endpoint::Unregister(const AssocId& id) {
   conns_.erase(id);
 }
 
+void Endpoint::NoteSentTo(const IpEndpoint& peer) {
+  const int64_t now = clock_->NowMs();
+  std::lock_guard lock(sent_to_mu_);
+  if (auto it = sent_to_.find(peer); it != sent_to_.end()) {
+    it->second = now;
+    return;
+  }
+  if (sent_to_.size() >= kSentToCap) {
+    std::erase_if(sent_to_, [now](const auto& entry) { return now - entry.second > kUnaskedWindowMs; });
+  }
+  if (sent_to_.size() >= kSentToCap) {
+    sent_to_overflow_until_ms_ = now + kUnaskedWindowMs; // forgetting one would make its answer look unasked
+    sent_to_.clear();
+  }
+  sent_to_.emplace(peer, now);
+}
+
+bool Endpoint::SentToWithin(const IpEndpoint& peer, const int64_t window_ms) const {
+  const int64_t now = clock_->NowMs();
+  std::lock_guard lock(sent_to_mu_);
+  if (now < sent_to_overflow_until_ms_) {
+    return true;
+  }
+  const auto it = sent_to_.find(peer);
+  return it != sent_to_.end() && now - it->second <= window_ms;
+}
+
 void Endpoint::Cork(const IpEndpoint& peer, const AssocId& assoc, std::vector<uint8_t> bytes) {
+  NoteSentTo(peer);
   tx_datagrams_.fetch_add(1, std::memory_order_relaxed);
   tx_bytes_.fetch_add(bytes.size(), std::memory_order_relaxed);
   corked_sends_.push_back(CorkedSend{peer, assoc, std::move(bytes)});
@@ -67,6 +95,7 @@ Roe<void> Endpoint::SendRaw(const IpEndpoint& peer, std::span<const uint8_t> dat
     Cork(peer, *assoc, std::vector<uint8_t>(datagram.begin(), datagram.end()));
     return {};
   }
+  NoteSentTo(peer); // tried counts: the datagram may have left
   auto sent = io_->SendTo(peer, datagram);
   if (sent) {
     tx_datagrams_.fetch_add(1, std::memory_order_relaxed);
@@ -77,6 +106,7 @@ Roe<void> Endpoint::SendRaw(const IpEndpoint& peer, std::span<const uint8_t> dat
 
 Roe<void> Endpoint::SendPrimer(const IpEndpoint& peer, const int ttl) {
   static constexpr uint8_t kPrimer[] = {static_cast<uint8_t>(kWireVersion << 4)}; // our version, too short to read
+  NoteSentTo(peer); // a punch: what comes back is an answer
   return io_->SendWithTtl(peer, kPrimer, ttl);
 }
 
@@ -298,9 +328,14 @@ void Endpoint::HandleDatagram(const IpEndpoint& from, std::span<const uint8_t> d
   if (delta > tuning_.skew_ms || delta < -tuning_.skew_ms) {
     return;
   }
+  // Before anything is sent to it: did this socket send to that endpoint first (an answer), or not (unasked)?
+  const bool unasked = is_new && !SentToWithin(from, kUnaskedWindowMs);
   auto accepted = AcceptOrCreate(id, *accept_key_, from);
   if (!accepted) {
     return;
+  }
+  if (is_new) {
+    (*accepted)->SetUnaskedInbound(unasked);
   }
   if (is_new && accept_handler_) {
     accept_handler_(*accepted);

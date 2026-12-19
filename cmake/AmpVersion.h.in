@@ -1,0 +1,8 @@
+// Generated from CMakeLists.txt's project() VERSION by configure_file (cmake/AmpVersion.h.in): do not edit.
+#pragma once
+
+#define PP_AMP_VERSION_MAJOR @pp-cpp-amp_VERSION_MAJOR@
+#define PP_AMP_VERSION_MINOR @pp-cpp-amp_VERSION_MINOR@
+#define PP_AMP_VERSION_PATCH @pp-cpp-amp_VERSION_PATCH@
+/** major * 1000000 + minor * 1000 + patch: `#if PP_AMP_VERSION < 9012000` reads "older than v9.12.0". */
+#define PP_AMP_VERSION (PP_AMP_VERSION_MAJOR * 1000000 + PP_AMP_VERSION_MINOR * 1000 + PP_AMP_VERSION_PATCH)

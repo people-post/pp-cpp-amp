@@ -168,6 +168,12 @@ struct LinkEvent {
   TransportClass transport = TransportClass::Adp;
   LinkPathKind path_kind = LinkPathKind::Direct;
   bool outbound = false;
+  /**
+   * An inbound ADP link (not outbound, not carrier-backed) whose first datagram came from an endpoint this host's socket
+   * had sent nothing to in the last 10 minutes: no NAT state this host made let it in, so the remote reached it
+   * unasked (v9.12). False otherwise; while the socket's memory of endpoints is over its cap, false too.
+   */
+  bool unasked = false;
   /** ADP remote endpoint (new endpoint for PathChanged). Empty for carrier links. */
   std::optional<adp::IpEndpoint> remote;
   /** PathChanged only: endpoint before the migration. */
