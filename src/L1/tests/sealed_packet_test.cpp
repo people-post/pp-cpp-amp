@@ -218,14 +218,14 @@ TEST_F(AdpSealedTest, SealedDataBeforeTheReceiverHasKeysArrivesOnResend) {
   ASSERT_TRUE(l.a->Send(pp::adp::QosClass::Reliable, std::vector<uint8_t>{4, 2}));
   l.Pump();
   EXPECT_TRUE(l.at_b.empty());
-  EXPECT_EQ(l.a->ReliableCreditsRemaining(), pp::adp::kDefaultReliableWindow - 1) << "not acked";
+  EXPECT_EQ(l.a->ReliableCreditsRemaining(), l.a->ReliableWindowNow() - 1) << "not acked";
   l.b->SetProtection(std::make_shared<TestProtection>());
   l.clock->Advance(1000);
   l.a->Tick(l.clock->NowMs());
   l.Pump();
   ASSERT_EQ(l.at_b.size(), 1u);
   EXPECT_TRUE(l.at_b[0].sealed);
-  EXPECT_EQ(l.a->ReliableCreditsRemaining(), pp::adp::kDefaultReliableWindow);
+  EXPECT_EQ(l.a->ReliableCreditsRemaining(), l.a->ReliableWindowNow());
 }
 
 // A resend under the same key is the same packet: the same bytes (the nonce is the packet number, and it seals the

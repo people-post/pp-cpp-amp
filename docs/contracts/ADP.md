@@ -67,7 +67,9 @@ An mDNS announcement says its version too (TXT `wire=<N>` beside `peer=`); a nod
 ## Delivery
 
 - **BestEffort** — no retransmit
-- **Reliable** — ACK + retransmit on injectable clock
+- **Reliable** — ACK + retransmit on injectable clock; in flight at most `reliable_window`, under a congestion limit
+  that starts at 32 packets and halves on a loss, and a gap later acks show is resent at once (v9.10; HOST_API
+  "Reliable send window")
 
 ## I/O
 

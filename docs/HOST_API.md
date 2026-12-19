@@ -303,6 +303,27 @@ Measured with the in-memory bottleneck (`MemoryDatagramIo::SetBottleneck`, testi
 are lost in it; with it the queue stays near 20 ms, the path settles at ~75 kB/s, the excess video is dropped at the
 sender past its deadline, and nothing is lost on the way.
 
+## Reliable send window (v9.10)
+
+The controller above reads receiver reports, which cover best-effort packets only: Reliable loss never reached it, and
+`reliable_window` (128 packets) went out at line rate whatever the path or the peer's socket took. A Bulk transfer of a
+few MiB into a device's socket with the OS default receive buffer (208 KiB on Linux, about 90 full datagrams) lost part
+of every window there, each loss waited out its own doubling timeout, and the transfer stalled for good; with an 8 MiB
+buffer it took milliseconds. Now, on the sending side alone (no wire change):
+
+- **A congestion limit under `reliable_window`.** A new connection puts 32 packets in flight
+  (`adp::kInitialReliableCwnd`), adds one per ack (slow start) up to the window or its first loss, then one per round
+  trip. A loss halves it, once per window of data, never below 4 (`kMinReliableCwnd`). It grows only while the sender
+  fills it (an idle link's limit stays where it was), and losses before the session (a handshake resent to a peer not
+  there yet) don't count.
+- **Fast retransmit.** Acks are per packet, so a gap is plain: a packet still unacked when one sent three after it
+  (`kFastRetransmitAfter`) is acked is resent at once, its timer restarted undoubled.
+- `ReliableCreditsRemaining()` and `WindowFull` follow the limit, so a channel's sender is paced by it as before by the
+  window. `adp::ConnectionStats` gains `reliable_cwnd` and `fast_retransmits`.
+
+Measured with the in-memory socket buffer (`MemoryDatagramIo::SetReceiveBuffer`, testing): 4 × 1 MiB Bulk frames into
+208 KiB took 24.9 s of virtual time (205 drops) and now take 0.52 s (39 drops); into 8 MiB, 0.30 s with no drop.
+
 ## Send budgets (v8.5)
 
 Phase 2's last step in Amp (TC006, "one controller per bitrate"): **`AmpRuntime::SendBudget(link)`** (and

@@ -363,7 +363,7 @@ TEST_F(AdpEdgeTest, AHandshakePacketLostAcrossTheUpgradeIsResentUnderItsOwnKey) 
   ASSERT_EQ(u.at_a.size(), 1u) << "A, still on the pre-session key, takes the resend";
   EXPECT_EQ(u.at_a[0], (std::vector<uint8_t>{'f', 'i', 'n'}));
   // A's ack went out under the pre-session key; B, upgraded, still takes it for that packet.
-  EXPECT_EQ(u.b->ReliableCreditsRemaining(), pp::adp::kDefaultReliableWindow);
+  EXPECT_EQ(u.b->ReliableCreditsRemaining(), u.b->ReliableWindowNow());
 }
 
 TEST_F(AdpEdgeTest, ALateHandshakeDuplicateUnderTheOldKeyIsAckedNotDeliveredAgain) {
@@ -375,7 +375,7 @@ TEST_F(AdpEdgeTest, ALateHandshakeDuplicateUnderTheOldKeyIsAckedNotDeliveredAgai
   u.a->UpgradeBinder(Key(2)); // A finished on it; B has not upgraded yet
   u.ResendRound();            // B resends under the pre-session key
   EXPECT_EQ(u.at_a.size(), 1u) << "not delivered twice";
-  EXPECT_EQ(u.b->ReliableCreditsRemaining(), pp::adp::kDefaultReliableWindow) << "acked, B stops resending";
+  EXPECT_EQ(u.b->ReliableCreditsRemaining(), u.b->ReliableWindowNow()) << "acked, B stops resending";
 }
 
 TEST_F(AdpEdgeTest, AfterTheUpgradeTheOldKeyOnlySettlesTheHandshake) {
@@ -387,7 +387,7 @@ TEST_F(AdpEdgeTest, AfterTheUpgradeTheOldKeyOnlySettlesTheHandshake) {
   u.Pump();
   EXPECT_TRUE(u.at_a.empty());
   EXPECT_EQ(u.a->PeerKeepaliveIntervalMs(), 0u);
-  EXPECT_EQ(u.b->ReliableCreditsRemaining(), pp::adp::kDefaultReliableWindow - 1) << "not acked";
+  EXPECT_EQ(u.b->ReliableCreditsRemaining(), u.b->ReliableWindowNow() - 1) << "not acked";
   EXPECT_EQ(u.a->LastAuthRxMs(), 0) << "no liveness from the old key";
   u.b->Close();
   u.Pump();
@@ -402,7 +402,7 @@ TEST_F(AdpEdgeTest, AfterBothUpgradesDataIsUnderTheNewKey) {
   ASSERT_TRUE(u.b->Send(pp::adp::QosClass::Reliable, std::vector<uint8_t>{'d'}));
   u.Pump();
   ASSERT_EQ(u.at_a.size(), 1u);
-  EXPECT_EQ(u.b->ReliableCreditsRemaining(), pp::adp::kDefaultReliableWindow);
+  EXPECT_EQ(u.b->ReliableCreditsRemaining(), u.b->ReliableWindowNow());
 }
 
 } // namespace

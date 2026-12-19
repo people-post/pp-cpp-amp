@@ -321,6 +321,7 @@ TEST_F(AdpReliableTest, DeliverUnderMultiRateDropSoak) {
       op.peer = p.addr_b;
       op.rtx_interval_ms = 10;
       op.max_rtx = 60;
+      op.initial_reliable_cwnd = op.reliable_window; // all sent at once
       auto ca = p.ep_a->Open(op);
       ASSERT_TRUE(ca) << "rate=" << rate << " seed=" << seed;
 
@@ -703,6 +704,8 @@ struct WindowPair {
   Pair p = MakePair();
   std::shared_ptr<pp::adp::Connection> a;
   std::vector<uint32_t> got;
+  /** The whole window at once unless a test asks for the default start. */
+  size_t initial_cwnd = pp::adp::kDefaultReliableWindow;
 
   void Open() {
     p.ep_b->SetAcceptKey(Key());
@@ -712,6 +715,7 @@ struct WindowPair {
     op.id = Aid();
     op.mint_id = false;
     op.peer = p.addr_b;
+    op.initial_reliable_cwnd = initial_cwnd;
     auto ca = p.ep_a->Open(op);
     ASSERT_TRUE(ca);
     a = *ca;
@@ -757,6 +761,41 @@ TEST_F(AdpReliableTest, FullWindowDeliveredInOrderAfterEarlyLoss) {
   for (uint32_t i = 0; i < w.got.size(); ++i) {
     ASSERT_EQ(w.got[i], i + 1);
   }
+}
+
+// A lost packet that later packets' acks show missing is resent at once, not after its timeout, and the loss halves
+// the congestion limit (v9.10).
+TEST_F(AdpReliableTest, AGapShownByLaterAcksIsResentWithoutWaitingForTheTimer) {
+  WindowPair w;
+  w.Open();
+  w.p.io_a->DropNext(1);
+  for (uint32_t i = 1; i <= 10; ++i) {
+    ASSERT_TRUE(w.Send(i)) << i;
+  }
+  PumpBoth(w.p); // the clock does not move: no timer is due
+  ASSERT_EQ(w.got.size(), 10u);
+  for (uint32_t i = 0; i < w.got.size(); ++i) {
+    EXPECT_EQ(w.got[i], i + 1);
+  }
+  EXPECT_EQ(w.a->Stats().fast_retransmits, 1u);
+  EXPECT_EQ(w.a->Stats().retransmits, 1u);
+  EXPECT_LT(w.a->Stats().reliable_cwnd, pp::adp::kDefaultReliableWindow);
+}
+
+// A new connection puts kInitialReliableCwnd in flight, not the whole window, and the limit grows as acks come back.
+TEST_F(AdpReliableTest, ANewConnectionStartsBelowTheWindowAndGrowsWithAcks) {
+  WindowPair w;
+  w.initial_cwnd = pp::adp::kInitialReliableCwnd;
+  w.Open();
+  EXPECT_EQ(w.a->ReliableCreditsRemaining(), pp::adp::kInitialReliableCwnd);
+  uint32_t next = 1;
+  while (w.Send(next)) {
+    ++next;
+  }
+  EXPECT_EQ(next - 1, pp::adp::kInitialReliableCwnd) << "the start window, then WindowFull";
+  PumpBoth(w.p);
+  EXPECT_EQ(w.got.size(), pp::adp::kInitialReliableCwnd);
+  EXPECT_EQ(w.a->ReliableCreditsRemaining(), 2 * pp::adp::kInitialReliableCwnd) << "slow start: one more per ack";
 }
 
 // A packet the receiver cannot hold (its out-of-order hold is full) must not be

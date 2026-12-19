@@ -353,6 +353,69 @@ TEST(HostApiVerbsTest, APeerThatDoesNotOfferReportsGetsNone) {
 }
 
 /**
+ * A sends `frames` Bulk frames of 1 MiB at once (a transfer's chunks in flight) to B, whose socket's receive buffer is
+ * `rcvbuf` bytes (0: no limit; Linux's default is 208 KiB, each full datagram charged ~2.3 kB). Returns the virtual
+ * ms until B had every byte, or nullopt past `budget_ms`; `drops`: datagrams B's buffer dropped.
+ */
+std::optional<int64_t> BulkBurstInto(const size_t rcvbuf, const int frames, size_t& drops,
+                                     const int64_t budget_ms = 30'000) {
+  EXPECT_GE(sodium_init(), 0);
+  auto h = std::make_unique<AmpTestHarness>();
+  EXPECT_TRUE(AmpTestHarness::Build(*h, AmpTestLinkConfig()).isOk());
+  h->hub->SetClock(h->clock);
+  const LinkHandle link = Connect(*h);
+  auto received = std::make_shared<size_t>(0);
+  std::shared_ptr<pp::amp::ChannelSession> served;
+  h->runtime_b->SetProtocolHandler(kServed, [&h, &served, received](LinkHandle at, const std::string&, uint32_t id) {
+    served =
+        h->runtime_b->BindChannel(at, id, pp::amp::BulkChannelPolicy(), [received](pp::Roe<std::vector<uint8_t>> f) {
+          if (f) {
+            *received += f->size();
+          }
+          return true;
+        });
+  });
+  auto opened = std::make_shared<std::optional<ChannelRoe>>();
+  h->runtime_a->OpenChannel(link, kServed, pp::amp::BulkChannelPolicy(), [opened](ChannelRoe r) { *opened = r; });
+  RunUntil(*h, [&] { return opened->has_value(); });
+  EXPECT_TRUE(opened->has_value() && (*opened)->isOk());
+  auto bulk = h->runtime_a->BindChannel(link, (*opened)->value(), pp::amp::BulkChannelPolicy(),
+                                        [](pp::Roe<std::vector<uint8_t>>) { return true; });
+  EXPECT_NE(bulk, nullptr);
+  RunUntil(*h, [&] {
+    return served != nullptr && h->runtime_a->GetChannelState(link, (*opened)->value()) == ChannelState::Open;
+  });
+  h->io_b->SetReceiveBuffer(rcvbuf, 1100);
+  constexpr size_t kChunk = 1024 * 1024;
+  for (int i = 0; i < frames; ++i) {
+    const auto sent = bulk->Send(std::vector<uint8_t>(kChunk, 'c'), pp::amp::TrafficClass::ForegroundTransfer);
+    EXPECT_TRUE(sent.isOk()) << i << " " << (sent.isOk() ? "" : sent.error().message);
+  }
+  const size_t want = kChunk * static_cast<size_t>(frames);
+  const int64_t start = h->clock->NowMs();
+  RunUntil(*h, [&] { return *received >= want; }, budget_ms);
+  drops = h->io_b->ReceiveBufferDrops();
+  if (*received < want) {
+    return std::nullopt;
+  }
+  return h->clock->NowMs() - start;
+}
+
+// A Bulk burst into a socket with the OS default receive buffer (208 KiB): the window went out at line rate and
+// overflowed it, each loss waited out its own doubling timeout, and a transfer of a few MiB stalled for good while the
+// same socket with 8 MiB took milliseconds. The congestion limit and fast retransmit (v9.10) finish it soon.
+TEST(HostApiVerbsTest, ABulkBurstIntoASmallReceiveBufferStillFinishesSoon) {
+  size_t big_drops = 0;
+  const auto big = BulkBurstInto(8 * 1024 * 1024, 4, big_drops);
+  ASSERT_TRUE(big.has_value());
+  EXPECT_EQ(big_drops, 0u);
+  size_t small_drops = 0;
+  const auto small = BulkBurstInto(208 * 1024, 4, small_drops);
+  ASSERT_TRUE(small.has_value()) << "4 MiB never arrived through a 208 KiB receive buffer; drops=" << small_drops;
+  EXPECT_LT(*small, 3 * *big + 500) << "drops=" << small_drops;
+}
+
+/**
  * A's uplink a 100 kB/s bottleneck with 0.6 s of queue; A sends call video at 150 kB/s for `seconds`. Returns A's
  * connection stats at the end; `queue_ms` is the queueing delay its last second's frames met at the bottleneck (from
  * the receiver's reports: the controller's reading).

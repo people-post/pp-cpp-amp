@@ -56,6 +56,20 @@ inline constexpr size_t kDefaultReliableWindow = 128;
 /** Must cover the reliable send window (see ValidatePeerLinkConfig). */
 inline constexpr size_t kDefaultReplayWindow = kDefaultReliableWindow;
 inline constexpr int64_t kDefaultRtxIntervalMs = 50;
+/**
+ * The reliable send window's congestion limit (v9.10), in packets, under reliable_window: a new association starts
+ * with kInitialReliableCwnd in flight and adds one per ack until its first loss (slow start), then one per window
+ * (congestion avoidance); a loss halves it, once per window of data, never below kMinReliableCwnd. Without it the
+ * first window went out at line rate into a receiver's socket (a device's default 208 KiB holds ~90 full datagrams),
+ * every later window too, and the losses' doubling timeouts stalled a 3 MiB transfer that 8 MiB took 13 ms for.
+ */
+inline constexpr size_t kInitialReliableCwnd = 32;
+inline constexpr size_t kMinReliableCwnd = 4;
+/**
+ * Fast retransmit (v9.10): a reliable packet still unacked when one sent this many after it was acked is resent at
+ * once, not after its timeout (acks are per packet: the gap is plain).
+ */
+inline constexpr uint32_t kFastRetransmitAfter = 3;
 inline constexpr int kDefaultMaxRtx = 20;
 /**
  * An authenticated association resends a Reliable packet after its own round trip (RFC 6298: SRTT +
@@ -366,6 +380,9 @@ struct ConnectionStats {
   /** Its loss on best-effort packets, smoothed (‰), and what arrived as the reports show (bytes/s; 0: not known). */
   uint32_t path_loss_permille = 0;
   uint64_t delivered_bytes_per_s = 0;
+  /** The reliable window's congestion limit now (packets; kInitialReliableCwnd …) and the resends a gap made (v9.10). */
+  uint32_t reliable_cwnd = static_cast<uint32_t>(kInitialReliableCwnd);
+  uint64_t fast_retransmits = 0;
 };
 
 } // namespace pp::adp
