@@ -75,6 +75,8 @@ public:
   /** Link lifecycle events (Connected / Dropped+reason / PathChanged), posted like PeerConnected. */
   LinkEventListenerId AddLinkEventListener(LinkEventListener listener);
   void RemoveLinkEventListener(LinkEventListenerId id);
+  ChannelOpenListenerId AddChannelOpenListener(ChannelOpenListener listener);
+  void RemoveChannelOpenListener(ChannelOpenListenerId id);
 
   adp::Endpoint& GetEndpoint() { return endpoint_; }
   const std::string& LocalPeerId() const { return local_peer_id_; }
@@ -504,6 +506,10 @@ private:
   std::atomic<PeerConnectedListenerId> next_peer_connected_listener_id_{1};
   std::unordered_map<LinkEventListenerId, LinkEventListener> link_event_listeners_;
   std::atomic<LinkEventListenerId> next_link_event_listener_id_{1};
+  std::unordered_map<ChannelOpenListenerId, ChannelOpenListener> channel_open_listeners_;
+  std::atomic<ChannelOpenListenerId> next_channel_open_listener_id_{1};
+  /** Tell the channel-open listeners, off the caller's stack (as EmitLinkEvent). */
+  void EmitChannelOpen(ChannelOpenEvent event);
   /** Links that reached Connected (LinkEvent::was_connected); erased on DropLink. */
   std::unordered_set<LinkId> connected_link_ids_;
   /** MarkWarm / MarkHot requested before a link for the key existed. */

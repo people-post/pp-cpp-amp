@@ -745,6 +745,10 @@ TEST(PeerLinkTest, UnservedProtocolOpenIsRefusedPromptly) {
   bool served_called = false;
   fixture->mgr_b->SetProtocolHandler("/served/1",
                                      [&](LinkHandle, const std::string&, uint32_t) { served_called = true; });
+  std::vector<ChannelOpenEvent> opens_a;
+  std::vector<ChannelOpenEvent> opens_b;
+  fixture->mgr_a->AddChannelOpenListener([&](const ChannelOpenEvent& event) { opens_a.push_back(event); });
+  fixture->mgr_b->AddChannelOpenListener([&](const ChannelOpenEvent& event) { opens_b.push_back(event); });
 
   const auto open_and_wait = [&](const std::string& protocol) -> std::optional<bool> {
     std::optional<uint32_t> id;
@@ -774,6 +778,18 @@ TEST(PeerLinkTest, UnservedProtocolOpenIsRefusedPromptly) {
   EXPECT_TRUE(*served);
   EXPECT_TRUE(served_called);
   EXPECT_NE(fixture->mgr_a->FindLink("bob"), nullptr) << "a refused channel does not cost the link";
+
+  // v9.12: the channel opens each side was told — every one A opened; on B only the one a handler took.
+  fixture->PumpBoth();
+  ASSERT_EQ(opens_a.size(), 2u);
+  EXPECT_EQ(opens_a[0].protocol_id, "/not-served/1");
+  EXPECT_EQ(opens_a[1].protocol_id, "/served/1");
+  EXPECT_TRUE(opens_a[1].outbound);
+  EXPECT_FALSE(opens_a[1].peer_id.empty());
+  ASSERT_EQ(opens_b.size(), 1u) << "the refused open is not told";
+  EXPECT_EQ(opens_b[0].protocol_id, "/served/1");
+  EXPECT_FALSE(opens_b[0].outbound);
+  EXPECT_FALSE(opens_b[0].peer_id.empty());
 }
 
 // A channel opened on one link is awaited on that link: it opens there, and the link's drop fails

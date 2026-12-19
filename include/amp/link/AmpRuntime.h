@@ -340,6 +340,12 @@ public:
   PeerConnectedListenerId AddPeerConnectedListener(PeerConnectedListener listener);
   void RemovePeerConnectedListener(PeerConnectedListenerId id);
   void RemoveLinkEventListener(LinkEventListenerId id);
+  /**
+   * Each channel opened on a link (v9.12): this host's, and a peer's that a protocol handler took (ChannelOpenEvent);
+   * on the PostToIo lane, off the open's stack. Any thread.
+   */
+  ChannelOpenListenerId AddChannelOpenListener(ChannelOpenListener listener);
+  void RemoveChannelOpenListener(ChannelOpenListenerId id);
 
   /**
    * Any thread: from now on the lane publishes the link plane's state at each walk (LinkStateView), for LinkState()

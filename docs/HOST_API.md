@@ -193,7 +193,10 @@ a primer (so a punched link is never unasked) — and while the socket's memory 
 endpoint counts as sent to for one window: the mark is never a guess. False for outbound, carrier-backed and relayed
 links. Whether it proves reach of an address is the host's to judge. **`amp/AmpVersion.h`**, generated from the
 project's version: `PP_AMP_VERSION_MAJOR`/`MINOR`/`PATCH` and `PP_AMP_VERSION` (major·10⁶ + minor·10³ + patch), so a
-dependent that needs a later Amp than a consumer pinned stops with its own `#error` instead of a missing member.
+dependent that needs a later Amp than a consumer pinned stops with its own `#error` instead of a missing member. **`AmpRuntime::AddChannelOpenListener`**:
+each channel opened on a link (`ChannelOpenEvent`: the link, its PeerId, the protocol, which side opened it) — every
+one this host opens, and a peer's that a protocol handler took (not a refused one, not the capability channel); on the
+io lane, off the open's stack. What a host's list of the parties it talks to reads "why" from.
 
 The order: these docs (#69); the verbs above (#70); the driver (`AmpDriver`, #71, with the host's pump thread as the
 internal `DriverThread` and its tests); the port (`ProtocolPort`); then v7.2.0. Each is additive.

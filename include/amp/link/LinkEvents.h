@@ -219,4 +219,19 @@ inline const char* LinkEventKindName(const LinkEvent::Kind kind) {
 using LinkEventListener = std::function<void(const LinkEvent& event)>;
 using LinkEventListenerId = uint64_t;
 
+/**
+ * A channel opened on a link (v9.12): one this host opened (`outbound`), or one a peer opened that a protocol handler
+ * of this host's took. What a host's list of the parties it talks to reads "why" from. Not told: the capability
+ * channel, and a peer's open no handler took.
+ */
+struct ChannelOpenEvent {
+  LinkHandle handle;
+  /** The link's authenticated remote PeerId; empty on a link that never finished MSH. */
+  std::string peer_id;
+  std::string protocol_id;
+  bool outbound = false;
+};
+using ChannelOpenListener = std::function<void(const ChannelOpenEvent& event)>;
+using ChannelOpenListenerId = uint64_t;
+
 } // namespace pp::amp
