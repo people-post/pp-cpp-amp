@@ -32,6 +32,8 @@ Connection::Connection(Endpoint& endpoint, OpenParams params)
       // have in flight cannot be "too far".
       rx_rel_(std::max(params_.replay_window, params_.reliable_window), /*slide_on_gap=*/false) {
   authenticated_max_rtx_ = params_.max_rtx;
+  cwnd_ = static_cast<double>(std::max<size_t>(1, params_.initial_reliable_cwnd));
+  stats_.reliable_cwnd = static_cast<uint32_t>(ReliableWindowNow());
   if (params_.reduce_rtx_until_authenticated) {
     params_.max_rtx = std::min(params_.max_rtx, params_.dialer_backoff ? kPreAuthDialMaxRtx : kPreAuthMaxRtx);
   } else {
@@ -356,7 +358,8 @@ Connection::Roe<void> Connection::Send(QosClass qos, std::span<const uint8_t> pa
     return SendPacketAsFailure(Sealing() ? PacketType::DataBestEffort : PacketType::PlainBestEffort, tx_seq_be_,
                                payload, now);
   }
-  if (outstanding_.size() >= params_.reliable_window) {
+  if (outstanding_.size() >= ReliableWindowNow()) {
+    window_filled_ = true;
     return Failure::Of(Err::WindowFull, "adp: reliable window full");
   }
   if (tx_seq_rel_ == 0xffffffffu) {
@@ -374,11 +377,13 @@ Connection::Roe<void> Connection::Send(QosClass qos, std::span<const uint8_t> pa
   o.base_backoff = authenticated_ ? rto_backoff_ : 0;
   o.next_rtx_ms = now + RetransmitIntervalMs(o.base_backoff);
   o.attempts = 0;
+  o.sent_mark = tx_seq_rel_;
   o.first_sent_ms = now;
   // The seq is taken: track the packet whatever this first send does. A
   // failed send is then just a lost packet that the retransmit timer resends;
   // dropping it would leave a seq gap the receiver waits on forever.
   outstanding_.push_back(std::move(o));
+  window_filled_ = window_filled_ || outstanding_.size() >= ReliableWindowNow();
   endpoint_->NoteResendPending(id_, outstanding_.back().next_rtx_ms);
   endpoint_->NoteReliableSent();
   ++stats_.reliable_sent;
@@ -445,6 +450,64 @@ void Connection::NotePathEstimate(const int64_t now_ms) {
   stats_.delivered_bytes_per_s = e.delivered_bytes_per_s;
 }
 
+void Connection::Resend(Outstanding& o, const int64_t now_ms) {
+  ++o.attempts;
+  o.sent_mark = tx_seq_rel_;
+  endpoint_->NoteRetransmit();
+  ++stats_.retransmits;
+  // Resealed under the current key: the same bytes under the same (space, number), so the same ciphertext unless
+  // a rekey came between. A plain (handshake) packet from before the upgrade goes under the key it first went out
+  // with: the peer of a handshake that finished here first still checks the pre-session key, and a resend under
+  // the new one never got through (the dial timed out).
+  const PeerKey* key = o.before_upgrade && pre_upgrade_key_ && !IsSealed(o.type) ? &*pre_upgrade_key_ : nullptr;
+  (void)SendPacket(o.type, o.seq, o.payload, now_ms, key);
+}
+
+void Connection::GrowWindowOnAck(const uint32_t seq) {
+  // Acks for the window a loss was answered in don't grow it again; nor do acks while the sender never filled it
+  // (a limit grown then would hold for a burst the path never carried).
+  const bool grow = window_filled_ && seq > recovery_seq_;
+  if (outstanding_.empty()) {
+    window_filled_ = false;
+  }
+  if (!grow) {
+    return;
+  }
+  const double cap = static_cast<double>(params_.reliable_window);
+  if (ssthresh_ <= 0 || cwnd_ < ssthresh_) {
+    cwnd_ = std::min(cap, cwnd_ + 1.0); // slow start: doubles each round trip
+  } else {
+    cwnd_ = std::min(cap, cwnd_ + 1.0 / cwnd_); // one more each round trip
+  }
+  stats_.reliable_cwnd = static_cast<uint32_t>(ReliableWindowNow());
+}
+
+void Connection::CutWindowOnLoss(const uint32_t seq) {
+  // Before the session, a resend means the peer isn't there yet (or has no keys yet), not a full path.
+  if (!authenticated_ || seq <= recovery_seq_) {
+    return; // and this window's loss was answered already: one cut per window of data
+  }
+  const double flight = std::min(cwnd_, static_cast<double>(outstanding_.size()));
+  ssthresh_ = std::max(static_cast<double>(kMinReliableCwnd), flight / 2.0);
+  cwnd_ = ssthresh_;
+  recovery_seq_ = tx_seq_rel_;
+  stats_.reliable_cwnd = static_cast<uint32_t>(ReliableWindowNow());
+}
+
+void Connection::FastRetransmit(const int64_t now_ms) {
+  for (auto& o : outstanding_) {
+    if (o.sent_mark + kFastRetransmitAfter > highest_acked_rel_ || o.attempts >= params_.max_rtx) {
+      continue;
+    }
+    CutWindowOnLoss(o.seq);
+    // The timer restarts from the current timeout, undoubled: nothing timed out.
+    o.next_rtx_ms = now_ms + RetransmitIntervalMs(o.base_backoff + o.timeouts);
+    endpoint_->NoteResendPending(id_, o.next_rtx_ms);
+    ++stats_.fast_retransmits;
+    Resend(o, now_ms);
+  }
+}
+
 void Connection::Tick(int64_t now_ms) {
   if (closed_) {
     return;
@@ -456,20 +519,14 @@ void Connection::Tick(int64_t now_ms) {
     if (o.attempts >= params_.max_rtx) {
       continue;
     }
-    ++o.attempts;
-    const int doublings = o.base_backoff + o.attempts;
+    CutWindowOnLoss(o.seq);
+    ++o.timeouts;
+    const int doublings = o.base_backoff + o.timeouts;
     if (authenticated_) {
       rto_backoff_ = std::max(rto_backoff_, std::min(doublings, 8));
     }
     o.next_rtx_ms = now_ms + RetransmitIntervalMs(doublings);
-    endpoint_->NoteRetransmit();
-    ++stats_.retransmits;
-    // Resealed under the current key: the same bytes under the same (space, number), so the same ciphertext unless
-    // a rekey came between. A plain (handshake) packet from before the upgrade goes under the key it first went out
-    // with: the peer of a handshake that finished here first still checks the pre-session key, and a resend under
-    // the new one never got through (the dial timed out).
-    const PeerKey* key = o.before_upgrade && pre_upgrade_key_ && !IsSealed(o.type) ? &*pre_upgrade_key_ : nullptr;
-    (void)SendPacket(o.type, o.seq, o.payload, now_ms, key);
+    Resend(o, now_ms);
   }
   // Drop permanently failed from front.
   while (!outstanding_.empty() && outstanding_.front().attempts >= params_.max_rtx &&
@@ -632,15 +689,20 @@ void Connection::HandleAuthenticated(const WirePacket& pkt, const IpEndpoint& fr
 
   switch (pkt.type) {
     case PacketType::Ack: {
-      for (const Outstanding& o : outstanding_) {
-        if (o.seq == pkt.seq && o.attempts == 0) {
-          NoteRttSample(now_ms - o.first_sent_ms); // Karn: never a retransmitted one
-          break;
-        }
+      const auto acked = std::find_if(outstanding_.begin(), outstanding_.end(),
+                                      [&](const Outstanding& o) { return o.seq == pkt.seq; });
+      if (acked == outstanding_.end()) {
+        break; // a duplicate, or for a packet given up on
       }
-      outstanding_.erase(std::remove_if(outstanding_.begin(), outstanding_.end(),
-                                        [&](const Outstanding& o) { return o.seq == pkt.seq; }),
-                         outstanding_.end());
+      if (acked->attempts == 0) {
+        NoteRttSample(now_ms - acked->first_sent_ms); // Karn: never a retransmitted one
+      }
+      outstanding_.erase(acked);
+      GrowWindowOnAck(pkt.seq);
+      if (pkt.seq > highest_acked_rel_) {
+        highest_acked_rel_ = pkt.seq;
+        FastRetransmit(now_ms);
+      }
       break;
     }
     case PacketType::Close: {

@@ -12,7 +12,7 @@ dialed or accepted):
 
 | Field | Default | Meaning |
 |-------|---------|---------|
-| `reliable_window` | 128 | Unacked Reliable packets in flight per connection |
+| `reliable_window` | 128 | Unacked Reliable packets in flight per connection, at most: a congestion limit under it starts at 32 and follows loss (v9.10) |
 | `replay_window` | 128 | Reliable replay window (must cover the send window) |
 | `rtx_interval_ms` | 50 | Retransmit interval until a round trip is measured, then the floor of the adaptive one (below) |
 | `max_rtx` | 20 | Retransmits before a packet is given up |

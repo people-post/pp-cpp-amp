@@ -94,6 +94,14 @@ Roe<void> MemoryDatagramIo::SendTo(const IpEndpoint& peer, std::span<const uint8
   return {};
 }
 
+void MemoryDatagramIo::SetReceiveBuffer(const size_t bytes, const size_t per_datagram_overhead) {
+  hub_->SetReceiveBuffer(*this, bytes, per_datagram_overhead);
+}
+
+size_t MemoryDatagramIo::ReceiveBufferDrops() const {
+  return hub_->ReceiveBufferDrops(*this);
+}
+
 void MemoryDatagramIo::SetBottleneck(const uint64_t bytes_per_s, const size_t queue_bytes) {
   bottleneck_bytes_per_s_ = bytes_per_s;
   bottleneck_queue_bytes_ = queue_bytes;
@@ -144,7 +152,27 @@ Roe<void> MemoryDatagramHub::Deliver(const IpEndpoint& from, const IpEndpoint& t
 void MemoryDatagramHub::Enqueue(const IpEndpoint& to, IpEndpoint from, std::vector<uint8_t> datagram,
                                 const int64_t not_before_ms) {
   std::lock_guard lock(mu_);
+  if (auto it = ios_.find(to); it != ios_.end() && it->second->rcvbuf_bytes_ > 0) {
+    MemoryDatagramIo& io = *it->second;
+    const size_t charge = datagram.size() + io.rcvbuf_overhead_;
+    if (io.rcvbuf_held_ + charge > io.rcvbuf_bytes_) {
+      ++io.rcvbuf_drops_; // the socket's buffer is full: dropped on arrival
+      return;
+    }
+    io.rcvbuf_held_ += charge;
+  }
   queues_[to].push_back(Held{std::move(from), std::move(datagram), not_before_ms});
+}
+
+void MemoryDatagramHub::SetReceiveBuffer(MemoryDatagramIo& io, const size_t bytes, const size_t overhead) {
+  std::lock_guard lock(mu_);
+  io.rcvbuf_bytes_ = bytes;
+  io.rcvbuf_overhead_ = overhead;
+}
+
+size_t MemoryDatagramHub::ReceiveBufferDrops(const MemoryDatagramIo& io) const {
+  std::lock_guard lock(mu_);
+  return io.rcvbuf_drops_;
 }
 
 void MemoryDatagramHub::SetClock(std::shared_ptr<const Clock> clock) {
@@ -168,6 +196,10 @@ Roe<std::optional<std::pair<IpEndpoint, std::vector<uint8_t>>>> MemoryDatagramHu
   }
   Held pkt = std::move(it->second.front());
   it->second.pop_front();
+  if (auto io = ios_.find(local); io != ios_.end() && io->second->rcvbuf_bytes_ > 0) {
+    const size_t charge = pkt.datagram.size() + io->second->rcvbuf_overhead_;
+    io->second->rcvbuf_held_ -= std::min(io->second->rcvbuf_held_, charge);
+  }
   return std::optional<std::pair<IpEndpoint, std::vector<uint8_t>>>{
       std::pair<IpEndpoint, std::vector<uint8_t>>{std::move(pkt.from), std::move(pkt.datagram)}};
 }

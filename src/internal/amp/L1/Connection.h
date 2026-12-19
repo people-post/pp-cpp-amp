@@ -2,6 +2,8 @@
 // include path (v8). A host uses AmpStack and AmpRuntime instead.
 #pragma once
 
+#include <algorithm>
+
 #include "amp/L1/BestEffortFeedback.h"
 #include "amp/L1/PathRateController.h"
 #include "amp/L1/Clock.h"
@@ -34,6 +36,8 @@ struct OpenParams {
   size_t reliable_window = kDefaultReliableWindow;
   int64_t rtx_interval_ms = kDefaultRtxIntervalMs;
   int max_rtx = kDefaultMaxRtx;
+  /** The reliable congestion limit a new connection starts at (tests that fill the whole window at once raise it). */
+  size_t initial_reliable_cwnd = kInitialReliableCwnd;
   /** Liveness floor for a cold connection (see LivenessWindowMs). */
   int64_t alive_timeout_ms = kAliveTimeoutMs;
 
@@ -148,10 +152,15 @@ public:
 
   /** Slots left before the next Reliable Send returns WindowFull. */
   size_t ReliableCreditsRemaining() const {
-    if (outstanding_.size() >= params_.reliable_window) {
+    const size_t window = ReliableWindowNow();
+    if (outstanding_.size() >= window) {
       return 0;
     }
-    return params_.reliable_window - outstanding_.size();
+    return window - outstanding_.size();
+  }
+  /** How many reliable packets may be in flight now: reliable_window, under the congestion limit (v9.10). */
+  size_t ReliableWindowNow() const {
+    return std::max<size_t>(1, std::min(params_.reliable_window, static_cast<size_t>(cwnd_)));
   }
 
   void OnMessage(MessageHandler handler) { on_message_ = std::move(handler); }
@@ -318,12 +327,33 @@ private:
     std::vector<uint8_t> payload;
     int64_t next_rtx_ms = 0;
     int attempts = 0;
+    /** The resends its timer made (attempts less the fast ones): each doubles the next timeout. */
+    int timeouts = 0;
+    /** tx_seq_rel_ when it last went out: acks for this many past it (kFastRetransmitAfter) mean that copy is lost. */
+    uint32_t sent_mark = 0;
     /** rto_backoff_ when first sent: its resends double from there. */
     int base_backoff = 0;
     /** First send (a round-trip sample when acked before any retransmit). */
     int64_t first_sent_ms = 0;
   };
   std::deque<Outstanding> outstanding_;
+  /** The reliable congestion limit (packets, fractional while it grows by 1/cwnd an ack) and its slow-start bound. */
+  double cwnd_ = 0;     // from params_.initial_reliable_cwnd
+  double ssthresh_ = 0; // 0: none yet (slow start up to reliable_window)
+  /** A loss of a packet at or before this seq was answered already: one cut per window of data. */
+  uint32_t recovery_seq_ = 0;
+  /** The highest reliable seq acked (fast retransmit's measure). */
+  uint32_t highest_acked_rel_ = 0;
+  /** The sender filled the window since the flight was last empty: acks may grow it (an idle limit never grows). */
+  bool window_filled_ = false;
+  /** A first ack for `seq`: the limit grows if the window was filled. */
+  void GrowWindowOnAck(uint32_t seq);
+  /** `seq` was lost (a timeout or a gap): halve the limit unless this window's loss was answered already. */
+  void CutWindowOnLoss(uint32_t seq);
+  /** Resend `o` now (a timeout or a gap): the timer doubles from here. */
+  void Resend(Outstanding& o, int64_t now_ms);
+  /** Resend at once each first-sent packet kFastRetransmitAfter or more behind the highest acked. */
+  void FastRetransmit(int64_t now_ms);
   ConnectionStats stats_;
   BestEffortFeedback feedback_;
   PathRateController rate_controller_;

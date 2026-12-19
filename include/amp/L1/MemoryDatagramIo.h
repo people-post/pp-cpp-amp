@@ -66,6 +66,14 @@ public:
    * that would overfill the queue is dropped (tail drop), as a congested access link does. 0: no bottleneck.
    */
   void SetBottleneck(uint64_t bytes_per_s, size_t queue_bytes);
+  /**
+   * Tests: this socket's receive buffer holds `bytes` of datagrams not yet read, each charged its size plus
+   * `per_datagram_overhead` (a kernel's bookkeeping: Linux charges a full 1232-byte datagram about 2.3 kB). One that
+   * arrives to a full buffer is dropped, as a socket drops it (v9.10). 0: no limit (the default).
+   */
+  void SetReceiveBuffer(size_t bytes, size_t per_datagram_overhead = 1100);
+  /** Datagrams dropped at this socket's full receive buffer (SetReceiveBuffer). */
+  size_t ReceiveBufferDrops() const;
 
   ~MemoryDatagramIo() override;
 
@@ -88,6 +96,13 @@ private:
   std::deque<std::pair<int64_t, size_t>> bottleneck_held_;
   /** The hub's delivery time for a datagram of `bytes` sent now; nullopt: the queue is full (dropped). */
   std::optional<int64_t> BottleneckArrival(size_t bytes);
+
+  friend class MemoryDatagramHub;
+  /** Hub-owned (its lock): the receive buffer's size, its charge per datagram, what it holds now and what it dropped. */
+  size_t rcvbuf_bytes_ = 0;
+  size_t rcvbuf_overhead_ = 0;
+  size_t rcvbuf_held_ = 0;
+  size_t rcvbuf_drops_ = 0;
 };
 
 /**
@@ -108,6 +123,9 @@ public:
   /** The clock bottlenecks schedule deliveries on (MemoryDatagramIo::SetBottleneck): the test's virtual one. */
   void SetClock(std::shared_ptr<const Clock> clock);
   int64_t NowMs() const;
+  /** MemoryDatagramIo::SetReceiveBuffer / ReceiveBufferDrops (under the hub's lock). */
+  void SetReceiveBuffer(MemoryDatagramIo& io, size_t bytes, size_t overhead);
+  size_t ReceiveBufferDrops(const MemoryDatagramIo& io) const;
 
 private:
   struct Held {
