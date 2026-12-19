@@ -86,6 +86,13 @@ TEST(OffLaneLockReportTest, SetupCallsDriversAndNestedLocksAreNotTold) {
   EXPECT_EQ(installed.Sites().size(), 1u);
 }
 
+TEST(OffLaneLockReportTest, ARuntimeMadeAndDestroyedOffTheLaneIsNotTold) {
+  ReporterInstalled installed;
+  auto h = Harness(); // each runtime's constructor wires its link manager under the io lock
+  h.reset();          // and its destructor, and the manager's, take it to tear down
+  EXPECT_TRUE(installed.Sites().empty());
+}
+
 TEST(OffLaneLockReportTest, TheClaimedDriverIsNotTold) {
   auto h = Harness();
   auto& rt = *h->runtime_a;

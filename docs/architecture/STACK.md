@@ -294,7 +294,8 @@ Its entry points:
   thread that drives no lane takes outside a setup call: the waits for the lane's turn that are
   left, with `WithIoLock`'s caller (file and line; none for a call inside Amp). Setup and teardown
   calls are marked (`IoLaneMutex::SetupScope`: Amp's own start, stop, setters, handler and
-  listener changes, `CancelTimer`, `BindChannel`, `RunAndWait`; a host marks its own); the claimed
+  listener changes, `CancelTimer`, `BindChannel`, `RunAndWait`, a runtime's construction and
+  destruction (v9.11.1); a host marks its own); the claimed
   driver and a thread driving by hand are not reported.
 - **A time budget per turn, opt-in.** A turn drains at most 32 posted tasks per drain, every due timer
   and every deferred task. `SetTurnBudget(budget)` also bounds the posted tasks and timers by time:

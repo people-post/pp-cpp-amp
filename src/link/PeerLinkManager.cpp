@@ -92,6 +92,7 @@ void PeerLinkManager::ApplyConfigToEndpoint() {
 }
 
 PeerLinkManager::~PeerLinkManager() {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(strand_mu_);
   // Nested carriers Bind to an outer link's Mux ([A024]). Unbind while every Mux still
   // exists — LinkTable Clear order is arbitrary and ~ChannelSession would UAF.
@@ -981,6 +982,7 @@ void PeerLinkManager::BeginOutboundDialLocked(const std::string& peer_key) {
 }
 
 void PeerLinkManager::SetHostResolver(HostResolveFn resolve) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(strand_mu_);
   host_resolver_ = std::move(resolve);
 }
@@ -2517,6 +2519,7 @@ PeerLinkHostPorts PeerLinkManager::MakeHostPorts() {
 }
 
 void PeerLinkManager::SetCompletionPoster(CompletionPoster poster) {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(strand_mu_);
   completion_poster_ = std::move(poster);
 }

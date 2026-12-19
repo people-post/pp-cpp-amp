@@ -131,15 +131,21 @@ class Topology:
                 "allow 1024-65535 0.0.0.0/0 1024-65535\n"
                 "deny 0-65535 0.0.0.0/0 0-65535\n"
             )
-        log = open(os.path.join(out, f"{router}-miniupnpd.log"), "w")
-        self.daemons.append(
-            subprocess.Popen(
-                ["ip", "netns", "exec", router, "miniupnpd", "-d", "-f", conf, "-P", f"/tmp/{router}-miniupnpd.pid"],
-                stdout=log,
-                stderr=subprocess.STDOUT,
-            )
+        log_path = os.path.join(out, f"{router}-miniupnpd.log")
+        log = open(log_path, "w")
+        daemon = subprocess.Popen(
+            ["ip", "netns", "exec", router, "miniupnpd", "-d", "-f", conf, "-P", f"/tmp/{router}-miniupnpd.pid"],
+            stdout=log,
+            stderr=subprocess.STDOUT,
         )
+        self.daemons.append(daemon)
         time.sleep(0.5)  # listening before the first request
+        if daemon.poll() is not None:
+            # A miniupnpd that refuses its config (an older one without ext_allow_private_ipv4) exits at once: say so,
+            # not the reach failure it would turn into.
+            with open(log_path) as f:
+                said = " | ".join(line.strip() for line in f if line.strip())
+            raise RuntimeError(f"{router}'s miniupnpd exited ({daemon.returncode}): {said}")
 
     def core(self, name, links, routes):
         """A core router: `links` are (bridge, cidr) it sits on, `routes` (prefix, via) it adds."""
