@@ -138,8 +138,14 @@ Carry forward the three-object discipline of the earlier libp2p stream stack (pi
 Domain state (call roster, SQLite, jitter buffers) lives on L4 consumers — not on Channel/Session objects.
 
 **Error escalation** follows the same hierarchy: each owner wraps its immediate child's
-`CodedFailure` (code remap + `AppendFrom` on `message`; the type is pp-cpp-common's). The link-level codes are `LinkErr`
-(`link/Types.h`).
+`CodedFailure` (code remap + `AppendFrom` on `message`; the type and its rules are pp-cpp-common's,
+[CODED_FAILURE.md](https://github.com/people-post/pp-cpp-common/blob/main/docs/CODED_FAILURE.md)). The link-level codes are `LinkErr` (`link/Types.h`). The wraps, child to parent:
+
+| Wrap | Child → parent codes |
+|------|----------------------|
+| `PeerLink::WrapConnectionFailure` | `adp::Connection::Err` → `PeerLink::Err`: `Closed`, `WindowFull` → `TransportUnavailable`; the rest (`PayloadTooLarge`, `SeqWrap`, `WireError`) → `TransportFailed` |
+| `PeerLinkManager::WrapPeerLinkFailure` | `PeerLink::Err` → `LinkErr`: `DialTimeout`, `DualDialLost`, `VersionMismatch`, `HandshakeFailed` keep their names; `TransportUnavailable`, `TransportFailed`, `NoConnection`, `CarrierClosed`, `CarrierEnqueueFailed` → `TransportFailed`; `NotConnected` → `AssociationNotReady`; the rest → `Generic` |
+| A channel's open (`AwaitChannelOpen`) | The open's outcome → `ChannelOpenErr` (`Refused`, `RefusedNoHandler`, `LinkGone`, `Timeout`; [HOST_API.md](../HOST_API.md)) |
 
 ## One association per peer pair (default)
 
@@ -154,7 +160,7 @@ Domain state (call roster, SQLite, jitter buffers) lives on L4 consumers — not
 
 **Dual-dial:** both sides may dial briefly; the link plane **elects** one Connected link (higher base58 PeerId’s outbound wins when both initiated; else keep already-Connected), then drops the loser **on Tick** (never `DropLink` the existing winner’s rival mid-`OnLinkEstablished` — UAF). Call-media OPEN glare stays on that single mux.
 
-**Ownership:** only the parent destroys a child (manager → link/mux → `ChannelSession` → callbacks signal only) — [A027](DECISIONS.md#a027--parent-only-destroy-l3l4-ownership-hierarchy), [AMP-CHANNEL § Ownership](../contracts/AMP-CHANNEL.md#ownership-hierarchy-a027).
+**Ownership:** only the parent destroys a child (manager → link/mux → `ChannelSession` → L4 slot; callbacks signal only) — the rules are [cpp-source-layout § 12](https://github.com/people-post/pp-specs/blob/main/programs/cpp-source-layout/README.md#12-ownership-and-lifetime); Amp's tree: [A027](DECISIONS.md#a027--parent-only-destroy-l3l4-ownership-hierarchy), [AMP-CHANNEL § Ownership](../contracts/AMP-CHANNEL.md#ownership-hierarchy-a027).
 
 Media vs control separation uses **channels + QoS**, not separate UDP associations.
 

@@ -255,25 +255,25 @@ A media-relay hop reachable only through a circuit is reached the same way: a ne
 
 ## Ownership hierarchy ([A027](../architecture/DECISIONS.md#a027--parent-only-destroy-l3l4-ownership-hierarchy))
 
-Amp's case of the **parent-only destroy** rule. Only the **parent** may destroy a child. Children may **request** close; they must not drop the durable owner mid-dispatch.
+Amp's tree. The rules themselves are the C++ repositories' one convention, [cpp-source-layout § 12](https://github.com/people-post/pp-specs/blob/main/programs/cpp-source-layout/README.md#12-ownership-and-lifetime)
+(CS024); this section says where they show up in Amp.
 
 ```text
 PeerLinkManager                 // owns PeerLink by key; elects/drops links (A026)
   └── PeerLink                  // owns ChannelMux
         └── ChannelMux          // owns channel records + handler slots
-              └── ChannelSession  // durable owner = L4 slot (bundle / relay Session / client_)
+              └── ChannelSession  // durable owner = the L4 consumer's slot
                     └── on_frame_ / on_closed_   // non-owning; signal only
 ```
 
-| Rule | Meaning |
+| § 12 rule | In Amp |
 |------|---------|
-| **Single durable owner** | One clear `shared_ptr`/`unique_ptr` slot owns each `ChannelSession`. Extra `shared_ptr`s are **dispatch pins** only (Bind holds a lock for the current mux callback). |
-| **Request ≠ destroy** | `CloseQuiet`, `return false` from `on_frame_`, and `on_closed` reasons are requests. Parent decides TearDown / erase / unbind. |
-| **No destroy-from-callback** | Frame/terminal callbacks must not erase the owning map entry or `reset()` the owning slot in a way that can drop the last durable ref before the callback returns. Prefer flag / deferred drop after dispatch (or next io tick). |
-| **Parent unbinds** | `ReleaseHandlers` / `SetDataHandler({})` is a parent step after close. `~ChannelSession` unbind is a safety net only. |
-| **No use-after-erase** | Copy fields out, then `erase(id)` — never touch the erased object (`AdoptClientChannel` pattern). |
-| **Callbacks non-owning** | Bind captures `weak_ptr` (or parent id + lookup), not a strong cycle into the L4 parent. |
-| **PeerLink parent-only** | Manager drops loser links ([A026](../architecture/DECISIONS.md#a026--one-session-per-peerid-under-dual-dial-mesh-election)). L4 must not keep a long-lived raw `PeerLink*`; resolve via `peer_key`. |
+| **1. Only the parent destroys** | `CloseQuiet`, `return false` from `on_frame_` and `on_closed` reasons are requests; the parent tears down, erases and unbinds (`ReleaseHandlers` / `SetDataHandler({})` after close). `~ChannelSession`'s unbind is a safety net only. |
+| **2. One durable owner; a pin is short** | One slot owns each `ChannelSession`. `Bind` pins it for the current mux callback only. |
+| **4. No use after erase** | Copy fields out, then `erase(id)` (the `AdoptClientChannel` pattern). |
+| **5. Observers do not own** | Bind captures `weak_ptr` (or parent id + lookup), not a strong cycle into the L4 parent. |
+| **7. Lifetime tickets** | One owner captures raw self through `pp::Lifetime`: `RuntimeCore` (`io_lifetime_`, the gate on its `IoExecutor`'s calls; `InvalidateAndWait` first thing in its destructor). |
+| **`PeerLink` parent-only** | The manager drops loser links ([A026](../architecture/DECISIONS.md#a026--one-session-per-peerid-under-dual-dial-mesh-election)). L4 keeps no long-lived raw `PeerLink*`; it resolves via `peer_key`. |
 
 **Mux:** copy handlers before invoke so parent unbind mid-callback does not destroy the running `std::function`. Mux never owns `ChannelSession`.
 

@@ -127,7 +127,8 @@ The transport's own decisions, in id order: how the wire, the session, the chann
 **Rules:** (1) one durable owner per `ChannelSession`; (2) no destroy-from-callback that can drop the last owner before dispatch returns; (3) parent unbinds (`ReleaseHandlers` / clear mux handlers) after close — dtor unbind is a safety net only; (4) never touch an object after its container erase; (5) Bind callbacks use `weak_ptr` (+ short-lived pin for the dispatch frame), not cycles into the L4 parent; (6) `PeerLink` drop is manager-only ([A026](#a026--one-session-per-peerid-under-dual-dial-mesh-election)); L4 resolves via `peer_key`.  
 **Transitional:** TearDown still runs from some L4 frame paths; `ChannelSession::Bind` pins `shared_ptr` for the dispatch so request-close does not UAF. Prefer migrating to “signal → parent drops after dispatch / next io tick.”  
 **Rationale:** Dual-dial TearDown-from-callback and media-relay `AdoptClientChannel` post-erase UAF showed child-driven destroy is the dual-dial/fanout crash class.  
-**Alternatives:** shared ownership everywhere; forbid any close from `on_frame_` (too rigid for glare/quote one-shot).
+**Alternatives:** shared ownership everywhere; forbid any close from `on_frame_` (too rigid for glare/quote one-shot).  
+**Amended (2026-12-16, CS024):** the rules are now the C++ repositories' one convention, [cpp-source-layout § 12](https://github.com/people-post/pp-specs/blob/main/programs/cpp-source-layout/README.md#12-ownership-and-lifetime). This entry keeps Amp's tree and the crash class that led to it; [AMP-CHANNEL.md § Ownership hierarchy](../contracts/AMP-CHANNEL.md#ownership-hierarchy-a027) maps each rule to Amp.
 
 ## A029 — A smaller packet: one sealed header, derived nonces, no second tag
 
