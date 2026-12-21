@@ -1,0 +1,3 @@
+# Fuzz seeds and kept inputs are bytes, replayed as they are on every platform.
+tests/fuzz/*/** -text
+tests/fuzz/support/** text=auto

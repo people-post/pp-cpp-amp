@@ -267,6 +267,29 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1
         run: ctest --test-dir build --output-on-failure --no-tests=error -j 4
 
+  # The fuzz targets (pp-specs cpp-source-layout CS027; tests/fuzz/README.md) under libFuzzer, ASan and UBSan: each runs
+  # its seeds and a fixed number of inputs from a fixed seed, so the same code gives the same result. Every other build
+  # replays the seeds as ordinary tests.
+  fuzz:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure (clang, libFuzzer, sanitizers)
+        env:
+          CC: clang
+          CXX: clang++
+        run: |
+          clang++ --version
+          flags="-fsanitize=address,undefined,fuzzer-no-link -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+          cmake -S . -B build-fuzz -DCMAKE_BUILD_TYPE=Release -DPP_FUZZ=ON -DPP_AMP_BUILD_TESTS=ON \
+            -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags"
+      - name: Build the fuzz targets
+        run: cmake --build build-fuzz --target pp_fuzz_targets -j 4
+      - name: Run them
+        run: ctest --test-dir build-fuzz -L fuzz --output-on-failure --no-tests=error
+
   # Another project adds this repository the documented way (docs/BUILD.md; pp-specs cpp-source-layout CS019).
   consumer:
     needs: changes
@@ -286,7 +309,7 @@ jobs:
   # reports no check of its own (a docs-only PR builds nothing, a scripts-only one Linux alone), so branch protection
   # asks for this one instead of each build.
   required:
-    needs: [format, changes, build, sanitize, consumer]
+    needs: [format, changes, build, sanitize, fuzz, consumer]
     if: always()
     runs-on: ubuntu-24.04
     steps:
