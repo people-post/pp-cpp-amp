@@ -33,8 +33,11 @@ By who can send the bytes, strangers first.
 | A peer after the handshake (anyone) | `ChannelMux::OnFrameInbound`: `ChannelWire::Decode` (and `DecodeLenUtf8Le`), opens, data, close, reset, FRAG through `MessageReassembly` | `channel_mux` |
 | Offers, records, rows, candidates | `ParseAdpMultiaddr`, `PeerIdFromMultiaddr` | `adp_multiaddr` |
 
-Sealed traffic (`Connection::OpenDatagram`, the session's AEAD) is reached with bytes only a peer holding the
-session's keys can make: the targets reach its refusal, and what it opens is read by `channel_zero` and `channel_mux`.
+Sealed traffic is reached with bytes only a peer holding the session's keys can make, so the targets reach its
+refusal and decode its headers, and what it opens is read by `channel_zero` and `channel_mux`. That holds for
+`Connection::OpenDatagram` (UDP), `PeerLink::DeliverSealedCarrierWire` (a carrier's sealed frames) and a tier
+carrier's Join (`PeerLink::AcceptTierCarrier`, `HandleTierCarrierFrame`), whose tag is made with the session's keys:
+`DecodeJoin` and the sealed headers are fuzzed in `carrier_payload`, and the paths past the key check aren't fuzzed.
 
 ## Seeds
 
