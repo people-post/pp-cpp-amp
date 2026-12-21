@@ -27,6 +27,8 @@ By who can send the bytes, strangers first.
 | Anyone on the internet | `WireCodec`: `Decode`, `DecodeSealedHeader`, `DecodeVersionNegotiation`, `DecodeClosePayload` (round trips) | `adp_wire_codec` |
 | Anyone (directly or through a relay) | `AmpAdpCarrier`: `DecodeKind`, `DecodeMshType`/`DecodeMshBody`/`DecodeMshChunk`, `DecodeSealedHeader`, `DecodeLaneData`/`DecodeLaneAck`, `DecodeJoin`; `MshMessages`: `DecodeHello`/`DecodePayload`/`DecodeFinished` (round trips) | `carrier_payload` |
 | Anyone | `MshAdpHandshake::HandleMsh` (both roles) | `msh_handshake` |
+| A stranger through a circuit relay | `PeerLink::HandleCarrierFrame`: lane frames, MSH pieces (`PushMshChunk`), the handshake | `carrier_frames` |
+| A stranger through a circuit relay | `CarrierLane::OnData` / `OnAck`, as `PeerLink::HandleLaneFrame` calls them | `carrier_lane` |
 
 Sealed traffic (`Connection::OpenDatagram`, the session's AEAD) is reached with bytes only a peer holding the
 session's keys can make: the targets reach its refusal.

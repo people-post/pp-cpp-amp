@@ -32,6 +32,17 @@ pp_fuzz_target(pp_amp_fuzz_msh_handshake
   SEEDS msh_handshake
   MAX_LEN 16384)
 
+# Bytes a stranger sends through a circuit relay (group B).
+pp_fuzz_target(pp_amp_fuzz_carrier_frames
+  SOURCES carrier_frames_fuzz.cpp
+  LINK pp_amp_fuzz_support
+  SEEDS carrier_frames
+  MAX_LEN 16384)
+pp_fuzz_target(pp_amp_fuzz_carrier_lane
+  SOURCES carrier_lane_fuzz.cpp
+  LINK pp_amp_fuzz_support
+  SEEDS carrier_lane)
+
 # Writes the seeds above from Amp's own encoders and a real handshake: `cmake --build <dir> --target
 # pp_amp_fuzz_seeds && <dir>/tests/fuzz/pp_amp_fuzz_seeds <this directory>`. Not part of a build.
 add_executable(pp_amp_fuzz_seeds EXCLUDE_FROM_ALL make_seeds.cpp)

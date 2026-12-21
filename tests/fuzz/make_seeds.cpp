@@ -235,6 +235,33 @@ void MshHandshakeSeeds(const Records& to_responder, const Records& to_initiator)
   Write("msh_handshake", "as_initiator", fuzz::JoinRecords(as_initiator));
 }
 
+void CarrierFrames(const Records& to_responder) {
+  Records frames;
+  for (const auto& [type, body] : to_responder) {
+    auto chunks = AmpAdpCarrier::EncodeMshChunked(static_cast<MshMessageType>(type), body);
+    if (!chunks) {
+      Fail("cannot encode an msh message");
+    }
+    for (const auto& chunk : *chunks) {
+      frames.emplace_back(0, chunk);
+    }
+  }
+  Write("carrier_frames", "handshake", fuzz::JoinRecords(frames));
+  Write("carrier_frames", "hello", fuzz::JoinRecords({frames.front()}));
+}
+
+void CarrierLaneSeeds() {
+  const Bytes inner = {1, 0, 0, 0, 9, 7, 7, 7};
+  Records records;
+  for (uint32_t seq = 1; seq <= 4; ++seq) {
+    records.emplace_back(0, AmpAdpCarrier::EncodeLaneData(seq == 3 ? 5 : seq, inner));
+  }
+  records.emplace_back(0, AmpAdpCarrier::EncodeLaneAck(LaneAckFields{2, 0x1}));
+  records.emplace_back(0, AmpAdpCarrier::EncodeLaneData(3, inner));
+  records.emplace_back(0, AmpAdpCarrier::EncodeLaneAck(LaneAckFields{4, 0}));
+  Write("carrier_lane", "in_and_out_of_order", fuzz::JoinRecords(records));
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -249,5 +276,7 @@ int main(int argc, char** argv) {
   AdpWireCodec(sent);
   CarrierPayload(to_responder);
   MshHandshakeSeeds(to_responder, to_initiator);
+  CarrierFrames(to_responder);
+  CarrierLaneSeeds();
   return 0;
 }
