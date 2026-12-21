@@ -125,7 +125,9 @@ private:
    * Does not call into mux_ — only clears local state ([A027] / dangling mux safety).
    */
   void OrphanFromMux();
-  ChannelMux* Mux() { return mux_; }
+  ChannelMux* Mux() { return LiveMux(); }
+  /** mux_ while it is attached; null (and mux_ dropped) once it was detached or destroyed (ChannelMux::Lifetime). */
+  ChannelMux* LiveMux();
 
   /** The payloads sent from inside a write, after it. */
   void SendReentrant();
@@ -146,6 +148,7 @@ private:
   void InstallMuxHandlers();
 
   ChannelMux* mux_ = nullptr;
+  std::weak_ptr<const void> mux_life_;
   uint32_t channel_id_ = 0;
   ChannelPolicy policy_;
   /** Shared, so a frame pins it with a reference count (A027) rather than a copy of the callable and its captures. */

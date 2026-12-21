@@ -26,6 +26,13 @@ ChannelSession::~ChannelSession() {
   ReleaseHandlers();
 }
 
+ChannelMux* ChannelSession::LiveMux() {
+  if (mux_ && mux_life_.expired()) {
+    mux_ = nullptr; // detached or destroyed: its notice for this channel may still be to come
+  }
+  return mux_;
+}
+
 void ChannelSession::InstallMuxHandlers() {
   if (!mux_) {
     return;
@@ -86,6 +93,7 @@ void ChannelSession::OnMuxTerminal(const char* reason) {
 void ChannelSession::Bind(ChannelMux& mux, const uint32_t channel_id, ChannelPolicy policy, FrameHandler on_frame,
                           ClosedCallback on_closed) {
   mux_ = &mux;
+  mux_life_ = mux.Lifetime();
   channel_id_ = channel_id;
   policy_ = std::move(policy);
   on_frame_ = SharedFrameHandler(std::move(on_frame));
@@ -103,7 +111,7 @@ void ChannelSession::SetFrameHandler(FrameHandler on_frame) {
 }
 
 Roe<void> ChannelSession::SetPolicy(ChannelPolicy policy) {
-  if (closed_ || !mux_) {
+  if (closed_ || !LiveMux()) {
     return Error("amp channel session: not bound");
   }
   if (auto applied = mux_->ApplyChannelPolicy(channel_id_, policy); !applied) {
@@ -114,7 +122,7 @@ Roe<void> ChannelSession::SetPolicy(ChannelPolicy policy) {
 }
 
 Roe<void> ChannelSession::SetTrafficClass(const TrafficClass cls) {
-  if (closed_ || !mux_) {
+  if (closed_ || !LiveMux()) {
     return Error("amp channel session: not bound");
   }
   if (auto applied = mux_->SetTrafficClass(channel_id_, cls); !applied) {
@@ -125,7 +133,7 @@ Roe<void> ChannelSession::SetTrafficClass(const TrafficClass cls) {
 }
 
 Roe<void> ChannelSession::SetKeepaliveTier(const KeepaliveTier tier) {
-  if (closed_ || !mux_) {
+  if (closed_ || !LiveMux()) {
     return Error("amp channel session: not bound");
   }
   if (auto applied = mux_->SetKeepaliveTier(channel_id_, tier); !applied) {
@@ -173,7 +181,7 @@ pp::CodedRoe<void, ChannelSendErr> ChannelSession::SendOwned(std::vector<uint8_t
                                                              const std::optional<TrafficClass> cls,
                                                              const TrafficOrigin origin) {
   using Failure = pp::CodedFailure<ChannelSendErr>;
-  if (closed_ || !mux_) {
+  if (closed_ || !LiveMux()) {
     return Failure::Of(ChannelSendErr::Closed, "amp channel: send on a closed session");
   }
   if (write_inflight_) {
@@ -197,7 +205,7 @@ pp::CodedRoe<void, ChannelSendErr> ChannelSession::SendSpan(const std::span<cons
                                                             const std::optional<TrafficClass> cls,
                                                             const TrafficOrigin origin) {
   using Failure = pp::CodedFailure<ChannelSendErr>;
-  if (closed_ || !mux_) {
+  if (closed_ || !LiveMux()) {
     return Failure::Of(ChannelSendErr::Closed, "amp channel: send on a closed session");
   }
   if (write_inflight_) {
@@ -219,7 +227,7 @@ pp::CodedRoe<void, ChannelSendErr> ChannelSession::SendSpan(const std::span<cons
 }
 
 void ChannelSession::SendReentrant() {
-  while (!reentrant_.empty() && !closed_ && mux_) {
+  while (!reentrant_.empty() && !closed_ && LiveMux()) {
     Reentrant next = std::move(reentrant_.front());
     reentrant_.pop_front();
     write_inflight_ = true;
@@ -264,7 +272,7 @@ void ChannelSession::FinishClosed(const char* reason) {
 }
 
 void ChannelSession::Close() {
-  if (closed_ || !mux_) {
+  if (closed_ || !LiveMux()) {
     return;
   }
   closed_ = true;
@@ -273,7 +281,7 @@ void ChannelSession::Close() {
 }
 
 void ChannelSession::CloseQuiet() {
-  if (closed_ || !mux_) {
+  if (closed_ || !LiveMux()) {
     return;
   }
   closed_ = true;
@@ -284,7 +292,7 @@ void ChannelSession::CloseQuiet() {
 void ChannelSession::ReleaseHandlers() {
   on_frame_ = nullptr;
   on_closed_ = {};
-  if (!mux_) {
+  if (!LiveMux()) {
     return;
   }
   ChannelMux* mux = mux_;
@@ -305,7 +313,7 @@ void ChannelSession::OrphanFromMux() {
 }
 
 void ChannelSession::Reset(const uint32_t code) {
-  if (closed_ || !mux_) {
+  if (closed_ || !LiveMux()) {
     return;
   }
   closed_ = true;

@@ -147,6 +147,13 @@ public:
    * write or on destruction).
    */
   std::vector<std::function<void()>> DetachAllChannels();
+  /**
+   * Expires when the mux is detached (DetachAllChannels) or destroyed. A session bound to it checks this before each
+   * call into it: a link drop's notices run one by one after the mux is gone, and a closed callback run by one notice
+   * (a bridge closing its other side, a service closing its other lane) reaches sessions whose own notice is still to
+   * come.
+   */
+  std::weak_ptr<const void> Lifetime() const { return lifetime_; }
 
   /**
    * RESET codes beside kChannelResetCodeDefault (L3/Types.h: what every reset sent so far carries — ChannelSession::Reset,
@@ -255,6 +262,9 @@ public:
   void OnTransportCredit() { FlushQueued(); }
 
 private:
+  /** Lifetime()'s token: reset by DetachAllChannels and the destructor. */
+  std::shared_ptr<const int> lifetime_ = std::make_shared<const int>(0);
+
   struct ChannelRecord {
     uint32_t id = 0;
     std::string protocol_id;

@@ -141,6 +141,7 @@ ChannelMux::ChannelMux(const bool initiator) : now_ms_(DefaultNowMs) {
 }
 
 ChannelMux::~ChannelMux() {
+  lifetime_.reset();
   if (uplink_) {
     uplink_->Forget(this);
   }
@@ -532,6 +533,7 @@ void ChannelMux::ClearProtocolHandlers() {
 
 std::vector<std::function<void()>> ChannelMux::DetachAllChannels() {
   std::vector<std::function<void()>> notices;
+  lifetime_.reset(); // every session bound here stops calling in, told yet or not
   scheduler_.Clear();
   if (uplink_) {
     uplink_->Forget(this);
