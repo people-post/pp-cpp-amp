@@ -44,7 +44,7 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build &
 Tests (`PP_AMP_BUILD_TESTS`) and the lab node (`PP_AMP_BUILD_LAB`, `tools/lab`) are on when this is the top-level
 project. `-DPP_SIBLINGS_DIR=..` builds against local checkouts; see [docs/BUILD.md](docs/BUILD.md). CI builds and tests
 on Linux, Windows and macOS (a draft or non-platform PR: Linux only), runs an address and undefined-behaviour sanitizer
-build (Debug), and builds `cmake/consumers/basic`; `required` gathers them, and docs-only changes skip the builds.
+build (Debug) and the fuzz targets under libFuzzer (`tests/fuzz/`), and builds `cmake/consumers/basic`; `required` gathers them, and docs-only changes skip the builds.
 `lab-nightly` runs the lab.
 
 ## Rules here
@@ -69,5 +69,6 @@ build (Debug), and builds `cmake/consumers/basic`; `required` gathers them, and 
 | A host-facing change | `include/amp/`, [docs/HOST_API.md](docs/HOST_API.md) |
 | Tuning, budgets, keepalive | [docs/ops/TUNING.md](docs/ops/TUNING.md), [docs/architecture/KEEPALIVE.md](docs/architecture/KEEPALIVE.md) |
 | A fault or perf case | `docs/testing/`, `tests/integration/`, `tests/perf/` |
+| A decoder of outside bytes (its fuzz target) | [tests/fuzz/README.md](tests/fuzz/README.md) |
 | A lab scenario | `tools/lab/` |
 | Release | README, "Versions": version bump last, tag the green merge commit |

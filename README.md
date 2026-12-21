@@ -15,6 +15,7 @@ src/L3/               L3 implementation + unit tests
 src/link/             Link layer + unit tests
 tests/support/        Tier B test harness (PeerId stub)
 tests/integration/    Cross-layer integration tests
+tests/fuzz/           Fuzz targets of every decoder of outside bytes, and their seeds
 ```
 
 Consumers include headers as `#include "amp/link/AmpRuntime.h"` (include root is `include/`). Only the supported and
