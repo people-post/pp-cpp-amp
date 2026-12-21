@@ -335,6 +335,20 @@ void ChannelMuxSeeds() {
   Write("channel_mux", "unserved_then_reset", fuzz::JoinRecords({{0, *other_wire}, {0, *reset_wire}}));
 }
 
+void AdpMultiaddrSeeds() {
+  const std::string wire = AdpMultiaddrVersionToken();
+  const std::vector<std::pair<std::string, std::string>> texts = {
+      {"ip4", "/ip4/203.0.113.7/udp/4001/adp/" + wire + "/p2p/QmFuzzDialer"},
+      {"ip6", "/ip6/2001:db8::1/udp/4001/adp/" + wire + "/p2p/QmFuzzDialer"},
+      {"dns4", "/dns4/node.example/udp/443/adp/" + wire + "/p2p/QmFuzzDialer"},
+      {"no_peer", "/ip4/10.0.0.1/udp/1000/adp/" + wire},
+      {"old_wire", "/ip4/10.0.0.1/udp/1000/adp/1.0.0/p2p/QmFuzzDialer"},
+  };
+  for (const auto& [name, text] : texts) {
+    Write("adp_multiaddr", name, Bytes(text.begin(), text.end()));
+  }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -353,5 +367,6 @@ int main(int argc, char** argv) {
   CarrierLaneSeeds();
   ChannelZero();
   ChannelMuxSeeds();
+  AdpMultiaddrSeeds();
   return 0;
 }

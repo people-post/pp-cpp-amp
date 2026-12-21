@@ -53,6 +53,12 @@ pp_fuzz_target(pp_amp_fuzz_channel_mux
   LINK pp_amp_fuzz_support
   SEEDS channel_mux)
 
+# A multiaddr's text, from offers, records, rows and candidates (group D).
+pp_fuzz_target(pp_amp_fuzz_adp_multiaddr
+  SOURCES adp_multiaddr_fuzz.cpp
+  LINK pp_amp_fuzz_support
+  SEEDS adp_multiaddr)
+
 # Writes the seeds above from Amp's own encoders and a real handshake: `cmake --build <dir> --target
 # pp_amp_fuzz_seeds && <dir>/tests/fuzz/pp_amp_fuzz_seeds <this directory>`. Not part of a build.
 add_executable(pp_amp_fuzz_seeds EXCLUDE_FROM_ALL make_seeds.cpp)

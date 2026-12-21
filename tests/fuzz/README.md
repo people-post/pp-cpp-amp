@@ -31,6 +31,7 @@ By who can send the bytes, strangers first.
 | A stranger through a circuit relay | `CarrierLane::OnData` / `OnAck`, as `PeerLink::HandleLaneFrame` calls them | `carrier_lane` |
 | A peer after the handshake (anyone) | Channel 0, as `PeerLinkManager::OnCh0Data` reads it: `SessionControlCodec`, `ReceiverReportCodec`, `CapabilityCodec`, and `DialBook::IngestRemoteAddrs` | `channel_zero` |
 | A peer after the handshake (anyone) | `ChannelMux::OnFrameInbound`: `ChannelWire::Decode` (and `DecodeLenUtf8Le`), opens, data, close, reset, FRAG through `MessageReassembly` | `channel_mux` |
+| Offers, records, rows, candidates | `ParseAdpMultiaddr`, `PeerIdFromMultiaddr` | `adp_multiaddr` |
 
 Sealed traffic (`Connection::OpenDatagram`, the session's AEAD) is reached with bytes only a peer holding the
 session's keys can make: the targets reach its refusal, and what it opens is read by `channel_zero` and `channel_mux`.
