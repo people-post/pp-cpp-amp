@@ -43,6 +43,16 @@ pp_fuzz_target(pp_amp_fuzz_carrier_lane
   LINK pp_amp_fuzz_support
   SEEDS carrier_lane)
 
+# Bytes from a peer once the handshake is done — anyone can complete one (group C).
+pp_fuzz_target(pp_amp_fuzz_channel_zero
+  SOURCES channel_zero_fuzz.cpp
+  LINK pp_amp_fuzz_support
+  SEEDS channel_zero)
+pp_fuzz_target(pp_amp_fuzz_channel_mux
+  SOURCES channel_mux_fuzz.cpp
+  LINK pp_amp_fuzz_support
+  SEEDS channel_mux)
+
 # Writes the seeds above from Amp's own encoders and a real handshake: `cmake --build <dir> --target
 # pp_amp_fuzz_seeds && <dir>/tests/fuzz/pp_amp_fuzz_seeds <this directory>`. Not part of a build.
 add_executable(pp_amp_fuzz_seeds EXCLUDE_FROM_ALL make_seeds.cpp)

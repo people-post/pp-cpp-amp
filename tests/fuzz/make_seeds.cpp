@@ -8,8 +8,12 @@
 #include "support/amp_fuzz_host.h"
 #include "support/fuzz_records.h"
 
+#include "amp/L1/BestEffortFeedback.h"
 #include "amp/L1/WireCodec.h"
 #include "amp/L2/MshMessages.h"
+#include "amp/L2/SessionControl.h"
+#include "amp/L3/Capability.h"
+#include "amp/L3/ChannelWire.h"
 #include "amp/link/AdpMultiaddr.h"
 #include "amp/link/AmpAdpCarrier.h"
 #include "amp/link/MshAdpHandshake.h"
@@ -262,6 +266,75 @@ void CarrierLaneSeeds() {
   Write("carrier_lane", "in_and_out_of_order", fuzz::JoinRecords(records));
 }
 
+void ChannelZero() {
+  CapabilityPayload offer;
+  offer.local_peer_id = "QmFuzzDialer";
+  auto own = FormatAdpMultiaddr(fuzz::FuzzStrangerAddress(), "QmFuzzDialer");
+  if (!own) {
+    Fail("cannot format a multiaddr");
+  }
+  offer.listen_multiaddrs = {*own,
+                             "/dns4/node.example/udp/4001/adp/" + AdpMultiaddrVersionToken() + "/p2p/QmFuzzDialer"};
+  offer.protocols = {"/fuzz/echo/1.0.0", "/pp/dht/1.0.0"};
+  offer.amp_wire = adp::kWireVersion;
+  offer.node_version = "9.12.0";
+  offer.features = {"hop_data_lane"};
+  offer.amp_features = {"amp-receiver-reports/1"};
+  auto capability = CapabilityCodec::Encode(offer);
+  auto rekey = SessionControlCodec::Encode(SessionRekeyMessage{SessionControlKind::RekeyRequest, 3});
+  if (!capability || !rekey) {
+    Fail("cannot encode channel 0's messages");
+  }
+  Write("channel_zero", "capability", *capability);
+  Write("channel_zero", "rekey", *rekey);
+  adp::ReceiverReport report;
+  report.entries = {{10, 1000}, {11, 1003}, {13, 1010}};
+  Write("channel_zero", "receiver_report", adp::ReceiverReportCodec::Encode(report));
+}
+
+void ChannelMuxSeeds() {
+  ChannelFrame open;
+  open.header.frame_type = ChannelFrameType::Open;
+  open.header.channel_id = 1;
+  open.open.protocol_id = "/fuzz/echo/1.0.0";
+  open.open.channel_class = ChannelClass::Control;
+  open.open.max_message_bytes = 65536;
+  auto open_wire = ChannelWire::Encode(open);
+  ChannelFrame other = open;
+  other.header.channel_id = 3;
+  other.open.protocol_id = "/not/served/1.0.0";
+  auto other_wire = ChannelWire::Encode(other);
+  ChannelHeader data_header;
+  data_header.frame_type = ChannelFrameType::Data;
+  data_header.channel_id = 1;
+  data_header.channel_seq = 1;
+  const Bytes hello = {'h', 'e', 'l', 'l', 'o'};
+  const auto data_wire = ChannelWire::EncodeData(data_header, hello);
+  ChannelHeader frag_header = data_header;
+  frag_header.frame_type = ChannelFrameType::Frag;
+  frag_header.channel_seq = 2;
+  const Bytes half = {1, 2, 3, 4};
+  auto frag0 = ChannelWire::EncodeFrag(frag_header, 77, 0, 2, 8, half);
+  frag_header.channel_seq = 3;
+  auto frag1 = ChannelWire::EncodeFrag(frag_header, 77, 1, 2, 8, half);
+  ChannelFrame close;
+  close.header.frame_type = ChannelFrameType::Close;
+  close.header.channel_id = 1;
+  close.header.channel_seq = 4;
+  auto close_wire = ChannelWire::Encode(close);
+  ChannelFrame reset;
+  reset.header.frame_type = ChannelFrameType::Reset;
+  reset.header.channel_id = 3;
+  reset.reset_code = 1;
+  auto reset_wire = ChannelWire::Encode(reset);
+  if (!open_wire || !other_wire || !frag0 || !frag1 || !close_wire || !reset_wire) {
+    Fail("cannot encode channel frames");
+  }
+  Write("channel_mux", "open_data_frag_close",
+        fuzz::JoinRecords({{0, *open_wire}, {0, data_wire}, {0, *frag0}, {0, *frag1}, {0, *close_wire}}));
+  Write("channel_mux", "unserved_then_reset", fuzz::JoinRecords({{0, *other_wire}, {0, *reset_wire}}));
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -278,5 +351,7 @@ int main(int argc, char** argv) {
   MshHandshakeSeeds(to_responder, to_initiator);
   CarrierFrames(to_responder);
   CarrierLaneSeeds();
+  ChannelZero();
+  ChannelMuxSeeds();
   return 0;
 }
