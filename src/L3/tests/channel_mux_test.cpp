@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -500,6 +501,62 @@ TEST(ChannelSessionTest, ALinkDropEndsSessionsOnOpeningAndUnrecordedChannelsOnce
   unrecorded.reset(); // destroying them touches no freed mux (ASan)
   EXPECT_EQ(opening_ends.size(), 1u);
   EXPECT_EQ(unrecorded_ends.size(), 1u);
+}
+
+// A link drop's notices run one by one after the mux is gone, so a closed callback run by the first reaches sessions
+// whose own notice is still to come: a bridge closes its other side (ChannelBridge), a service closes, sends on or lets
+// go of its other lane. Each of those called into the freed mux (UBSan: a call through an invalid vptr, found by a
+// circuit relay bridging a dialer to itself). Every session stops calling in when the mux is detached, told or not.
+TEST(ChannelSessionTest, ALinkDropNoticeThatClosesASiblingSessionDoesNotReachTheGoneMux) {
+  for (const int act :
+       {0, 1, 2, 3}) { // what the first callback to run does to the other session: close, send, reset, drop
+    auto mux = std::make_unique<ChannelMux>(/*initiator=*/true);
+    mux->SetTransport([](adp::QosClass, std::vector<uint8_t>) { return Roe<void>(); });
+    std::array<std::shared_ptr<ChannelSession>, 2> sessions{std::make_shared<ChannelSession>(),
+                                                            std::make_shared<ChannelSession>()};
+    std::array<std::vector<std::string>, 2> ends;
+    bool acted = false;
+    for (size_t i = 0; i < 2; ++i) {
+      const auto id = mux->OpenOutbound(i == 0 ? "/test/left/1.0.0" : "/test/right/1.0.0", ControlJsonChannelPolicy());
+      ASSERT_TRUE(static_cast<bool>(id));
+      pp::amp::ChannelSessionAccess::Bind(
+          *sessions[i], *mux, *id, ControlJsonChannelPolicy(), [](Roe<std::vector<uint8_t>>) { return true; },
+          [&sessions, &ends, &acted, act, i](const ChannelEnd& end) {
+            ends[i].emplace_back(end.text);
+            if (acted) {
+              return;
+            }
+            acted = true; // the notices run in the mux's channel order: whichever runs first acts on the other
+            auto& other = sessions[1 - i];
+            if (act == 0) {
+              other->CloseQuiet();
+            } else if (act == 1) {
+              EXPECT_FALSE(other->Send(std::vector<uint8_t>{'a'}).isOk()) << "its mux is gone";
+            } else if (act == 2) {
+              other->Reset();
+            } else {
+              other.reset(); // its destructor lets go of its handlers
+            }
+          });
+    }
+
+    auto notices = mux->DetachAllChannels();
+    mux.reset(); // the link and its mux go before the notices run (PeerLinkManager::DropLinkNow)
+    for (auto& notice : notices) {
+      notice();
+    }
+    ASSERT_TRUE(acted) << "act " << act;
+    for (size_t i = 0; i < 2; ++i) {
+      if (!sessions[i]) {
+        EXPECT_TRUE(ends[i].empty()) << "act " << act << ": a session let go of hears nothing";
+        continue;
+      }
+      EXPECT_EQ(ends[i], std::vector<std::string>{ChannelMux::kLinkDroppedReason})
+          << "act " << act << ", session " << i << ": it hears its channel end, once";
+      EXPECT_EQ(pp::amp::ChannelSessionAccess::Mux(*sessions[i]), nullptr);
+    }
+    sessions = {}; // touches no freed mux (ASan)
+  }
 }
 
 /**

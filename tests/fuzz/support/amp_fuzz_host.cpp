@@ -2,6 +2,7 @@
 
 #include "crypto/MlDsa.h"
 
+#include <sodium/core.h>
 #include <sodium/randombytes.h>
 
 #include <array>
@@ -55,7 +56,9 @@ MshIdentity MakeIdentity(const uint8_t seed_byte) {
 void FuzzResetRandom() {
   static const bool installed = [] {
     randombytes_set_implementation(&g_random);
-    return true;
+    // sodium_init draws from the stream once (its guarded memory's canary): before the stream starts, or the first
+    // input in a process would get other keys than every later one.
+    return sodium_init() >= 0;
   }();
   (void)installed;
   g_random_state = 0x5eed;
