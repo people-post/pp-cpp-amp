@@ -3,6 +3,7 @@
 #include "amp/L3/ChannelMux.h"
 #include "amp/link/AdpMultiaddr.h"
 #include "amp/link/PeerLink.h"
+#include "common/LogText.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -1557,8 +1558,8 @@ void RuntimeCore::StartBurstDial(const std::vector<std::string>& multiaddrs, con
       finish(std::move(ok));
       return;
     }
-    const std::string key = std::string(kBurstDialKeyPrefix) + std::to_string(i) + ":" +
-                            peer_id.substr(0, std::min<size_t>(peer_id.size(), 12));
+    // The key shows up in link events and logs: the peer id in it as a log carries one (CS029).
+    const std::string key = std::string(kBurstDialKeyPrefix) + std::to_string(i) + ":" + logging::LogId(peer_id);
     if (auto registered = RegisterEndpoint(key, ma); !registered) {
       if (IsConnectedToPeerId(peer_id)) {
         BurstDialResult ok;

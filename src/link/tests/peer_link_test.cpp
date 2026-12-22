@@ -6,6 +6,7 @@
 #include "amp/L1/WireCodec.h"
 #include "amp/link/AmpAdpCarrier.h"
 #include "crypto/MlDsa.h"
+#include "common/LogText.h"
 #include "amp/L3/ChannelPolicy.h"
 #include "amp/link/AdpMultiaddr.h"
 #include "amp/link/AmpStack.h"
@@ -465,11 +466,12 @@ TEST(PeerLinkTest, AHostnameThatDoesNotResolveFailsLikeADial) {
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", "/dns4/gone.test/udp/2000/adp/2/p2p/QmBob")));
   std::optional<LinkRoe> outcome;
   fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { outcome = std::move(r); });
-  resolver.answer(Error("amp addr: cannot resolve gone.test"));
+  resolver.answer(Error("amp addr: cannot resolve the host name"));
   fixture->PumpUntil([&] { return outcome.has_value(); });
   ASSERT_TRUE(outcome.has_value());
   ASSERT_FALSE(outcome->isOk());
-  EXPECT_NE(outcome->error().message.find("cannot resolve gone.test"), std::string::npos) << outcome->error().message;
+  EXPECT_NE(outcome->error().message.find("cannot resolve the host name"), std::string::npos)
+      << outcome->error().message;
 
   std::optional<LinkRoe> again;
   fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { again = std::move(r); });
@@ -2314,8 +2316,8 @@ TEST(PeerLinkTest, InboundAdoptSkipsEphemeralBurstAlias) {
   fixture->PumpUntil([&] { return fixture->mgr_b->FindConnectedInboundLink() == nullptr; });
   auto alice_ma = FormatAdpMultiaddr(fixture->addr_a, alice_id);
   ASSERT_TRUE(static_cast<bool>(alice_ma));
-  ASSERT_TRUE(static_cast<bool>(
-      fixture->mgr_b->RegisterEndpoint(std::string(kBurstDialKeyPrefix) + "0:" + alice_id.substr(0, 12), *alice_ma)));
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_b->RegisterEndpoint(
+      std::string(kBurstDialKeyPrefix) + "0:" + pp::logging::LogId(alice_id), *alice_ma)));
 
   associated = false;
   fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
@@ -3646,7 +3648,7 @@ TEST(AmpRuntimeDriveTest, BurstDialBlackholeExpiresOnAmpClock) {
   EXPECT_FALSE(done->ok);
   EXPECT_FALSE(done->error.empty());
   // Burst keys are per job: the dial book forgets them once the burst settles.
-  const std::string key = std::string(kBurstDialKeyPrefix) + "0:" + harness->peer_id_b.substr(0, 12);
+  const std::string key = std::string(kBurstDialKeyPrefix) + "0:" + pp::logging::LogId(harness->peer_id_b);
   EXPECT_FALSE(harness->mgr_a().GetLinkSnapshot(key).has_endpoint);
 }
 
@@ -3682,7 +3684,7 @@ TEST(AmpRuntimeDriveTest, BurstDialConnectsPeer) {
   EXPECT_TRUE(done->ok) << done->error;
   EXPECT_TRUE(harness->runtime_a->IsConnectedToPeerId(harness->peer_id_b));
   // The burst key is forgotten; the link it brought up stays.
-  const std::string key = std::string(kBurstDialKeyPrefix) + "0:" + harness->peer_id_b.substr(0, 12);
+  const std::string key = std::string(kBurstDialKeyPrefix) + "0:" + pp::logging::LogId(harness->peer_id_b);
   EXPECT_FALSE(harness->mgr_a().GetLinkSnapshot(key).has_endpoint);
   // Snapshot fields: a link that came up through the burst is labelled Punched.
   const auto snap = harness->runtime_a->SnapshotByPeerId(harness->peer_id_b);
