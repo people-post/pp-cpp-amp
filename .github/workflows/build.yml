@@ -26,6 +26,8 @@ jobs:
         run: ./scripts/check_common_cmake_copies.sh
       - name: Third-party notices match what is vendored and fetched (CS023)
         run: python3 scripts/check_third_party_notices.py
+      - name: Log lines write ids and addresses through their helpers (CS029, CS031)
+        run: python3 scripts/check_log_text.py
 
   # What a change needs built: docs alone build nothing (the format job still runs); a draft PR, or a PR that
   # changes nothing a platform could build differently (scripts, other workflows), builds on Linux alone; a push to main
