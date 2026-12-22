@@ -44,9 +44,10 @@ Roe<adp::IpEndpoint> ResolveHostNow(const std::string_view host, const HostFamil
   addrinfo* results = nullptr;
   const std::string name(host);
   if (const int rc = ::getaddrinfo(name.c_str(), nullptr, &hints, &results); rc != 0 || results == nullptr) {
-    return Error("amp addr: cannot resolve " + name);
+    // Not the name: an error's text reaches logs, and a host name not published is never written (CS031).
+    return Error("amp addr: cannot resolve the host name");
   }
-  Roe<adp::IpEndpoint> out = Error("amp addr: " + name + " has no usable address");
+  Roe<adp::IpEndpoint> out = Error("amp addr: the host name has no usable address");
   for (const addrinfo* ai = results; ai != nullptr; ai = ai->ai_next) {
     adp::IpEndpoint ep;
     ep.port = port;
