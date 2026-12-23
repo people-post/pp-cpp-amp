@@ -21,4 +21,5 @@ target_link_libraries(pp_amp_integration_test PRIVATE
   pp_common)
 
 include(GoogleTest)
-gtest_discover_tests(pp_amp_integration_test)
+# PRE_TEST: the test list is read when ctest runs (CMake 4.4's POST_BUILD discovery races; cmake/PpAmp.cmake).
+gtest_discover_tests(pp_amp_integration_test DISCOVERY_MODE PRE_TEST)
