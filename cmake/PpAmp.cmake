@@ -44,5 +44,7 @@ function(pp_amp_add_layer_tests lib_target test_target)
     pp_common
     ${ARG_LINK_LIBS})
   include(GoogleTest)
-  gtest_discover_tests(${test_target})
+  # PRE_TEST: the test list is read when ctest runs, not after each build. CMake 4.4's POST_BUILD discovery drops
+  # TEST_TARGET, so every test binary in a folder writes one file and parallel builds race on it.
+  gtest_discover_tests(${test_target} DISCOVERY_MODE PRE_TEST)
 endfunction()
