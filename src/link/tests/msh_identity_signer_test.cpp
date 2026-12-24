@@ -78,10 +78,12 @@ TEST(MshIdentitySignerTest, FromSecretKeyRefusesKeysOfTheWrongSize) {
   auto keys = NewKeys();
   EXPECT_FALSE(static_cast<bool>(
       MshIdentity::FromSecretKey(crypto::SecretBytes::CopyOf(ByteVector(100, 0x01)), keys.public_key)));
-  EXPECT_FALSE(static_cast<bool>(MshIdentity::FromSecretKey(crypto::SecretBytes::CopyOf(ByteVector{}), keys.public_key)));
+  EXPECT_FALSE(
+      static_cast<bool>(MshIdentity::FromSecretKey(crypto::SecretBytes::CopyOf(ByteVector{}), keys.public_key)));
   EXPECT_FALSE(static_cast<bool>(
       MshIdentity::FromSecretKey(crypto::SecretBytes::CopyOf(keys.secret_key), ByteVector(100, 0x02))));
-  EXPECT_TRUE(static_cast<bool>(MshIdentity::FromSecretKey(crypto::SecretBytes::CopyOf(keys.secret_key), keys.public_key)));
+  EXPECT_TRUE(
+      static_cast<bool>(MshIdentity::FromSecretKey(crypto::SecretBytes::CopyOf(keys.secret_key), keys.public_key)));
 }
 
 TEST(MshIdentitySignerTest, FromSecretKeySignsTheSignMessage) {

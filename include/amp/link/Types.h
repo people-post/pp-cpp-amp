@@ -43,6 +43,8 @@ bool IsMshIdentitySignMessage(std::span<const uint8_t> message);
  * (kMshIdentitySignatureBytes). amp calls it synchronously, once per handshake on each side, from its own threads
  * (several links may call it at once), so it is safe to call from any thread and returns promptly: the handshake
  * waits on it. A signer's error text stays with the host: amp fails the handshake with its own text.
+ * It does not throw and does not call into amp: amp calls it from inside the handshake's own message handling, so a
+ * signer that closed a link or made any other amp call could destroy that handshake under the call.
  */
 using MshIdentitySigner = std::function<Roe<ByteVector>(std::span<const uint8_t> message)>;
 
