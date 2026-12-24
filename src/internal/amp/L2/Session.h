@@ -27,7 +27,8 @@ public:
 
   const SessionMaterial& Material() const { return material_; }
 
-  adp::PeerKey AssocKey() const;
+  /** A view of the association key (the L1 binder's key once the handshake is done); no copy is made. */
+  std::span<const uint8_t> AssocKey() const { return material_.k_assoc.View(); }
 
   Roe<void> SealPacket(adp::PacketSpace space, uint32_t number, std::span<const uint8_t> header,
                        std::span<const uint8_t> plaintext, std::vector<uint8_t>& out) const override;

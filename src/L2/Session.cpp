@@ -2,8 +2,6 @@
 
 #include "amp/L2/SessionControl.h"
 
-#include <cstring>
-
 namespace pp::amp {
 
 Session::Session(SessionMaterial material, crypto::SecretBytes master_ikm, ByteVector transcript_hash)
@@ -23,12 +21,6 @@ Roe<Session> Session::FromMaterial(SessionMaterial material, crypto::SecretBytes
     return Error("amp session: empty transcript hash");
   }
   return Session(std::move(material), std::move(master_ikm), std::move(transcript_hash));
-}
-
-adp::PeerKey Session::AssocKey() const {
-  adp::PeerKey key;
-  std::memcpy(key.bytes.data(), material_.k_assoc.View().data(), kAssocKeyBytes);
-  return key;
 }
 
 Direction Session::OutDirection() const {

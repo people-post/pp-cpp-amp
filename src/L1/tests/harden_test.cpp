@@ -328,7 +328,7 @@ TEST_F(AdpHardenTest, PreAuthCloseAndKeepaliveAreIgnored) {
   ep_b->Pump();
   EXPECT_EQ(accepted->PeerKeepaliveIntervalMs(), 0u) << "forged pre-auth Keepalive must be ignored";
 
-  accepted->UpgradeBinder(Key());
+  ASSERT_TRUE(static_cast<bool>(accepted->UpgradeBinder(Key().bytes)));
   clock->Advance(1);
   ASSERT_TRUE(sendRaw(pp::adp::PacketType::Keepalive, 0, huge_interval));
   ep_b->Pump();

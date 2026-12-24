@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 #include <sodium.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -171,7 +172,7 @@ TEST_F(AdpEdgeTest, UpgradeBinderRejectsOldKey) {
   (*cb)->HandleDatagram(p.addr_a, old_sealed, p.clock->NowMs());
   ASSERT_EQ(got, 1u);
 
-  (*cb)->UpgradeBinder(Key(2));
+  ASSERT_TRUE(static_cast<bool>((*cb)->UpgradeBinder(Key(2).bytes)));
   (*cb)->HandleDatagram(p.addr_a, old_sealed, p.clock->NowMs());
   EXPECT_EQ(got, 1u);
 
@@ -181,6 +182,41 @@ TEST_F(AdpEdgeTest, UpgradeBinderRejectsOldKey) {
   const auto new_sealed = SealPacket(Key(2), new_pkt);
   (*cb)->HandleDatagram(p.addr_a, new_sealed, p.clock->NowMs());
   EXPECT_EQ(got, 2u);
+}
+
+TEST_F(AdpEdgeTest, UpgradeBinderRefusesAKeyOfTheWrongSizeAndKeepsTheOldOne) {
+  auto p = MakePair();
+  pp::adp::OpenParams op;
+  op.key = Key(1);
+  op.id = Aid();
+  op.mint_id = false;
+  op.peer = p.addr_b;
+  auto cb = p.ep_b->Open(op);
+  ASSERT_TRUE(cb);
+
+  size_t got = 0;
+  (*cb)->OnMessage([&](const pp::adp::Message&) { ++got; });
+
+  const auto key2 = Key(2);
+  for (const size_t size : {size_t{0}, pp::adp::kKeyBytes - 1, pp::adp::kKeyBytes + 1}) {
+    std::vector<uint8_t> wrong(size, 0x02);
+    if (size > pp::adp::kKeyBytes) {
+      std::copy(key2.bytes.begin(), key2.bytes.end(), wrong.begin()); // Key(2) with one byte more
+    }
+    auto refused = (*cb)->UpgradeBinder(wrong);
+    ASSERT_FALSE(static_cast<bool>(refused)) << size;
+    EXPECT_NE(refused.error().message.find("binder key"), std::string::npos) << refused.error().message;
+  }
+  EXPECT_FALSE((*cb)->HasPreUpgradeKeyForTest());
+
+  pp::adp::WirePacket pkt;
+  pkt.type = pp::adp::PacketType::PlainBestEffort;
+  pkt.assoc = Aid();
+  pkt.seq = 1;
+  pkt.timestamp_ms = static_cast<uint32_t>(p.clock->NowMs() & 0xffffffffull);
+  pkt.payload = {'a'};
+  (*cb)->HandleDatagram(p.addr_a, SealPacket(Key(1), pkt), p.clock->NowMs());
+  EXPECT_EQ(got, 1u) << "still under the key it opened with";
 }
 
 TEST_F(AdpEdgeTest, MintAssocIdUnique) {
@@ -358,7 +394,8 @@ TEST_F(AdpEdgeTest, AHandshakePacketLostAcrossTheUpgradeIsResentUnderItsOwnKey) 
   UpgradePair u;
   u.p.io_b->DropNext(1); // B's last handshake packet (its Finished) is lost
   ASSERT_TRUE(u.b->Send(pp::adp::QosClass::Reliable, std::vector<uint8_t>{'f', 'i', 'n'}));
-  u.b->UpgradeBinder(Key(2)); // B finished first
+  // B finished first.
+  ASSERT_TRUE(static_cast<bool>(u.b->UpgradeBinder(Key(2).bytes)));
   u.ResendRound();
   ASSERT_EQ(u.at_a.size(), 1u) << "A, still on the pre-session key, takes the resend";
   EXPECT_EQ(u.at_a[0], (std::vector<uint8_t>{'f', 'i', 'n'}));
@@ -372,15 +409,16 @@ TEST_F(AdpEdgeTest, ALateHandshakeDuplicateUnderTheOldKeyIsAckedNotDeliveredAgai
   ASSERT_TRUE(u.b->Send(pp::adp::QosClass::Reliable, std::vector<uint8_t>{'f', 'i', 'n'}));
   u.Pump();
   ASSERT_EQ(u.at_a.size(), 1u);
-  u.a->UpgradeBinder(Key(2)); // A finished on it; B has not upgraded yet
-  u.ResendRound();            // B resends under the pre-session key
+  // A finished on it; B has not upgraded yet.
+  ASSERT_TRUE(static_cast<bool>(u.a->UpgradeBinder(Key(2).bytes)));
+  u.ResendRound(); // B resends under the pre-session key
   EXPECT_EQ(u.at_a.size(), 1u) << "not delivered twice";
   EXPECT_EQ(u.b->ReliableCreditsRemaining(), u.b->ReliableWindowNow()) << "acked, B stops resending";
 }
 
 TEST_F(AdpEdgeTest, AfterTheUpgradeTheOldKeyOnlySettlesTheHandshake) {
   UpgradePair u;
-  u.a->UpgradeBinder(Key(2));
+  ASSERT_TRUE(static_cast<bool>(u.a->UpgradeBinder(Key(2).bytes)));
   // A fresh packet, a keepalive and a close under the public pre-session key: none is taken.
   ASSERT_TRUE(u.b->Send(pp::adp::QosClass::Reliable, std::vector<uint8_t>{'n', 'e', 'w'}));
   ASSERT_TRUE(u.b->SendKeepalive(u.p.clock->NowMs(), 1000));
@@ -397,8 +435,8 @@ TEST_F(AdpEdgeTest, AfterTheUpgradeTheOldKeyOnlySettlesTheHandshake) {
 // After both ends upgrade, data under the new key flows as before and acks of it need the new key.
 TEST_F(AdpEdgeTest, AfterBothUpgradesDataIsUnderTheNewKey) {
   UpgradePair u;
-  u.a->UpgradeBinder(Key(2));
-  u.b->UpgradeBinder(Key(2));
+  ASSERT_TRUE(static_cast<bool>(u.a->UpgradeBinder(Key(2).bytes)));
+  ASSERT_TRUE(static_cast<bool>(u.b->UpgradeBinder(Key(2).bytes)));
   ASSERT_TRUE(u.b->Send(pp::adp::QosClass::Reliable, std::vector<uint8_t>{'d'}));
   u.Pump();
   ASSERT_EQ(u.at_a.size(), 1u);
