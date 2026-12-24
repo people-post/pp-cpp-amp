@@ -4,6 +4,7 @@
 
 #include "crypto/MlDsa.h"
 #include "crypto/MlKem.h"
+#include "crypto/Secret.h"
 
 #include <deque>
 #include <functional>
@@ -179,6 +180,86 @@ TEST(MshAdpHandshakeTest, CompletesWithMatchingIdentities) {
   ASSERT_TRUE(static_cast<bool>(server_result)) << server_result.error().message;
   EXPECT_EQ(client_result->remote_identity_public_key, server_identity.ml_dsa_public_key);
   EXPECT_EQ(server_result->remote_identity_public_key, client_identity.ml_dsa_public_key);
+}
+
+MshIdentity MakeSignerIdentity() {
+  auto keys = crypto::MlDsa::GenerateKeyPair();
+  if (!keys) {
+    throw std::runtime_error("keygen failed");
+  }
+  auto identity = MshIdentity::FromSecretKey(crypto::SecretBytes::Take(std::move(keys->secret_key)), keys->public_key);
+  if (!identity) {
+    throw std::runtime_error(identity.error().message);
+  }
+  return std::move(*identity);
+}
+
+TEST(MshAdpHandshakeTest, CompletesWithSignerIdentities) {
+  auto client_identity = MakeSignerIdentity();
+  auto server_identity = MakeSignerIdentity();
+
+  Pump pump;
+  Roe<MshAdpEstablished> client_result = Error("not completed");
+  Roe<MshAdpEstablished> server_result = Error("not completed");
+  MshAdpHandshake client(
+      MshAdpHandshake::Role::Initiator, client_identity, pump.SendToServer(),
+      [&](Roe<MshAdpEstablished> result) { client_result = std::move(result); }, /*over_carrier=*/true);
+  MshAdpHandshake server(
+      MshAdpHandshake::Role::Responder, server_identity, pump.SendToClient(),
+      [&](Roe<MshAdpEstablished> result) { server_result = std::move(result); }, /*over_carrier=*/true);
+  pump.SetTargets(&client, &server);
+
+  ASSERT_TRUE(static_cast<bool>(client.Start()));
+  ASSERT_TRUE(static_cast<bool>(pump.Drain()));
+  ASSERT_TRUE(static_cast<bool>(client_result)) << client_result.error().message;
+  ASSERT_TRUE(static_cast<bool>(server_result)) << server_result.error().message;
+  EXPECT_EQ(client_result->remote_identity_public_key, server_identity.ml_dsa_public_key);
+  EXPECT_EQ(server_result->remote_identity_public_key, client_identity.ml_dsa_public_key);
+}
+
+// An identity with no signer and no secret key: the initiator fails at Start, before its hello goes out.
+TEST(MshAdpHandshakeTest, AnInitiatorThatCannotSignSendsNothing) {
+  MshIdentity identity;
+  identity.ml_dsa_public_key = MakeIdentity().ml_dsa_public_key;
+  int sent = 0;
+  std::optional<Roe<MshAdpEstablished>> result;
+  MshAdpHandshake client(
+      MshAdpHandshake::Role::Initiator, identity,
+      [&](std::vector<uint8_t>) -> Roe<void> {
+        ++sent;
+        return Roe<void>();
+      },
+      [&](Roe<MshAdpEstablished> outcome) { result = std::move(outcome); }, /*over_carrier=*/true);
+  EXPECT_FALSE(static_cast<bool>(client.Start()));
+  EXPECT_EQ(sent, 0);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_FALSE(static_cast<bool>(*result));
+}
+
+// The same on the responder's side: a ClientHello arrives and no ServerHello goes out.
+TEST(MshAdpHandshakeTest, AResponderThatCannotSignSendsNothing) {
+  MshIdentity identity;
+  identity.ml_dsa_public_key = MakeIdentity().ml_dsa_public_key;
+  Pump pump;
+  int server_sent = 0;
+  std::optional<Roe<MshAdpEstablished>> server_result;
+  MshAdpHandshake client(
+      MshAdpHandshake::Role::Initiator, MakeIdentity(), pump.SendToServer(), [](Roe<MshAdpEstablished>) {},
+      /*over_carrier=*/true);
+  auto to_client = pump.SendToClient();
+  MshAdpHandshake server(
+      MshAdpHandshake::Role::Responder, identity,
+      [&](std::vector<uint8_t> wire) -> Roe<void> {
+        ++server_sent;
+        return to_client(std::move(wire));
+      },
+      [&](Roe<MshAdpEstablished> outcome) { server_result = std::move(outcome); }, /*over_carrier=*/true);
+  pump.SetTargets(&client, &server);
+  ASSERT_TRUE(static_cast<bool>(client.Start()));
+  EXPECT_FALSE(static_cast<bool>(pump.Drain()));
+  EXPECT_EQ(server_sent, 0);
+  ASSERT_TRUE(server_result.has_value());
+  EXPECT_FALSE(static_cast<bool>(*server_result));
 }
 
 // Regression: a ClientPayload signed for a KEM key other than the one already sent in

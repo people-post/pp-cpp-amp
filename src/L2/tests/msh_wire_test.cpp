@@ -146,7 +146,7 @@ TEST(MshWireTest, BuildIdentitySignMessageRequiresFullKemKey) {
   EXPECT_FALSE(static_cast<bool>(MshMessages::BuildIdentitySignMessage(ByteVector(8, 0x01))));
   auto ok = MshMessages::BuildIdentitySignMessage(ByteVector(crypto::kMlKem768PublicKeyBytes, 0x02));
   ASSERT_TRUE(static_cast<bool>(ok));
-  EXPECT_EQ(ok->size(), std::strlen(kAmpIdentityBindPrefix) + crypto::kMlKem768PublicKeyBytes);
+  EXPECT_EQ(ok->size(), kMshIdentitySignMessageBytes);
 }
 
 } // namespace

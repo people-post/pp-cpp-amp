@@ -65,9 +65,8 @@ Roe<std::vector<uint8_t>> MshAdpHandshake::EncodeHello(const MshMessageType type
 
 Roe<MshAdpHandshake::LocalPayload> MshAdpHandshake::BuildLocalPayload(const KemState& kem,
                                                                       const ByteVector& remote_kem_pk) {
-  if (identity_.ml_dsa_public_key.size() != crypto::kMlDsa65PublicKeyBytes ||
-      identity_.ml_dsa_secret_key.size() != crypto::kMlDsa65SecretKeyBytes) {
-    return Error("amp msh adp: bad identity key sizes");
+  if (auto usable = CheckMshIdentity(identity_); !usable) {
+    return usable.error();
   }
   auto encap = ::pp::crypto::MlKem::EncapsulateSecret(remote_kem_pk);
   if (!encap) {
@@ -77,7 +76,7 @@ Roe<MshAdpHandshake::LocalPayload> MshAdpHandshake::BuildLocalPayload(const KemS
   if (!sign_msg) {
     return sign_msg.error();
   }
-  auto sig = crypto::MlDsa::Sign(identity_.ml_dsa_secret_key, *sign_msg);
+  auto sig = SignIdentityMessage(identity_, *sign_msg);
   if (!sig) {
     return sig.error();
   }
@@ -176,6 +175,9 @@ Roe<void> MshAdpHandshake::Start() {
     return Error("amp msh adp: already started");
   }
   started_ = true;
+  if (auto usable = CheckMshIdentity(identity_); !usable) {
+    return Fail(usable.error().message); // before anything is sent
+  }
   auto kem = NewEphemeralKem();
   if (!kem) {
     return Fail(kem.error().message);
@@ -213,6 +215,9 @@ Roe<void> MshAdpHandshake::HandleMsh(const MshMessageType type, const std::span<
           return Error("amp msh adp: duplicate client hello");
         }
         started_ = true;
+        if (auto usable = CheckMshIdentity(identity_); !usable) {
+          return Fail(usable.error().message); // before anything is sent
+        }
         auto parsed = MshMessages::DecodeHello(MshMessageType::ClientHello, body);
         if (!parsed) {
           return FailHello(body, parsed.error());
