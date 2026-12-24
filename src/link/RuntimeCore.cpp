@@ -1036,6 +1036,16 @@ void RuntimeCore::RemovePeerConnectedListener(const PeerConnectedListenerId id) 
 
 void RuntimeCore::RemoveLinkEventListener(const LinkEventListenerId id) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
+  if (Closing()) {
+    // Closing (set only in ~RuntimeCore): PostToIo drops from now on and the queues go unrun, so no delivery starts
+    // again. Skip only the io lock (as RemoveIoTick does); still clear the listener's flag and erase it, under the
+    // strand lock alone, so "never called again" does not rest on that.
+    links_.RemoveLinkEventListener(id);
+    return;
+  }
+  // Under the io lock, as RemoveIoTick: a delivery running on the lane finishes first, and one posted and not yet run
+  // skips it (PeerLinkManager's registered flag), so once this returns the listener is never called again.
+  std::lock_guard lock(io_mu_);
   links_.RemoveLinkEventListener(id);
 }
 

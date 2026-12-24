@@ -214,11 +214,24 @@ is that view, a value from any thread:
 | `PostToIo`, `PostDeferred`, `PostAfter`, `CancelTimer`, `IoExecutor`, `NowMs` | the same |
 | `RegisterEndpoint(s)`, `UnregisterEndpoint` | the same (a port's open by that key dials it) |
 | `LocalPeerId`, `CountLinks`, `IsConnected`, `SnapshotByDialKey`, `DatagramStats`, `BudgetStats` | the same, to read |
+| `AddIoDueTick` / `RemoveIoTick`, `AddLinkEventListener` / `RemoveLinkEventListener` (v9.14) | the same; removed by the guest before it stops |
+| `PublishedConnectionStats` (v9.14) | the same, to read (the read `SendBudget` makes) |
+| `TryRunOnLane` (v9.14) | `OnDriverThread` and `WithIoLock` in one: on the lane's thread it runs now; elsewhere it does not run and never waits |
 
 Its reads never touch the lane's table unlocked (v7.7.1): `CountLinks` and the counts take no io lock at all, and
 `IsConnected` and `SnapshotByDialKey` off the lane answer as the lane last published while the host publishes link
 state (`PublishLinkState`), else from the table between the lane's turns — they wait for a turn only when nothing is
 published. A host whose guests read from threads that must not wait for the lane turns `PublishLinkState` on.
+
+**Ticks and link events** (v9.14): a library hosted whole on the host's lane (a live session's paths) runs its
+deadline sweep as a due tick and follows its links' events. What a guest adds it removes, by its id, before it stops,
+so a stopped guest leaves no callback on the host's lane. A removal returns once what it removed can no longer run: on
+the lane at once (a tick may remove itself or another; a listener removed by another listener of the same event is not
+told it), off the lane after the lane's turn. Since v9.14 that holds for the runtime's own `RemoveLinkEventListener`
+too: it waits for the lane's turn, as `RemoveIoTick` does, and a delivery posted before it skips the removed listener.
+So a caller removing a tick or a listener off the lane must not hold a lock the lane takes: the lane's turn would wait
+for that lock, and the removal for the turn. A guest cannot tell that its runtime is gone: the
+host keeps the order.
 
 A library that also runs its own node (standalone) does the host's part itself — the node, the driver,
 advertising — and then takes its own runtime's guest, so it has one way in hosted or not. The runtime must outlive a

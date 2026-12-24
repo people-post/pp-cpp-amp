@@ -2,6 +2,8 @@
 
 #include "amp/link/AmpRuntime.h"
 
+#include <type_traits>
+
 namespace pp::amp {
 
 const std::string& AmpGuest::LocalPeerId() const {
@@ -42,6 +44,33 @@ std::shared_ptr<SerialExecutor> AmpGuest::IoExecutor() const {
 
 int64_t AmpGuest::NowMs() const {
   return runtime_->NowMs();
+}
+
+static_assert(AmpGuest::kIoTickIdle == AmpRuntime::kIoTickIdle, "a guest's tick is the runtime's");
+static_assert(std::is_same_v<AmpGuest::IoTickId, AmpRuntime::IoTickId>);
+
+AmpGuest::IoTickId AmpGuest::AddIoDueTick(IoDueTick tick) const {
+  return runtime_->AddIoDueTick(std::move(tick));
+}
+
+void AmpGuest::RemoveIoTick(const IoTickId id) const {
+  runtime_->RemoveIoTick(id); // under the io lock: one running finishes first
+}
+
+LinkEventListenerId AmpGuest::AddLinkEventListener(LinkEventListener listener) const {
+  return runtime_->AddLinkEventListener(std::move(listener));
+}
+
+void AmpGuest::RemoveLinkEventListener(const LinkEventListenerId id) const {
+  runtime_->RemoveLinkEventListener(id); // under the io lock: one running finishes first, one posted skips it
+}
+
+bool AmpGuest::TryRunOnLane(const std::function<void()>& fn) const {
+  if (!runtime_->OnDriverThread()) {
+    return false; // never an off-lane lock
+  }
+  runtime_->WithIoLock(fn); // on the lane's thread: the lock is the lane's own
+  return true;
 }
 
 Roe<void> AmpGuest::RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr) const {
@@ -110,6 +139,10 @@ TrafficBudget AmpGuest::TransferBudget(const TrafficClass cls) const {
 
 std::optional<LinkSendBudget> AmpGuest::SendBudget(const LinkHandle handle) const {
   return runtime_->SendBudget(handle);
+}
+
+std::optional<adp::ConnectionStats> AmpGuest::PublishedConnectionStats(const LinkHandle handle) const {
+  return runtime_->PublishedConnectionStats(handle);
 }
 
 } // namespace pp::amp

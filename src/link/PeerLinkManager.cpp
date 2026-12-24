@@ -2575,7 +2575,9 @@ LinkEventListenerId PeerLinkManager::AddLinkEventListener(LinkEventListener list
   std::lock_guard lock(strand_mu_);
   const auto id = next_link_event_listener_id_.fetch_add(1, std::memory_order_relaxed);
   if (listener) {
-    link_event_listeners_[id] = std::move(listener);
+    auto entry = std::make_shared<LinkEventEntry>();
+    entry->fn = std::move(listener);
+    link_event_listeners_[id] = std::move(entry);
   }
   return id;
 }
@@ -2583,7 +2585,10 @@ LinkEventListenerId PeerLinkManager::AddLinkEventListener(LinkEventListener list
 void PeerLinkManager::RemoveLinkEventListener(const LinkEventListenerId id) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   std::lock_guard lock(strand_mu_);
-  link_event_listeners_.erase(id);
+  if (const auto it = link_event_listeners_.find(id); it != link_event_listeners_.end()) {
+    it->second->registered.store(false, std::memory_order_release); // a delivery already posted skips it
+    link_event_listeners_.erase(it);
+  }
 }
 
 ChannelOpenListenerId PeerLinkManager::AddChannelOpenListener(ChannelOpenListener listener) {
@@ -2622,22 +2627,25 @@ void PeerLinkManager::EmitChannelOpen(ChannelOpenEvent event) {
 }
 
 void PeerLinkManager::EmitLinkEvent(LinkEvent event) {
-  std::vector<LinkEventListener> listeners;
+  std::vector<std::shared_ptr<LinkEventEntry>> listeners;
   {
     std::lock_guard lock(strand_mu_);
     link_state_changed_ = true; // a link connected, dropped, moved or failed to dial
     listeners.reserve(link_event_listeners_.size());
-    for (const auto& [_, fn] : link_event_listeners_) {
-      listeners.push_back(fn);
+    for (const auto& [_, entry] : link_event_listeners_) {
+      listeners.push_back(entry);
     }
   }
   if (listeners.empty()) {
     return;
   }
-  // Off the link's callback stack — listeners may query/drop links (amp v2.1.9 re-entrancy class).
+  // Off the link's callback stack — listeners may query/drop links (amp v2.1.9 re-entrancy class). One removed
+  // since, by another listener of this event too, is not told.
   PostCompletion([listeners = std::move(listeners), event = std::move(event)]() {
-    for (const auto& fn : listeners) {
-      fn(event);
+    for (const auto& entry : listeners) {
+      if (entry->registered.load(std::memory_order_acquire)) {
+        entry->fn(event);
+      }
     }
   });
 }
