@@ -14,7 +14,7 @@ namespace pp::amp {
 
 struct MshAdpEstablished {
   SessionMaterial local_material;
-  ByteVector master_ikm;
+  crypto::SecretBytes master_ikm;
   ByteVector transcript_hash;
   ByteVector remote_identity_public_key;
 };
@@ -67,14 +67,18 @@ public:
 
 private:
   struct KemState {
-    ByteVector ephemeral_secret;
+    crypto::SecretBytes ephemeral_secret;
     ByteVector ephemeral_public;
   };
 
   Roe<KemState> NewEphemeralKem();
   Roe<std::vector<uint8_t>> EncodeHello(MshMessageType type, const KemState& kem);
-  Roe<MshPayload> BuildLocalPayload(const KemState& kem, const ByteVector& remote_kem_pk,
-                                    ByteVector& shared_secret_out);
+  /** The payload and the shared secret this side encapsulated to the peer's hello key. */
+  struct LocalPayload {
+    MshPayload payload;
+    KemSharedSecret shared_secret;
+  };
+  Roe<LocalPayload> BuildLocalPayload(const KemState& kem, const ByteVector& remote_kem_pk);
   Roe<void> SendMessage(MshMessageType type, std::span<const uint8_t> body);
   /** Marks the handshake complete, then runs on_complete_ (which may destroy `this`). */
   Roe<void> Finish(Roe<MshAdpEstablished> outcome);
@@ -99,8 +103,8 @@ private:
   std::optional<uint8_t> remote_hello_version_;
   std::optional<MshPayload> remote_payload_;
   std::vector<ByteVector> transcript_;
-  ByteVector client_ss_;
-  ByteVector master_ikm_;
+  std::optional<KemSharedSecret> client_ss_;
+  std::optional<crypto::SecretBytes> master_ikm_;
   /** Over a carrier only: the last message sent, its type and body. */
   std::optional<MshMessageType> last_type_;
   ByteVector last_body_;

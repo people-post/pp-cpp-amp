@@ -27,18 +27,6 @@ Roe<ByteVector> RandomNonce() {
   return nonce;
 }
 
-Roe<ByteVector> CombineMasterIkm(const ByteVector& client_ss, const ByteVector& server_ss) {
-  if (client_ss.size() != crypto::kMlKem768SharedSecretBytes ||
-      server_ss.size() != crypto::kMlKem768SharedSecretBytes) {
-    return Error("amp msh adp: bad kem shared secret size");
-  }
-  ByteVector out;
-  out.reserve(client_ss.size() + server_ss.size());
-  out.insert(out.end(), client_ss.begin(), client_ss.end());
-  out.insert(out.end(), server_ss.begin(), server_ss.end());
-  return out;
-}
-
 Roe<void> VerifyPayload(const MshPayload& payload) {
   auto sign_msg = MshMessages::BuildIdentitySignMessage(payload.static_kem_public_key);
   if (!sign_msg) {
@@ -57,14 +45,11 @@ Roe<void> VerifyPayload(const MshPayload& payload) {
 } // namespace
 
 Roe<MshAdpHandshake::KemState> MshAdpHandshake::NewEphemeralKem() {
-  auto keys = ::pp::crypto::MlKem::GenerateKeyPair();
+  auto keys = ::pp::crypto::MlKem::GenerateSecretKeyPair();
   if (!keys) {
     return keys.error();
   }
-  KemState kem;
-  kem.ephemeral_secret = std::move(keys->private_key);
-  kem.ephemeral_public = std::move(keys->public_key);
-  return kem;
+  return KemState{std::move(keys->private_key), std::move(keys->public_key)};
 }
 
 Roe<std::vector<uint8_t>> MshAdpHandshake::EncodeHello(const MshMessageType type, const KemState& kem) {
@@ -78,17 +63,16 @@ Roe<std::vector<uint8_t>> MshAdpHandshake::EncodeHello(const MshMessageType type
   return MshMessages::EncodeHello(type, hello);
 }
 
-Roe<MshPayload> MshAdpHandshake::BuildLocalPayload(const KemState& kem, const ByteVector& remote_kem_pk,
-                                                   ByteVector& shared_secret_out) {
+Roe<MshAdpHandshake::LocalPayload> MshAdpHandshake::BuildLocalPayload(const KemState& kem,
+                                                                      const ByteVector& remote_kem_pk) {
   if (identity_.ml_dsa_public_key.size() != crypto::kMlDsa65PublicKeyBytes ||
       identity_.ml_dsa_secret_key.size() != crypto::kMlDsa65SecretKeyBytes) {
     return Error("amp msh adp: bad identity key sizes");
   }
-  auto encap = ::pp::crypto::MlKem::Encapsulate(remote_kem_pk);
+  auto encap = ::pp::crypto::MlKem::EncapsulateSecret(remote_kem_pk);
   if (!encap) {
     return encap.error();
   }
-  shared_secret_out = std::move(encap->shared_secret);
   auto sign_msg = MshMessages::BuildIdentitySignMessage(kem.ephemeral_public);
   if (!sign_msg) {
     return sign_msg.error();
@@ -102,7 +86,7 @@ Roe<MshPayload> MshAdpHandshake::BuildLocalPayload(const KemState& kem, const By
   payload.identity_public_key = identity_.ml_dsa_public_key;
   payload.static_kem_public_key = kem.ephemeral_public;
   payload.identity_signature = std::move(*sig);
-  return payload;
+  return LocalPayload{std::move(payload), std::move(encap->shared_secret)};
 }
 
 MshAdpHandshake::MshAdpHandshake(const Role role, MshIdentity identity, SendWire send, CompleteHandler on_complete,
@@ -266,18 +250,17 @@ Roe<void> MshAdpHandshake::HandleMsh(const MshMessageType type, const std::span<
         remote_payload_ = std::move(*parsed);
         AppendPart(transcript_, std::vector<uint8_t>(body.begin(), body.end()));
 
-        auto client_ss =
-            ::pp::crypto::MlKem::Decapsulate(local_kem_->ephemeral_secret, remote_payload_->kem_ciphertext);
+        auto client_ss = ::pp::crypto::MlKem::DecapsulateSecret(local_kem_->ephemeral_secret.View(),
+                                                                remote_payload_->kem_ciphertext);
         if (!client_ss) {
           return Fail(client_ss.error().message);
         }
 
-        ByteVector server_ss;
-        auto server_payload_struct = BuildLocalPayload(*local_kem_, remote_hello_->kem_public_key, server_ss);
-        if (!server_payload_struct) {
-          return Fail(server_payload_struct.error().message);
+        auto server_local = BuildLocalPayload(*local_kem_, remote_hello_->kem_public_key);
+        if (!server_local) {
+          return Fail(server_local.error().message);
         }
-        auto server_payload = MshMessages::EncodePayload(MshMessageType::ServerPayload, *server_payload_struct);
+        auto server_payload = MshMessages::EncodePayload(MshMessageType::ServerPayload, server_local->payload);
         if (!server_payload) {
           return Fail(server_payload.error().message);
         }
@@ -286,7 +269,7 @@ Roe<void> MshAdpHandshake::HandleMsh(const MshMessageType type, const std::span<
           return sent.error();
         }
 
-        auto master = CombineMasterIkm(*client_ss, server_ss);
+        auto master = CombineMasterIkm(*client_ss, server_local->shared_secret);
         if (!master) {
           return Fail(master.error().message);
         }
@@ -294,15 +277,15 @@ Roe<void> MshAdpHandshake::HandleMsh(const MshMessageType type, const std::span<
         return Roe<void>();
       }
       case MshMessageType::Finished: {
-        if (master_ikm_.empty()) {
+        if (!master_ikm_) {
           return Error("amp msh adp: finished out of order");
         }
-        if (auto ok = MshHandshake::VerifyFinished(master_ikm_, transcript_, body); !ok) {
+        if (auto ok = MshHandshake::VerifyFinished(master_ikm_->View(), transcript_, body); !ok) {
           return Fail(ok.error().message);
         }
         AppendPart(transcript_, std::vector<uint8_t>(body.begin(), body.end()));
 
-        auto finished = MshHandshake::BuildFinished(master_ikm_, transcript_);
+        auto finished = MshHandshake::BuildFinished(master_ikm_->View(), transcript_);
         if (!finished) {
           return Fail(finished.error().message);
         }
@@ -333,13 +316,12 @@ Roe<void> MshAdpHandshake::HandleMsh(const MshMessageType type, const std::span<
       remote_hello_ = std::move(*parsed);
       AppendPart(transcript_, std::vector<uint8_t>(body.begin(), body.end()));
 
-      ByteVector client_ss;
-      auto client_payload_struct = BuildLocalPayload(*local_kem_, remote_hello_->kem_public_key, client_ss);
-      if (!client_payload_struct) {
-        return Fail(client_payload_struct.error().message);
+      auto client_local = BuildLocalPayload(*local_kem_, remote_hello_->kem_public_key);
+      if (!client_local) {
+        return Fail(client_local.error().message);
       }
-      client_ss_ = std::move(client_ss);
-      auto client_payload = MshMessages::EncodePayload(MshMessageType::ClientPayload, *client_payload_struct);
+      client_ss_ = std::move(client_local->shared_secret);
+      auto client_payload = MshMessages::EncodePayload(MshMessageType::ClientPayload, client_local->payload);
       if (!client_payload) {
         return Fail(client_payload.error().message);
       }
@@ -350,7 +332,7 @@ Roe<void> MshAdpHandshake::HandleMsh(const MshMessageType type, const std::span<
       if (remote_payload_.has_value() && over_carrier_) {
         return Roe<void>(); // the responder answered a resend of ours: already taken
       }
-      if (!remote_hello_ || client_ss_.empty()) {
+      if (!remote_hello_ || !client_ss_) {
         return Error("amp msh adp: server payload out of order");
       }
       auto parsed = MshMessages::DecodePayload(MshMessageType::ServerPayload, body);
@@ -366,17 +348,18 @@ Roe<void> MshAdpHandshake::HandleMsh(const MshMessageType type, const std::span<
       remote_payload_ = std::move(*parsed);
       AppendPart(transcript_, std::vector<uint8_t>(body.begin(), body.end()));
 
-      auto server_ss = ::pp::crypto::MlKem::Decapsulate(local_kem_->ephemeral_secret, remote_payload_->kem_ciphertext);
+      auto server_ss =
+          ::pp::crypto::MlKem::DecapsulateSecret(local_kem_->ephemeral_secret.View(), remote_payload_->kem_ciphertext);
       if (!server_ss) {
         return Fail(server_ss.error().message);
       }
-      auto master = CombineMasterIkm(client_ss_, *server_ss);
+      auto master = CombineMasterIkm(*client_ss_, *server_ss);
       if (!master) {
         return Fail(master.error().message);
       }
       master_ikm_ = std::move(*master);
 
-      auto finished = MshHandshake::BuildFinished(master_ikm_, transcript_);
+      auto finished = MshHandshake::BuildFinished(master_ikm_->View(), transcript_);
       if (!finished) {
         return Fail(finished.error().message);
       }
@@ -384,10 +367,10 @@ Roe<void> MshAdpHandshake::HandleMsh(const MshMessageType type, const std::span<
       return SendMessage(MshMessageType::Finished, *finished);
     }
     case MshMessageType::Finished: {
-      if (master_ikm_.empty()) {
+      if (!master_ikm_) {
         return Error("amp msh adp: finished out of order");
       }
-      if (auto ok = MshHandshake::VerifyFinished(master_ikm_, transcript_, body); !ok) {
+      if (auto ok = MshHandshake::VerifyFinished(master_ikm_->View(), transcript_, body); !ok) {
         return Fail(ok.error().message);
       }
       AppendPart(transcript_, std::vector<uint8_t>(body.begin(), body.end()));
@@ -399,7 +382,7 @@ Roe<void> MshAdpHandshake::HandleMsh(const MshMessageType type, const std::span<
 }
 
 Roe<void> MshAdpHandshake::MaybeComplete() {
-  if (complete_ || master_ikm_.empty() || transcript_.size() < 6) {
+  if (complete_ || !master_ikm_ || transcript_.size() < 6) {
     return Roe<void>();
   }
 
@@ -408,19 +391,14 @@ Roe<void> MshAdpHandshake::MaybeComplete() {
     return Fail(transcript_hash.error().message);
   }
   const bool initiator = role_ == Role::Initiator;
-  auto material = SessionKeys::Derive(master_ikm_, *transcript_hash, initiator, 1);
+  auto material = SessionKeys::Derive(master_ikm_->View(), *transcript_hash, initiator, 1);
   if (!material) {
     return Fail(material.error().message);
   }
 
-  MshAdpEstablished established;
-  established.local_material = std::move(*material);
-  established.master_ikm = master_ikm_;
-  established.transcript_hash = std::move(*transcript_hash);
-  if (remote_payload_) {
-    established.remote_identity_public_key = remote_payload_->identity_public_key;
-  }
-  return Finish(std::move(established));
+  // A copy: a repeated Finished completes again from the same input.
+  return Finish(MshAdpEstablished{std::move(*material), master_ikm_->Copy(), std::move(*transcript_hash),
+                                  remote_payload_ ? remote_payload_->identity_public_key : ByteVector{}});
 }
 
 } // namespace pp::amp

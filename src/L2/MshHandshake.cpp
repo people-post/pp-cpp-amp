@@ -8,6 +8,7 @@
 
 #include <sodium.h>
 
+#include <algorithm>
 #include <cstring>
 
 namespace pp::amp {
@@ -15,7 +16,7 @@ namespace pp::amp {
 namespace {
 
 struct KemState {
-  ByteVector ephemeral_secret;
+  crypto::SecretBytes ephemeral_secret;
   ByteVector ephemeral_public;
 };
 
@@ -31,14 +32,11 @@ Roe<ByteVector> RandomNonce() {
 }
 
 Roe<KemState> NewEphemeralKem() {
-  auto keys = ::pp::crypto::MlKem::GenerateKeyPair();
+  auto keys = ::pp::crypto::MlKem::GenerateSecretKeyPair();
   if (!keys) {
     return keys.error();
   }
-  KemState kem;
-  kem.ephemeral_secret = std::move(keys->private_key);
-  kem.ephemeral_public = std::move(keys->public_key);
-  return kem;
+  return KemState{std::move(keys->private_key), std::move(keys->public_key)};
 }
 
 Roe<std::vector<uint8_t>> EncodeHello(const MshMessageType type, const KemState& kem) {
@@ -58,7 +56,7 @@ Roe<MshPayload> BuildPayload(const MshIdentity& identity, const KemState& kem,
       identity.ml_dsa_secret_key.size() != crypto::kMlDsa65SecretKeyBytes) {
     return Error("amp msh: bad identity key sizes");
   }
-  auto encap = ::pp::crypto::MlKem::Encapsulate(remote_ephemeral_public);
+  auto encap = ::pp::crypto::MlKem::EncapsulateSecret(remote_ephemeral_public); // its secret: the peer decapsulates
   if (!encap) {
     return encap.error();
   }
@@ -93,32 +91,28 @@ Roe<void> VerifyPayload(const MshPayload& payload) {
   return Roe<void>();
 }
 
-Roe<ByteVector> CombineMasterIkm(const ByteVector& client_ss, const ByteVector& server_ss) {
-  if (client_ss.size() != crypto::kMlKem768SharedSecretBytes ||
-      server_ss.size() != crypto::kMlKem768SharedSecretBytes) {
-    return Error("amp msh: bad kem shared secret size");
+Roe<ByteVector> FinishedMac(std::span<const uint8_t> master_ikm, const ByteVector& transcript_hash) {
+  if (master_ikm.empty()) {
+    return Error("amp msh: empty master ikm");
   }
-  ByteVector out;
-  out.reserve(client_ss.size() + server_ss.size());
-  out.insert(out.end(), client_ss.begin(), client_ss.end());
-  out.insert(out.end(), server_ss.begin(), server_ss.end());
-  return out;
-}
-
-Roe<ByteVector> FinishedMac(const ByteVector& master_ikm, const ByteVector& transcript_hash) {
   crypto::EnsureSodiumInit();
-  unsigned char prk[crypto_kdf_hkdf_sha256_KEYBYTES];
-  if (crypto_kdf_hkdf_sha256_extract(prk, reinterpret_cast<const unsigned char*>(kAmpHkdfSalt),
-                                     std::strlen(kAmpHkdfSalt), master_ikm.data(), master_ikm.size()) != 0) {
+  auto prk = crypto::SecretArray<crypto_kdf_hkdf_sha256_KEYBYTES>::Filled([&](std::span<uint8_t> out) {
+    return crypto_kdf_hkdf_sha256_extract(out.data(), reinterpret_cast<const unsigned char*>(kAmpHkdfSalt),
+                                          std::strlen(kAmpHkdfSalt), master_ikm.data(), master_ikm.size()) == 0;
+  });
+  if (!prk) {
     return Error("amp msh: finished hkdf extract failed");
   }
-  ByteVector finished_key(kSessionKeyBytes);
-  if (crypto_kdf_hkdf_sha256_expand(finished_key.data(), finished_key.size(), kAmpFinishedInfo,
-                                    std::strlen(kAmpFinishedInfo), prk) != 0) {
+  auto finished_key = SessionKey::Filled([&](std::span<uint8_t> out) {
+    return crypto_kdf_hkdf_sha256_expand(out.data(), out.size(), kAmpFinishedInfo, std::strlen(kAmpFinishedInfo),
+                                         prk->View().data()) == 0;
+  });
+  if (!finished_key) {
     return Error("amp msh: finished hkdf expand failed");
   }
   ByteVector mac(kFinishedMacBytes);
-  if (crypto_auth_hmacsha256(mac.data(), transcript_hash.data(), transcript_hash.size(), finished_key.data()) != 0) {
+  if (crypto_auth_hmacsha256(mac.data(), transcript_hash.data(), transcript_hash.size(), finished_key->View().data()) !=
+      0) {
     return Error("amp msh: finished hmac failed");
   }
   return mac;
@@ -126,7 +120,22 @@ Roe<ByteVector> FinishedMac(const ByteVector& master_ikm, const ByteVector& tran
 
 } // namespace
 
-Roe<std::vector<uint8_t>> MshHandshake::BuildFinished(const ByteVector& master_ikm,
+Roe<crypto::SecretBytes> CombineMasterIkm(const KemSharedSecret& client_ss, const KemSharedSecret& server_ss) {
+  if (!client_ss.IsSet() || !server_ss.IsSet()) {
+    return Error("amp msh: kem shared secret not set");
+  }
+  auto out = crypto::SecretBytes::Filled(client_ss.size() + server_ss.size(), [&](std::span<uint8_t> bytes) {
+    std::copy(client_ss.View().begin(), client_ss.View().end(), bytes.begin());
+    std::copy(server_ss.View().begin(), server_ss.View().end(), bytes.begin() + client_ss.size());
+    return true;
+  });
+  if (!out) {
+    return Error("amp msh: master ikm not made");
+  }
+  return std::move(*out);
+}
+
+Roe<std::vector<uint8_t>> MshHandshake::BuildFinished(std::span<const uint8_t> master_ikm,
                                                       const std::vector<ByteVector>& transcript_parts) {
   auto transcript_hash = SessionKeys::TranscriptHash(transcript_parts);
   if (!transcript_hash) {
@@ -141,7 +150,8 @@ Roe<std::vector<uint8_t>> MshHandshake::BuildFinished(const ByteVector& master_i
   return MshMessages::EncodeFinished(finished);
 }
 
-Roe<void> MshHandshake::VerifyFinished(const ByteVector& master_ikm, const std::vector<ByteVector>& transcript_parts,
+Roe<void> MshHandshake::VerifyFinished(std::span<const uint8_t> master_ikm,
+                                       const std::vector<ByteVector>& transcript_parts,
                                        std::span<const uint8_t> finished_wire) {
   auto finished = MshMessages::DecodeFinished(finished_wire);
   if (!finished) {
@@ -198,8 +208,8 @@ Roe<MshEstablished> MshHandshake::Run(const MshIdentity& initiator, const MshIde
   if (!client_payload) {
     return client_payload.error();
   }
-  auto client_ss =
-      ::pp::crypto::MlKem::Decapsulate(responder_kem->ephemeral_secret, client_payload_struct->kem_ciphertext);
+  auto client_ss = ::pp::crypto::MlKem::DecapsulateSecret(responder_kem->ephemeral_secret.View(),
+                                                          client_payload_struct->kem_ciphertext);
   if (!client_ss) {
     return client_ss.error();
   }
@@ -212,8 +222,8 @@ Roe<MshEstablished> MshHandshake::Run(const MshIdentity& initiator, const MshIde
   if (!server_payload) {
     return server_payload.error();
   }
-  auto server_ss =
-      ::pp::crypto::MlKem::Decapsulate(initiator_kem->ephemeral_secret, server_payload_struct->kem_ciphertext);
+  auto server_ss = ::pp::crypto::MlKem::DecapsulateSecret(initiator_kem->ephemeral_secret.View(),
+                                                          server_payload_struct->kem_ciphertext);
   if (!server_ss) {
     return server_ss.error();
   }
@@ -235,20 +245,20 @@ Roe<MshEstablished> MshHandshake::Run(const MshIdentity& initiator, const MshIde
     return master_ikm.error();
   }
 
-  auto client_finished = BuildFinished(*master_ikm, transcript);
+  auto client_finished = BuildFinished(master_ikm->View(), transcript);
   if (!client_finished) {
     return client_finished.error();
   }
-  auto client_finished_ok = VerifyFinished(*master_ikm, transcript, *client_finished);
+  auto client_finished_ok = VerifyFinished(master_ikm->View(), transcript, *client_finished);
   if (!client_finished_ok) {
     return client_finished_ok.error();
   }
 
-  auto server_finished = BuildFinished(*master_ikm, transcript);
+  auto server_finished = BuildFinished(master_ikm->View(), transcript);
   if (!server_finished) {
     return server_finished.error();
   }
-  auto server_finished_ok = VerifyFinished(*master_ikm, transcript, *server_finished);
+  auto server_finished_ok = VerifyFinished(master_ikm->View(), transcript, *server_finished);
   if (!server_finished_ok) {
     return server_finished_ok.error();
   }
@@ -257,21 +267,17 @@ Roe<MshEstablished> MshHandshake::Run(const MshIdentity& initiator, const MshIde
   if (!transcript_hash) {
     return transcript_hash.error();
   }
-  auto initiator_material = SessionKeys::Derive(*master_ikm, *transcript_hash, true, 1);
+  auto initiator_material = SessionKeys::Derive(master_ikm->View(), *transcript_hash, true, 1);
   if (!initiator_material) {
     return initiator_material.error();
   }
-  auto responder_material = SessionKeys::Derive(*master_ikm, *transcript_hash, false, 1);
+  auto responder_material = SessionKeys::Derive(master_ikm->View(), *transcript_hash, false, 1);
   if (!responder_material) {
     return responder_material.error();
   }
 
-  MshEstablished out;
-  out.initiator_material = std::move(*initiator_material);
-  out.responder_material = std::move(*responder_material);
-  out.master_ikm = std::move(*master_ikm);
-  out.transcript_hash = std::move(*transcript_hash);
-  return out;
+  return MshEstablished{std::move(*initiator_material), std::move(*responder_material), std::move(*master_ikm),
+                        std::move(*transcript_hash)};
 }
 
 } // namespace pp::amp
