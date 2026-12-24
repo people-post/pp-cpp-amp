@@ -1,8 +1,44 @@
 #include "amp/link/Types.h"
 
+#include "crypto/MlDsa.h"
+#include "crypto/MlKem.h"
+
 #include <sodium.h>
 
+#include <algorithm>
+#include <memory>
+#include <utility>
+
 namespace pp::amp {
+
+static_assert(kMshIdentitySignKemKeyBytes == crypto::kMlKem768PublicKeyBytes, "one ML-KEM-768 public key");
+static_assert(kMshIdentitySignatureBytes == crypto::kMlDsa65SignatureBytes, "one ML-DSA-65 signature");
+
+bool IsMshIdentitySignMessage(const std::span<const uint8_t> message) {
+  return message.size() == kMshIdentitySignMessageBytes &&
+         std::equal(kMshIdentitySignPrefix.begin(), kMshIdentitySignPrefix.end(), message.begin(),
+                    [](const char want, const uint8_t have) { return static_cast<uint8_t>(want) == have; });
+}
+
+Roe<MshIdentity> MshIdentity::FromSecretKey(crypto::SecretBytes secret_key, ByteVector public_key) {
+  if (secret_key.size() != crypto::kMlDsa65SecretKeyBytes) {
+    return Error("amp: an identity's secret key is not ML-DSA-65 size");
+  }
+  if (public_key.size() != crypto::kMlDsa65PublicKeyBytes) {
+    return Error("amp: an identity's public key is not ML-DSA-65 size");
+  }
+  // One holder for every copy of the identity: wiped when the last signer goes.
+  auto held = std::make_shared<const crypto::SecretBytes>(std::move(secret_key));
+  MshIdentity identity;
+  identity.ml_dsa_public_key = std::move(public_key);
+  identity.sign = [held = std::move(held)](const std::span<const uint8_t> message) -> Roe<ByteVector> {
+    if (!IsMshIdentitySignMessage(message)) {
+      return Error("amp: the identity signer signs amp's identity message only");
+    }
+    return crypto::MlDsa::Sign(held->View(), message);
+  };
+  return identity;
+}
 
 adp::PeerKey PreSessionPeerKey() {
   adp::PeerKey key{};

@@ -19,6 +19,19 @@ using KemSharedSecret = crypto::SecretArray<crypto::kMlKem768SharedSecretBytes>;
 /** The master input: the client's shared secret, then the server's (64 bytes), as secret bytes. */
 Roe<crypto::SecretBytes> CombineMasterIkm(const KemSharedSecret& client_ss, const KemSharedSecret& server_ss);
 
+/**
+ * Refused when the identity cannot take part: its public key is not ML-DSA-65 size, or it has no signer and no secret
+ * key of that size. Each side checks before it sends anything.
+ */
+Roe<void> CheckMshIdentity(const MshIdentity& identity);
+
+/**
+ * amp's identity message (MshMessages::BuildIdentitySignMessage) signed by `identity`: by its signer when set, else
+ * by its secret key. A signer's answer must be one signature that verifies with the identity's public key. The error
+ * text is amp's own: neither a signer's text nor crypto's is passed on.
+ */
+Roe<ByteVector> SignIdentityMessage(const MshIdentity& identity, std::span<const uint8_t> message);
+
 struct MshEstablished {
   SessionMaterial initiator_material;
   SessionMaterial responder_material;

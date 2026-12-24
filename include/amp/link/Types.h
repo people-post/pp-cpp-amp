@@ -6,12 +6,14 @@
 #include "amp/L3/Types.h"
 #include "amp/link/CodedFailure.h"
 #include "common/Error.h"
+#include "crypto/Secret.h"
 #include "crypto/Types.h"
 
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -22,12 +24,52 @@ namespace pp::amp {
 using ByteVector = pp::crypto::ByteVector;
 
 /**
+ * What amp asks an MSH identity to sign, and nothing else (v9.16.0): the bytes of kMshIdentitySignPrefix, then exactly
+ * one ML-KEM-768 public key (kMshIdentitySignKemKeyBytes), this side's ephemeral key for one handshake. The prefix is
+ * part of what each peer verifies and does not change. A host's own signer can check the shape with
+ * IsMshIdentitySignMessage and refuse any other bytes.
+ */
+inline constexpr std::string_view kMshIdentitySignPrefix = "noise-libp2p-static-key:";
+inline constexpr size_t kMshIdentitySignKemKeyBytes = 1184;
+inline constexpr size_t kMshIdentitySignMessageBytes = kMshIdentitySignPrefix.size() + kMshIdentitySignKemKeyBytes;
+/** An ML-DSA-65 signature: what a signer gives back. */
+inline constexpr size_t kMshIdentitySignatureBytes = 3309;
+
+/** True when `message` is kMshIdentitySignPrefix followed by exactly kMshIdentitySignKemKeyBytes bytes. */
+bool IsMshIdentitySignMessage(std::span<const uint8_t> message);
+
+/**
+ * Signs amp's identity message (above) with the identity's ML-DSA-65 key; gives back the signature
+ * (kMshIdentitySignatureBytes). amp calls it synchronously, once per handshake on each side, from its own threads
+ * (several links may call it at once), so it is safe to call from any thread and returns promptly: the handshake
+ * waits on it. A signer's error text stays with the host: amp fails the handshake with its own text.
+ */
+using MshIdentitySigner = std::function<Roe<ByteVector>(std::span<const uint8_t> message)>;
+
+/**
  * This node's MSH identity: the ML-DSA-65 key pair it proves in each handshake (AmpStack::Create, AmpRuntime). In the
  * internal L2/Types.h until v7.8, which still names it.
+ *
+ * Give it a signer (`sign`, for instance FromSecretKey) so amp never holds the private key. A handshake is refused
+ * before anything is sent when the public key is not ML-DSA-65 size, or when there is no signer and no secret key of
+ * that size.
  */
 struct MshIdentity {
+  /**
+   * Deprecated since v9.16.0: set `sign` (FromSecretKey holds the key once, wiped). Goes at amp's next major
+   * (docs/NEXT_MAJOR.md). Not read when `sign` is set.
+   */
   ByteVector ml_dsa_secret_key;
   ByteVector ml_dsa_public_key;
+  /** Used for every handshake when set, in place of ml_dsa_secret_key. Copies of the identity share it. */
+  MshIdentitySigner sign;
+
+  /**
+   * An identity whose signer holds `secret_key` in one place, shared by every copy and wiped when the last copy goes.
+   * The signer signs amp's identity message only and refuses any other bytes, so a copy of the identity is no way to
+   * have other bytes signed with the key. Refused unless both keys are ML-DSA-65 size.
+   */
+  static Roe<MshIdentity> FromSecretKey(crypto::SecretBytes secret_key, ByteVector public_key);
 };
 
 /** In link/LinkIdentity.h (which includes this header). */

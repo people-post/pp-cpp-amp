@@ -30,7 +30,6 @@ inline constexpr const char* kAmpKAssocInfo = "pp-amp-k-assoc-v1";
 inline constexpr const char* kAmpKClientInfo = "pp-amp-k-client-v1";
 inline constexpr const char* kAmpKServerInfo = "pp-amp-k-server-v1";
 inline constexpr const char* kAmpFinishedInfo = "pp-amp-msh-finished-v1";
-inline constexpr const char* kAmpIdentityBindPrefix = "noise-libp2p-static-key:";
 
 enum class Direction : uint8_t {
   InitiatorToResponder = 0,

@@ -52,9 +52,8 @@ Roe<std::vector<uint8_t>> EncodeHello(const MshMessageType type, const KemState&
 
 Roe<MshPayload> BuildPayload(const MshIdentity& identity, const KemState& kem,
                              const ByteVector& remote_ephemeral_public) {
-  if (identity.ml_dsa_public_key.size() != crypto::kMlDsa65PublicKeyBytes ||
-      identity.ml_dsa_secret_key.size() != crypto::kMlDsa65SecretKeyBytes) {
-    return Error("amp msh: bad identity key sizes");
+  if (auto usable = CheckMshIdentity(identity); !usable) {
+    return usable.error();
   }
   auto encap = ::pp::crypto::MlKem::EncapsulateSecret(remote_ephemeral_public); // its secret: the peer decapsulates
   if (!encap) {
@@ -64,7 +63,7 @@ Roe<MshPayload> BuildPayload(const MshIdentity& identity, const KemState& kem,
   if (!sign_msg) {
     return sign_msg.error();
   }
-  auto sig = crypto::MlDsa::Sign(identity.ml_dsa_secret_key, *sign_msg);
+  auto sig = SignIdentityMessage(identity, *sign_msg);
   if (!sig) {
     return sig.error();
   }
@@ -120,6 +119,42 @@ Roe<ByteVector> FinishedMac(std::span<const uint8_t> master_ikm, const ByteVecto
 
 } // namespace
 
+Roe<void> CheckMshIdentity(const MshIdentity& identity) {
+  if (identity.ml_dsa_public_key.size() != crypto::kMlDsa65PublicKeyBytes) {
+    return Error("amp msh: the identity's public key is not ML-DSA-65 size");
+  }
+  if (!identity.sign && identity.ml_dsa_secret_key.size() != crypto::kMlDsa65SecretKeyBytes) {
+    return Error("amp msh: the identity has no signer and no ML-DSA-65 secret key");
+  }
+  return Roe<void>();
+}
+
+Roe<ByteVector> SignIdentityMessage(const MshIdentity& identity, std::span<const uint8_t> message) {
+  if (!identity.sign) {
+    if (identity.ml_dsa_secret_key.size() != crypto::kMlDsa65SecretKeyBytes) {
+      return Error("amp msh: the identity has no signer and no ML-DSA-65 secret key");
+    }
+    auto sig = crypto::MlDsa::Sign(std::span<const uint8_t>(identity.ml_dsa_secret_key), message);
+    if (!sig) {
+      return Error("amp msh: identity signing failed");
+    }
+    return std::move(*sig);
+  }
+  auto sig = identity.sign(message);
+  if (!sig) {
+    return Error("amp msh: the identity signer did not sign"); // its own text stays the host's
+  }
+  if (sig->size() != crypto::kMlDsa65SignatureBytes) {
+    return Error("amp msh: the identity signer gave a signature of the wrong size");
+  }
+  // A signer holding another key would fail only at the peer, as a bad signature: caught here, by this side.
+  auto verified = crypto::MlDsa::Verify(identity.ml_dsa_public_key, ByteVector(message.begin(), message.end()), *sig);
+  if (!verified || !*verified) {
+    return Error("amp msh: the identity signer's signature does not verify with the identity's public key");
+  }
+  return std::move(*sig);
+}
+
 Roe<crypto::SecretBytes> CombineMasterIkm(const KemSharedSecret& client_ss, const KemSharedSecret& server_ss) {
   if (!client_ss.IsSet() || !server_ss.IsSet()) {
     return Error("amp msh: kem shared secret not set");
@@ -173,6 +208,12 @@ Roe<void> MshHandshake::VerifyFinished(std::span<const uint8_t> master_ikm,
 }
 
 Roe<MshEstablished> MshHandshake::Run(const MshIdentity& initiator, const MshIdentity& responder) {
+  if (auto usable = CheckMshIdentity(initiator); !usable) {
+    return usable.error();
+  }
+  if (auto usable = CheckMshIdentity(responder); !usable) {
+    return usable.error();
+  }
   auto initiator_kem = NewEphemeralKem();
   if (!initiator_kem) {
     return initiator_kem.error();

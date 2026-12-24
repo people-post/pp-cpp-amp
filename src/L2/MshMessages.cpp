@@ -45,8 +45,8 @@ Roe<ByteVector> MshMessages::BuildIdentitySignMessage(const ByteVector& static_k
     return Error("amp msh: bad static kem pk size");
   }
   ByteVector msg;
-  const std::string prefix = kAmpIdentityBindPrefix;
-  msg.insert(msg.end(), prefix.begin(), prefix.end());
+  msg.reserve(kMshIdentitySignMessageBytes);
+  msg.insert(msg.end(), kMshIdentitySignPrefix.begin(), kMshIdentitySignPrefix.end());
   msg.insert(msg.end(), static_kem_public_key.begin(), static_kem_public_key.end());
   return msg;
 }

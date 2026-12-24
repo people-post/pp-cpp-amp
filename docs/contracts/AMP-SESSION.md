@@ -58,7 +58,7 @@ Messages are sent on ADP **Reliable** before Session is established. Pre-session
 "noise-libp2p-static-key:" || static_mlkem_public_key (1184 B)
 ```
 
-Signed with device ML-DSA-65 private key.
+Signed with device ML-DSA-65 private key: by `MshIdentity::sign` when the host sets one (v9.16.0, `link/Types.h`), which is asked for exactly these bytes and nothing else.
 
 **Finished** covers all prior messages in order; mismatch → fail closed.
 
