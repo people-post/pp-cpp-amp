@@ -24,6 +24,7 @@
 #include <chrono>
 #include <functional>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <utility>
@@ -72,7 +73,10 @@ public:
   void SetPeerConnectedListener(PeerConnectedListener listener);
   void ClearPeerConnectedListeners();
   void ClearPeerConnectedListener() { ClearPeerConnectedListeners(); }
-  /** Link lifecycle events (Connected / Dropped+reason / PathChanged), posted like PeerConnected. */
+  /**
+   * Link lifecycle events (Connected / Dropped+reason / PathChanged), posted like PeerConnected. A removed listener is
+   * not told again, not even of an event posted before its removal (v9.14).
+   */
   LinkEventListenerId AddLinkEventListener(LinkEventListener listener);
   void RemoveLinkEventListener(LinkEventListenerId id);
   ChannelOpenListenerId AddChannelOpenListener(ChannelOpenListener listener);
@@ -504,7 +508,13 @@ private:
   CompletionPoster completion_poster_;
   std::unordered_map<PeerConnectedListenerId, PeerConnectedListener> peer_connected_listeners_;
   std::atomic<PeerConnectedListenerId> next_peer_connected_listener_id_{1};
-  std::unordered_map<LinkEventListenerId, LinkEventListener> link_event_listeners_;
+  /** A listener and whether it is still registered: a delivery already posted skips one removed since (v9.14). */
+  struct LinkEventEntry {
+    LinkEventListener fn;
+    std::atomic<bool> registered{true};
+  };
+  /** By id, so a delivery tells them in the order they were added. */
+  std::map<LinkEventListenerId, std::shared_ptr<LinkEventEntry>> link_event_listeners_;
   std::atomic<LinkEventListenerId> next_link_event_listener_id_{1};
   std::unordered_map<ChannelOpenListenerId, ChannelOpenListener> channel_open_listeners_;
   std::atomic<ChannelOpenListenerId> next_channel_open_listener_id_{1};

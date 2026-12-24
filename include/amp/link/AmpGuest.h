@@ -3,6 +3,7 @@
 #include "amp/L1/Types.h"
 #include "amp/L3/ChannelPolicy.h"
 #include "amp/L3/TrafficClass.h"
+#include "amp/link/LinkEvents.h"
 #include "amp/link/LinkIdentity.h"
 #include "amp/link/ProtocolPort.h"
 #include "amp/link/Types.h"
@@ -29,7 +30,9 @@ class AmpRuntime;
  * own runtime's guest, so it has one way in either way.
  *
  * `AmpRuntime::Guest()` makes one; a value, cheap to copy, from any thread. The runtime must outlive it and every port
- * it made, as for `AmpRuntime::Port`: a host stops its guests before it stops the node.
+ * it made, as for `AmpRuntime::Port`: a host stops its guests before it stops the node, and a guest removes its ticks
+ * and link-event listeners before it stops. A guest used after its runtime is gone touches freed memory: it cannot
+ * tell, so the order is the host's and the guest's to keep.
  */
 class AmpGuest {
 public:
@@ -54,6 +57,23 @@ public:
   std::shared_ptr<SerialExecutor> IoExecutor() const;
   /** The Amp clock now (ms): every Amp deadline is on it. */
   int64_t NowMs() const;
+
+  /**
+   * The lane's ticks and the link events (v9.14). What a guest adds it removes by its id before it stops, so a stopped
+   * guest leaves nothing on the host's lane. A removal returns once what it removed can no longer run: on the lane at
+   * once (a tick may remove itself or another); off the lane it waits for the lane's turn.
+   *
+   * `AddIoDueTick` (AmpRuntime::AddIoDueTick): `tick` runs on the lane when it asked to, its result how soon it runs
+   * again (kIoTickIdle: not before the lane is active again), never more often than the host's housekeeping cadence.
+   * `AddLinkEventListener` (AmpRuntime::AddLinkEventListener): link lifecycle events, on the lane, off the link's stack.
+   */
+  using IoDueTick = std::function<std::chrono::milliseconds()>;
+  using IoTickId = uint64_t;
+  static constexpr std::chrono::milliseconds kIoTickIdle = std::chrono::milliseconds::max();
+  IoTickId AddIoDueTick(IoDueTick tick) const;
+  void RemoveIoTick(IoTickId id) const;
+  LinkEventListenerId AddLinkEventListener(LinkEventListener listener) const;
+  void RemoveLinkEventListener(LinkEventListenerId id) const;
 
   /** Where to dial a key (AmpRuntime::RegisterEndpoint): a port's open by that key dials it. */
   Roe<void> RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr) const;
@@ -90,6 +110,12 @@ public:
   TrafficBudget TransferBudget(TrafficClass cls) const;
   /** AmpRuntime::SendBudget (v8.5): any thread. */
   std::optional<LinkSendBudget> SendBudget(LinkHandle handle) const;
+  /**
+   * The connection stats of the link `handle` names (AmpRuntime::PublishedConnectionStats, v9.14), the read SendBudget
+   * makes: off the lane the published stats, as the link-state reads above; on the lane the lane's own. nullopt when
+   * that link is gone.
+   */
+  std::optional<adp::ConnectionStats> PublishedConnectionStats(LinkHandle handle) const;
 
 private:
   friend class AmpRuntime;

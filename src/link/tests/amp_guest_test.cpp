@@ -140,5 +140,94 @@ TEST(AmpGuestTest, AGuestPostsAndTimesOnTheHostsLane) {
   EXPECT_EQ(cancelled, 0);
 }
 
+// A link from A to B, opened through A's guest on B's echo port; `held` keeps the ports and channels.
+struct Held {
+  std::vector<std::shared_ptr<pp::amp::ProtocolPort>> ports;
+  std::vector<std::shared_ptr<pp::amp::ChannelSession>> sessions;
+};
+
+void Connect(AmpTestHarness& h, const AmpGuest& guest_a, const AmpGuest& guest_b, Held& held) {
+  auto served = guest_b.Port(kEcho, ControlJsonChannelPolicy());
+  ASSERT_TRUE(served->Serve([&held](PortChannel ch) { held.sessions.push_back(ch.session); }));
+  held.ports.push_back(served);
+  ASSERT_TRUE(guest_a.RegisterEndpoint("b", h.ma_b));
+  auto opened = std::make_shared<std::optional<PortOpenRoe>>();
+  auto port = guest_a.Port(kEcho, ControlJsonChannelPolicy());
+  held.ports.push_back(port);
+  port->Open("b", 10s, {}, [opened](PortOpenRoe r) { *opened = std::move(r); });
+  RunUntil(h, [&] { return opened->has_value(); });
+  ASSERT_TRUE(opened->has_value() && (*opened)->isOk());
+  held.sessions.push_back((*opened)->value().session);
+}
+
+// The lane's ticks and the link events (v9.14): a guest's run and are told until it removes them; once it has —
+// stopped with them still registered, then the lane driven on — nothing of them runs again.
+TEST(AmpGuestTest, AGuestsTicksAndLinkListenersRunUntilItRemovesThem) {
+  auto h = Harness();
+  h->runtime_b->SetRefuseUnhandledOpens(true);
+  const AmpGuest guest_a = h->runtime_a->Guest();
+  const AmpGuest guest_b = h->runtime_b->Guest();
+  int ticks = 0;
+  std::vector<pp::amp::LinkEvent::Kind> events;
+  const auto tick = guest_a.AddIoDueTick([&] {
+    ++ticks;
+    return std::chrono::milliseconds(10);
+  });
+  const auto listener = guest_a.AddLinkEventListener([&](const pp::amp::LinkEvent& e) { events.push_back(e.kind); });
+  Held held;
+  Connect(*h, guest_a, guest_b, held);
+  RunUntil(*h, [&] { return !events.empty() && ticks > 0; });
+  ASSERT_GT(ticks, 0);
+  ASSERT_FALSE(events.empty());
+  EXPECT_EQ(events.front(), pp::amp::LinkEvent::Kind::Connected);
+  EXPECT_NE(guest_a.PublishedConnectionStats(guest_a.SnapshotByDialKey("b").handle), std::nullopt)
+      << "the link's stats";
+
+  // The guest stops: it removes what it added. The link then drops and the lane runs on: nothing of it runs.
+  guest_a.RemoveIoTick(tick);
+  guest_a.RemoveLinkEventListener(listener);
+  const int ticks_then = ticks;
+  const size_t events_then = events.size();
+  held.sessions.clear();
+  EXPECT_GT(h->runtime_a->RequestDropLink("b"), 0u);
+  RunUntil(*h, [] { return false; }, 2000);
+  EXPECT_EQ(ticks, ticks_then);
+  EXPECT_EQ(events.size(), events_then) << "not told of the drop";
+  EXPECT_EQ(guest_a.CountLinks(), 0u) << "the link did drop";
+}
+
+// A removal made on the lane holds at once: a listener another listener of the same event removed is not told it, and
+// a tick that removed itself does not run again.
+TEST(AmpGuestTest, ARemovalOnTheLaneHoldsForWhatIsAlreadyPosted) {
+  auto h = Harness();
+  h->runtime_b->SetRefuseUnhandledOpens(true);
+  const AmpGuest guest_a = h->runtime_a->Guest();
+  const AmpGuest guest_b = h->runtime_b->Guest();
+  pp::amp::LinkEventListenerId second = 0;
+  int first_told = 0;
+  int second_told = 0;
+  // Added first, so told first: it removes the second on the first event, whose delivery already holds both.
+  (void)guest_a.AddLinkEventListener([&](const pp::amp::LinkEvent&) {
+    ++first_told;
+    guest_a.RemoveLinkEventListener(second);
+  });
+  second = guest_a.AddLinkEventListener([&](const pp::amp::LinkEvent&) { ++second_told; });
+  int self_removing = 0;
+  AmpGuest::IoTickId self_id = 0;
+  self_id = guest_a.AddIoDueTick([&] {
+    ++self_removing;
+    guest_a.RemoveIoTick(self_id);
+    return std::chrono::milliseconds(0);
+  });
+
+  Held held;
+  Connect(*h, guest_a, guest_b, held);
+  RunUntil(*h, [&] { return first_told > 0; });
+  RunUntil(*h, [] { return false; }, 500);
+  EXPECT_GT(first_told, 0);
+  EXPECT_EQ(second_told, 0) << "removed before its delivery ran";
+  EXPECT_EQ(self_removing, 1);
+}
+
 } // namespace
 } // namespace amp_test
