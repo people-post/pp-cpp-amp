@@ -13,13 +13,13 @@ Roe<ByteVector> SessionAead::GenerateNonce() {
   return crypto::XChaCha20Poly1305::RandomNonce();
 }
 
-Roe<size_t> SessionAead::EncryptInto(const ByteVector& session_key, const std::span<const uint8_t> plaintext,
+Roe<size_t> SessionAead::EncryptInto(std::span<const uint8_t> session_key, const std::span<const uint8_t> plaintext,
                                      const std::span<const uint8_t> aad, const std::span<const uint8_t> nonce,
                                      const std::span<uint8_t> ciphertext_out) {
   return crypto::XChaCha20Poly1305::SealInto(session_key, nonce, plaintext, aad, ciphertext_out);
 }
 
-Roe<ByteVector> SessionAead::Decrypt(const ByteVector& session_key, const std::span<const uint8_t> nonce,
+Roe<ByteVector> SessionAead::Decrypt(std::span<const uint8_t> session_key, const std::span<const uint8_t> nonce,
                                      const std::span<const uint8_t> ciphertext, const std::span<const uint8_t> aad) {
   ByteVector plaintext(ciphertext.size() >= crypto::XChaCha20Poly1305::kTagBytes
                            ? ciphertext.size() - crypto::XChaCha20Poly1305::kTagBytes
@@ -32,8 +32,8 @@ Roe<ByteVector> SessionAead::Decrypt(const ByteVector& session_key, const std::s
   return plaintext;
 }
 
-Roe<AeadBlob> SessionAead::Encrypt(const ByteVector& session_key, const ByteVector& plaintext, const ByteVector& aad,
-                                   const ByteVector& nonce) {
+Roe<AeadBlob> SessionAead::Encrypt(std::span<const uint8_t> session_key, const ByteVector& plaintext,
+                                   const ByteVector& aad, const ByteVector& nonce) {
   AeadBlob blob;
   blob.nonce = nonce;
   blob.ciphertext.resize(plaintext.size() + crypto::XChaCha20Poly1305::kTagBytes);
@@ -45,7 +45,8 @@ Roe<AeadBlob> SessionAead::Encrypt(const ByteVector& session_key, const ByteVect
   return blob;
 }
 
-Roe<ByteVector> SessionAead::Decrypt(const ByteVector& session_key, const AeadBlob& blob, const ByteVector& aad) {
+Roe<ByteVector> SessionAead::Decrypt(std::span<const uint8_t> session_key, const AeadBlob& blob,
+                                     const ByteVector& aad) {
   return Decrypt(session_key, blob.nonce, blob.ciphertext, aad);
 }
 

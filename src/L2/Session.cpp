@@ -6,17 +6,17 @@
 
 namespace pp::amp {
 
-Session::Session(SessionMaterial material, ByteVector master_ikm, ByteVector transcript_hash)
+Session::Session(SessionMaterial material, crypto::SecretBytes master_ikm, ByteVector transcript_hash)
     : material_(std::move(material)),
       master_ikm_(std::move(master_ikm)),
       transcript_hash_(std::move(transcript_hash)) {}
 
-Roe<Session> Session::FromMaterial(SessionMaterial material, ByteVector master_ikm, ByteVector transcript_hash) {
-  if (material.k_assoc.size() != kAssocKeyBytes || material.k_send.size() != kSessionKeyBytes ||
-      material.k_recv.size() != kSessionKeyBytes) {
-    return Error("amp session: bad key sizes");
+Roe<Session> Session::FromMaterial(SessionMaterial material, crypto::SecretBytes master_ikm,
+                                   ByteVector transcript_hash) {
+  if (!material.k_assoc.IsSet() || !material.k_send.IsSet() || !material.k_recv.IsSet()) {
+    return Error("amp session: a key is not set");
   }
-  if (master_ikm.empty()) {
+  if (!master_ikm.IsSet()) {
     return Error("amp session: empty master ikm");
   }
   if (transcript_hash.empty()) {
@@ -27,7 +27,7 @@ Roe<Session> Session::FromMaterial(SessionMaterial material, ByteVector master_i
 
 adp::PeerKey Session::AssocKey() const {
   adp::PeerKey key;
-  std::memcpy(key.bytes.data(), material_.k_assoc.data(), kAssocKeyBytes);
+  std::memcpy(key.bytes.data(), material_.k_assoc.View().data(), kAssocKeyBytes);
   return key;
 }
 
@@ -42,25 +42,26 @@ Direction Session::InDirection() const {
 Roe<void> Session::SealPacket(const adp::PacketSpace space, const uint32_t number,
                               const std::span<const uint8_t> header, const std::span<const uint8_t> plaintext,
                               std::vector<uint8_t>& out) const {
-  return SessionCrypto::SealPacket(material_.k_send, OutDirection(), material_.session_epoch, space, number, header,
-                                   plaintext, out);
+  return SessionCrypto::SealPacket(material_.k_send.View(), OutDirection(), material_.session_epoch, space, number,
+                                   header, plaintext, out);
 }
 
 Roe<std::vector<uint8_t>> Session::OpenPacket(const adp::PacketSpace space, const uint32_t number,
                                               const std::span<const uint8_t> header,
                                               const std::span<const uint8_t> sealed, const int64_t now_ms) const {
-  auto opened = SessionCrypto::OpenPacket(material_.k_recv, InDirection(), material_.session_epoch, space, number,
-                                          header, sealed);
+  auto opened = SessionCrypto::OpenPacket(material_.k_recv.View(), InDirection(), material_.session_epoch, space,
+                                          number, header, sealed);
   if (opened || !HasGraceRecvKey(now_ms)) {
     return opened;
   }
-  return SessionCrypto::OpenPacket(*previous_recv_key_, InDirection(), material_.session_epoch - 1, space, number,
-                                   header, sealed);
+  return SessionCrypto::OpenPacket(previous_recv_key_->View(), InDirection(), material_.session_epoch - 1, space,
+                                   number, header, sealed);
 }
 
 Roe<void> Session::Rekey() {
   material_.session_epoch += 1;
-  auto refreshed = SessionKeys::Derive(master_ikm_, transcript_hash_, material_.initiator, material_.session_epoch);
+  auto refreshed =
+      SessionKeys::Derive(master_ikm_.View(), transcript_hash_, material_.initiator, material_.session_epoch);
   if (!refreshed) {
     return refreshed.error();
   }
@@ -75,10 +76,11 @@ Roe<void> Session::ApplyRekey(const uint32_t target_epoch, const int64_t now_ms)
   if (target_epoch != material_.session_epoch + 1) {
     return Error("amp session: unexpected rekey epoch");
   }
-  previous_recv_key_ = material_.k_recv;
+  previous_recv_key_ = material_.k_recv.Copy();
   grace_until_ms_ = now_ms + kSessionRekeyGraceMs;
   material_.session_epoch = target_epoch;
-  auto refreshed = SessionKeys::Derive(master_ikm_, transcript_hash_, material_.initiator, material_.session_epoch);
+  auto refreshed =
+      SessionKeys::Derive(master_ikm_.View(), transcript_hash_, material_.initiator, material_.session_epoch);
   if (!refreshed) {
     return refreshed.error();
   }

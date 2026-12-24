@@ -19,14 +19,16 @@ MshIdentity MakeIdentity() {
   return id;
 }
 
+SessionKey KeyOf(const uint8_t fill) {
+  return *SessionKey::CopyOf(ByteVector(kSessionKeyBytes, fill));
+}
+
+crypto::SecretBytes MasterOf(const ByteVector& bytes) {
+  return crypto::SecretBytes::CopyOf(bytes);
+}
+
 SessionMaterial MakeValidMaterial() {
-  SessionMaterial material;
-  material.k_assoc = ByteVector(kAssocKeyBytes, 0x01);
-  material.k_send = ByteVector(kSessionKeyBytes, 0x02);
-  material.k_recv = ByteVector(kSessionKeyBytes, 0x03);
-  material.session_epoch = 1;
-  material.initiator = true;
-  return material;
+  return SessionMaterial{KeyOf(0x01), KeyOf(0x02), KeyOf(0x03), /*session_epoch=*/1, /*initiator=*/true};
 }
 
 // Sealed as a reliable packet with an empty clear header: what a session's keys do for its link (A029 H1).
@@ -43,39 +45,42 @@ Roe<std::vector<uint8_t>> OpenOne(const Session& session, const uint32_t number,
   return session.OpenPacket(adp::PacketSpace::Reliable, number, {}, sealed, now_ms);
 }
 
-TEST(SessionEdgeTest, FromMaterialRejectsBadKeySizes) {
-  auto material = MakeValidMaterial();
-  material.k_send.clear();
-  ByteVector master(32, 0x11);
-  ByteVector transcript(32, 0x22);
-  EXPECT_FALSE(static_cast<bool>(Session::FromMaterial(material, master, transcript)));
+TEST(SessionEdgeTest, FromMaterialRejectsAnUnsetKey) {
+  const ByteVector master(32, 0x11);
+  const ByteVector transcript(32, 0x22);
+  for (int which = 0; which < 3; ++which) {
+    auto material = MakeValidMaterial();
+    SessionKey& key = which == 0 ? material.k_assoc : which == 1 ? material.k_send : material.k_recv;
+    const SessionKey taken = std::move(key); // a moved-from key is unset
+    EXPECT_FALSE(static_cast<bool>(Session::FromMaterial(std::move(material), MasterOf(master), transcript))) << which;
+  }
+  EXPECT_TRUE(static_cast<bool>(Session::FromMaterial(MakeValidMaterial(), MasterOf(master), transcript)));
 }
 
 TEST(SessionEdgeTest, FromMaterialRejectsEmptyMasterOrTranscript) {
-  auto material = MakeValidMaterial();
-  ByteVector master(32, 0x11);
-  ByteVector transcript(32, 0x22);
-  EXPECT_FALSE(static_cast<bool>(Session::FromMaterial(material, ByteVector{}, transcript)));
-  EXPECT_FALSE(static_cast<bool>(Session::FromMaterial(material, master, ByteVector{})));
+  const ByteVector master(32, 0x11);
+  const ByteVector transcript(32, 0x22);
+  EXPECT_FALSE(static_cast<bool>(Session::FromMaterial(MakeValidMaterial(), MasterOf(ByteVector{}), transcript)));
+  EXPECT_FALSE(static_cast<bool>(Session::FromMaterial(MakeValidMaterial(), MasterOf(master), ByteVector{})));
 }
 
 TEST(SessionEdgeTest, AssocKeyMatchesMaterial) {
   auto established = MshHandshake::Run(MakeIdentity(), MakeIdentity());
   ASSERT_TRUE(static_cast<bool>(established));
-  auto session =
-      Session::FromMaterial(established->initiator_material, established->master_ikm, established->transcript_hash);
+  auto session = Session::FromMaterial(established->initiator_material.Copy(), established->master_ikm.Copy(),
+                                       established->transcript_hash);
   ASSERT_TRUE(static_cast<bool>(session));
   const auto assoc = session->AssocKey();
-  EXPECT_EQ(0, std::memcmp(assoc.bytes.data(), session->Material().k_assoc.data(), kAssocKeyBytes));
+  EXPECT_EQ(0, std::memcmp(assoc.bytes.data(), session->Material().k_assoc.View().data(), kAssocKeyBytes));
 }
 
 TEST(SessionEdgeTest, BidirectionalSealOpenAfterHandshake) {
   auto established = MshHandshake::Run(MakeIdentity(), MakeIdentity());
   ASSERT_TRUE(static_cast<bool>(established));
-  auto alice =
-      Session::FromMaterial(established->initiator_material, established->master_ikm, established->transcript_hash);
-  auto bob =
-      Session::FromMaterial(established->responder_material, established->master_ikm, established->transcript_hash);
+  auto alice = Session::FromMaterial(established->initiator_material.Copy(), established->master_ikm.Copy(),
+                                     established->transcript_hash);
+  auto bob = Session::FromMaterial(established->responder_material.Copy(), established->master_ikm.Copy(),
+                                   established->transcript_hash);
   ASSERT_TRUE(static_cast<bool>(alice));
   ASSERT_TRUE(static_cast<bool>(bob));
 
@@ -97,8 +102,8 @@ TEST(SessionEdgeTest, BidirectionalSealOpenAfterHandshake) {
 TEST(SessionEdgeTest, ApplyRekeyRejectsUnexpectedEpoch) {
   auto established = MshHandshake::Run(MakeIdentity(), MakeIdentity());
   ASSERT_TRUE(static_cast<bool>(established));
-  auto session =
-      Session::FromMaterial(established->initiator_material, established->master_ikm, established->transcript_hash);
+  auto session = Session::FromMaterial(established->initiator_material.Copy(), established->master_ikm.Copy(),
+                                       established->transcript_hash);
   ASSERT_TRUE(static_cast<bool>(session));
   EXPECT_FALSE(static_cast<bool>(session->ApplyRekey(3, 1000)));
   EXPECT_FALSE(static_cast<bool>(session->ApplyRekey(1, 1000)));
@@ -107,8 +112,8 @@ TEST(SessionEdgeTest, ApplyRekeyRejectsUnexpectedEpoch) {
 TEST(SessionEdgeTest, RekeyClearsGraceState) {
   auto established = MshHandshake::Run(MakeIdentity(), MakeIdentity());
   ASSERT_TRUE(static_cast<bool>(established));
-  auto bob =
-      Session::FromMaterial(established->responder_material, established->master_ikm, established->transcript_hash);
+  auto bob = Session::FromMaterial(established->responder_material.Copy(), established->master_ikm.Copy(),
+                                   established->transcript_hash);
   ASSERT_TRUE(static_cast<bool>(bob));
   ASSERT_TRUE(static_cast<bool>(bob->ApplyRekey(2, 1000)));
   EXPECT_TRUE(bob->HasGraceRecvKey(1500));
@@ -119,10 +124,10 @@ TEST(SessionEdgeTest, RekeyClearsGraceState) {
 TEST(SessionEdgeTest, RekeyInvalidatesPriorEpochTraffic) {
   auto established = MshHandshake::Run(MakeIdentity(), MakeIdentity());
   ASSERT_TRUE(static_cast<bool>(established));
-  auto alice =
-      Session::FromMaterial(established->initiator_material, established->master_ikm, established->transcript_hash);
-  auto bob =
-      Session::FromMaterial(established->responder_material, established->master_ikm, established->transcript_hash);
+  auto alice = Session::FromMaterial(established->initiator_material.Copy(), established->master_ikm.Copy(),
+                                     established->transcript_hash);
+  auto bob = Session::FromMaterial(established->responder_material.Copy(), established->master_ikm.Copy(),
+                                   established->transcript_hash);
   ASSERT_TRUE(static_cast<bool>(alice));
   ASSERT_TRUE(static_cast<bool>(bob));
 

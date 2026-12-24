@@ -38,13 +38,13 @@ struct AmpTestLink {
       return established.error();
     }
 
-    auto initiator_session =
-        Session::FromMaterial(established->initiator_material, established->master_ikm, established->transcript_hash);
+    auto initiator_session = Session::FromMaterial(established->initiator_material.Copy(),
+                                                   established->master_ikm.Copy(), established->transcript_hash);
     if (!initiator_session) {
       return initiator_session.error();
     }
-    auto responder_session =
-        Session::FromMaterial(established->responder_material, established->master_ikm, established->transcript_hash);
+    auto responder_session = Session::FromMaterial(established->responder_material.Copy(),
+                                                   established->master_ikm.Copy(), established->transcript_hash);
     if (!responder_session) {
       return responder_session.error();
     }

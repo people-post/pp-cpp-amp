@@ -147,8 +147,8 @@ std::pair<Session, Session> SessionPair() {
   auto b = SessionKeys::Derive(Ikm(), Transcript(), /*initiator=*/false, 1);
   EXPECT_TRUE(static_cast<bool>(a));
   EXPECT_TRUE(static_cast<bool>(b));
-  auto sa = Session::FromMaterial(*a, Ikm(), Transcript());
-  auto sb = Session::FromMaterial(*b, Ikm(), Transcript());
+  auto sa = Session::FromMaterial(std::move(*a), crypto::SecretBytes::CopyOf(Ikm()), Transcript());
+  auto sb = Session::FromMaterial(std::move(*b), crypto::SecretBytes::CopyOf(Ikm()), Transcript());
   EXPECT_TRUE(static_cast<bool>(sa));
   EXPECT_TRUE(static_cast<bool>(sb));
   return {std::move(*sa), std::move(*sb)};

@@ -5,6 +5,6 @@
 include(PpFetchPin)
 
 #      repo                 tag             used by
-pp_pin(pp-cpp-common        TAG v1.14.1)    # the runtime, Error / Roe, executors, metrics
-pp_pin(pp-cpp-crypto        TAG v2.1.0)     # sodium, the AEAD, keys and PeerIds
+pp_pin(pp-cpp-common        TAG v1.16.0)    # the runtime, Error / Roe, executors, metrics
+pp_pin(pp-cpp-crypto        TAG v2.5.0)     # sodium, the AEAD, keys and PeerIds
 pp_pin(pp-cpp-third-party   TAG v1.0.0)     # tests: googletest

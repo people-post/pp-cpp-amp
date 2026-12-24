@@ -21,7 +21,9 @@ namespace pp::amp {
  */
 class Session : public adp::IPacketProtection {
 public:
-  static Roe<Session> FromMaterial(SessionMaterial material, ByteVector master_ikm, ByteVector transcript_hash);
+  /** Refused unless every key and the master input are set and the transcript hash is not empty. */
+  static Roe<Session> FromMaterial(SessionMaterial material, crypto::SecretBytes master_ikm,
+                                   ByteVector transcript_hash);
 
   const SessionMaterial& Material() const { return material_; }
 
@@ -43,15 +45,15 @@ public:
   bool HasGraceRecvKey(int64_t now_ms) const;
 
 private:
-  explicit Session(SessionMaterial material, ByteVector master_ikm, ByteVector transcript_hash);
+  explicit Session(SessionMaterial material, crypto::SecretBytes master_ikm, ByteVector transcript_hash);
 
   Direction OutDirection() const;
   Direction InDirection() const;
 
   SessionMaterial material_;
-  ByteVector master_ikm_;
+  crypto::SecretBytes master_ikm_;
   ByteVector transcript_hash_;
-  std::optional<ByteVector> previous_recv_key_;
+  std::optional<SessionKey> previous_recv_key_;
   int64_t grace_until_ms_ = 0;
 };
 

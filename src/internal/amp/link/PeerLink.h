@@ -430,7 +430,6 @@ private:
   std::array<TierSpaces, 2> tier_spaces_;
   std::array<uint64_t, 3> carrier_frames_sent_{};
   std::unique_ptr<ChannelMux> mux_;
-  ByteVector master_ikm_;
   ByteVector transcript_hash_;
   CompleteCb establish_cb_;
 

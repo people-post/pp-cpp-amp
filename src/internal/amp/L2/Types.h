@@ -5,6 +5,7 @@
 #include "amp/L1/Types.h"
 #include "amp/link/Types.h"
 #include "common/Error.h"
+#include "crypto/Secret.h"
 #include "crypto/Types.h"
 
 #include <cstdint>
@@ -36,12 +37,22 @@ enum class Direction : uint8_t {
   ResponderToInitiator = 1,
 };
 
+static_assert(kAssocKeyBytes == kSessionKeyBytes, "the association key and the session keys are one size");
+
+/** A 32-byte session key, wiped when it goes (pp-cpp-crypto's SecretArray). */
+using SessionKey = crypto::SecretArray<kSessionKeyBytes>;
+
+/** A session's keys: each set, or the session is refused (Session::FromMaterial). Moved, never copied but by Copy(). */
 struct SessionMaterial {
-  ByteVector k_assoc;
-  ByteVector k_send;
-  ByteVector k_recv;
+  SessionKey k_assoc;
+  SessionKey k_send;
+  SessionKey k_recv;
   uint32_t session_epoch = 1;
   bool initiator = false;
+
+  SessionMaterial Copy() const {
+    return SessionMaterial{k_assoc.Copy(), k_send.Copy(), k_recv.Copy(), session_epoch, initiator};
+  }
 };
 
 } // namespace pp::amp

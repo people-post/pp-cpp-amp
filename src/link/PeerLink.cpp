@@ -801,7 +801,6 @@ void PeerLink::OnHandshakeComplete(Roe<MshAdpEstablished> established) {
 }
 
 void PeerLink::FinishEstablishment(MshAdpEstablished established) {
-  master_ikm_ = std::move(established.master_ikm);
   transcript_hash_ = std::move(established.transcript_hash);
   remote_identity_public_key_ = std::move(established.remote_identity_public_key);
   // Outbound ADP dials to a known PeerId carry it as remote_peer_id_ from construction (inbound
@@ -827,7 +826,8 @@ void PeerLink::FinishEstablishment(MshAdpEstablished established) {
     return;
   }
 
-  auto session = Session::FromMaterial(established.local_material, master_ikm_, transcript_hash_);
+  auto session =
+      Session::FromMaterial(std::move(established.local_material), std::move(established.master_ikm), transcript_hash_);
   if (!session) {
     FailAssociationMessage(session.error(), Err::HandshakeFailed);
     return;
