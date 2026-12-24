@@ -29,7 +29,11 @@ public:
     PeerLinkConfig link_config;
   };
 
-  /** Fails when the io or the clock is missing, the PeerId is empty or the config is not valid (ValidatePeerLinkConfig). */
+  /**
+   * Fails when the io or the clock is missing, the PeerId is empty, the config is not valid (ValidatePeerLinkConfig), or
+   * (since v9.17.0) the identity cannot sign: its public key is not ML-DSA-65 size, or it has neither a signer nor an
+   * ML-DSA-65 secret key. Each handshake checks the same; a signer itself is first asked at the first handshake.
+   */
   static Roe<std::unique_ptr<AmpStack>> Create(std::shared_ptr<adp::DatagramIo> io, std::shared_ptr<adp::Clock> clock,
                                                Config config);
   /** The runtime goes first, then the socket's endpoint. */
