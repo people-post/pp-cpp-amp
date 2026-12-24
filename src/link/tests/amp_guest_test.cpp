@@ -138,6 +138,15 @@ TEST(AmpGuestTest, AGuestPostsAndTimesOnTheHostsLane) {
   EXPECT_EQ(fired, 1);
   EXPECT_GE(fired_at - start, 100);
   EXPECT_EQ(cancelled, 0);
+
+  // Work on the lane at once: run on the lane's thread inside a turn; refused, unrun, anywhere else.
+  int ran = 0;
+  EXPECT_FALSE(guest.TryRunOnLane([&] { ++ran; })) << "between turns, the test thread is no lane";
+  bool on_lane = false;
+  guest.PostToIo([&] { on_lane = guest.TryRunOnLane([&] { ++ran; }); });
+  h->runtime_a->Drive();
+  EXPECT_TRUE(on_lane);
+  EXPECT_EQ(ran, 1);
 }
 
 // A link from A to B, opened through A's guest on B's echo port; `held` keeps the ports and channels.

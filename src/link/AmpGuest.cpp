@@ -62,8 +62,15 @@ LinkEventListenerId AmpGuest::AddLinkEventListener(LinkEventListener listener) c
 }
 
 void AmpGuest::RemoveLinkEventListener(const LinkEventListenerId id) const {
-  // Under the io lock: a delivery running on the lane finishes first; one posted and not yet run skips it.
-  runtime_->WithIoLock([&] { runtime_->RemoveLinkEventListener(id); });
+  runtime_->RemoveLinkEventListener(id); // under the io lock: one running finishes first, one posted skips it
+}
+
+bool AmpGuest::TryRunOnLane(const std::function<void()>& fn) const {
+  if (!runtime_->OnDriverThread()) {
+    return false; // never an off-lane lock
+  }
+  runtime_->WithIoLock(fn); // on the lane's thread: the lock is the lane's own
+  return true;
 }
 
 Roe<void> AmpGuest::RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr) const {

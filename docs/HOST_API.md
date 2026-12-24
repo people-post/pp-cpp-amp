@@ -216,6 +216,7 @@ is that view, a value from any thread:
 | `LocalPeerId`, `CountLinks`, `IsConnected`, `SnapshotByDialKey`, `DatagramStats`, `BudgetStats` | the same, to read |
 | `AddIoDueTick` / `RemoveIoTick`, `AddLinkEventListener` / `RemoveLinkEventListener` (v9.14) | the same; removed by the guest before it stops |
 | `PublishedConnectionStats` (v9.14) | the same, to read (the read `SendBudget` makes) |
+| `TryRunOnLane` (v9.14) | `OnDriverThread` and `WithIoLock` in one: on the lane's thread it runs now; elsewhere it does not run and never waits |
 
 Its reads never touch the lane's table unlocked (v7.7.1): `CountLinks` and the counts take no io lock at all, and
 `IsConnected` and `SnapshotByDialKey` off the lane answer as the lane last published while the host publishes link
@@ -227,7 +228,9 @@ deadline sweep as a due tick and follows its links' events. What a guest adds it
 so a stopped guest leaves no callback on the host's lane. A removal returns once what it removed can no longer run: on
 the lane at once (a tick may remove itself or another; a listener removed by another listener of the same event is not
 told it), off the lane after the lane's turn. Since v9.14 that holds for the runtime's own `RemoveLinkEventListener`
-too: a delivery posted before a removal skips the removed listener. A guest cannot tell that its runtime is gone: the
+too: it waits for the lane's turn, as `RemoveIoTick` does, and a delivery posted before it skips the removed listener.
+So a caller removing a tick or a listener off the lane must not hold a lock the lane takes: the lane's turn would wait
+for that lock, and the removal for the turn. A guest cannot tell that its runtime is gone: the
 host keeps the order.
 
 A library that also runs its own node (standalone) does the host's part itself — the node, the driver,

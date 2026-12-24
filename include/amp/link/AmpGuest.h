@@ -57,6 +57,12 @@ public:
   std::shared_ptr<SerialExecutor> IoExecutor() const;
   /** The Amp clock now (ms): every Amp deadline is on it. */
   int64_t NowMs() const;
+  /**
+   * Work on the lane at once (v9.14): on the lane's own thread (AmpRuntime::OnDriverThread), `fn` runs now under the io
+   * lock and the answer is true; on any other thread it does not run, never waits, and the answer is false — post it
+   * instead. A frame sender on the lane enqueues at once with it.
+   */
+  bool TryRunOnLane(const std::function<void()>& fn) const;
 
   /**
    * The lane's ticks and the link events (v9.14). What a guest adds it removes by its id before it stops, so a stopped

@@ -1,3 +1,4 @@
+#include "amp/link/AmpGuest.h"
 #include "amp/link/IoLaneMutex.h"
 #include "support/amp_test_harness.h"
 
@@ -64,6 +65,10 @@ TEST(OffLaneLockReportTest, AnOffLaneWithIoLockIsToldWithItsCallerAndAnAmpReadWi
   EXPECT_EQ(more[1].file, nullptr);
   (void)rt.IsConnected("nobody"); // a link-state read between turns takes the lock without a wait (v7.7.1)
   EXPECT_EQ(installed.Sites().size(), 2u);
+  bool ran = false;
+  EXPECT_FALSE(rt.Guest().TryRunOnLane([&] { ran = true; })) << "off the lane: not run, no wait";
+  EXPECT_FALSE(ran);
+  EXPECT_EQ(installed.Sites().size(), 2u) << "and no lock taken";
 }
 
 TEST(OffLaneLockReportTest, SetupCallsDriversAndNestedLocksAreNotTold) {
@@ -73,6 +78,10 @@ TEST(OffLaneLockReportTest, SetupCallsDriversAndNestedLocksAreNotTold) {
   rt.SetTurnBudget(std::chrono::microseconds(0)); // a setup call
   const auto tick = rt.AddIoTick([] {});
   rt.RemoveIoTick(tick);
+  rt.RemoveLinkEventListener(rt.AddLinkEventListener([](const pp::amp::LinkEvent&) {})); // waits for the lane
+  const pp::amp::AmpGuest guest = rt.Guest();
+  guest.RemoveLinkEventListener(guest.AddLinkEventListener([](const pp::amp::LinkEvent&) {}));
+  guest.RemoveIoTick(guest.AddIoDueTick([] { return pp::amp::AmpGuest::kIoTickIdle; }));
   rt.CancelTimer(rt.PostAfter(std::chrono::milliseconds(50), [] {})); // arming never locks; the cancel is teardown
   {
     IoLaneMutex::SetupScope setup; // a host's own setup call
