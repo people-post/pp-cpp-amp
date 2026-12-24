@@ -121,8 +121,11 @@ public:
    * Also lifts the pre-auth Reliable retransmit cap (see kPreAuthMaxRtx): a forged ClientHello
    * cannot make an unauthenticated association resend the same reflected packet 21x toward a
    * spoofed victim address.
+   *
+   * The key is read here and not kept (the binder keeps only its keyed HMAC state). Refused, with nothing changed,
+   * unless it is kKeyBytes long (WireError).
    */
-  void UpgradeBinder(PeerKey key);
+  Roe<void> UpgradeBinder(std::span<const uint8_t> key);
 
   /**
    * The session's keys, once the handshake made them (A029 H1): from here on data goes sealed (DataBestEffort /
@@ -264,7 +267,7 @@ private:
   std::shared_ptr<const IPacketProtection> protection_;
   /** Plain datagrams taken before protection_ (PreSessionBudget::per_association). */
   uint32_t plain_rx_before_keys_ = 0;
-  /** Set by the first UpgradeBinder: the key the handshake's packets went out under. */
+  /** Set by the first UpgradeBinder: the key the handshake's packets went out under (params_.key, public). */
   std::optional<PeerKey> pre_upgrade_key_;
   IpEndpoint peer_{};
   OpenParams params_;

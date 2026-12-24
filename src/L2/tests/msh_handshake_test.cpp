@@ -3,6 +3,8 @@
 #include "amp/L2/Session.h"
 
 #include <gtest/gtest.h>
+
+#include <algorithm>
 #include <stdexcept>
 
 namespace pp::amp {
@@ -39,7 +41,7 @@ TEST(MshHandshakeTest, RunEstablishesComplementarySessions) {
   ASSERT_TRUE(static_cast<bool>(opened));
   EXPECT_EQ(*opened, msg);
 
-  EXPECT_EQ(alice->AssocKey().bytes, bob->AssocKey().bytes);
+  EXPECT_TRUE(std::ranges::equal(alice->AssocKey(), bob->AssocKey()));
 }
 
 TEST(MshHandshakeTest, TamperedFinishedFails) {

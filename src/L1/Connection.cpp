@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <string>
 #include <utility>
 
 namespace pp::adp {
@@ -124,13 +125,17 @@ void Connection::SetProtection(std::shared_ptr<const IPacketProtection> protecti
   protection_ = std::move(protection);
 }
 
-void Connection::UpgradeBinder(PeerKey key) {
+Connection::Roe<void> Connection::UpgradeBinder(std::span<const uint8_t> key) {
+  if (key.size() != kKeyBytes) {
+    return Failure::Of(Err::WireError, "adp: the binder key is not " + std::to_string(kKeyBytes) + " bytes");
+  }
   if (!pre_upgrade_key_) {
-    pre_upgrade_key_ = binder_.Key();
+    pre_upgrade_key_ = params_.key;
   }
   binder_.SetKey(key);
   params_.max_rtx = authenticated_max_rtx_;
   authenticated_ = true;
+  return {};
 }
 
 bool Connection::LooksAlive(int64_t now_ms) const {

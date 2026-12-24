@@ -16,11 +16,10 @@ std::array<uint8_t, kHmacBytes> Truncate(const crypto::HmacSha256::Tag& full) {
 
 } // namespace
 
-HmacBinder::HmacBinder(PeerKey key) : key_(key), mac_(key_.bytes) {}
+HmacBinder::HmacBinder(std::span<const uint8_t> key) : mac_(key) {}
 
-void HmacBinder::SetKey(PeerKey key) {
-  key_ = key;
-  mac_ = crypto::HmacSha256(key_.bytes);
+void HmacBinder::SetKey(std::span<const uint8_t> key) {
+  mac_ = crypto::HmacSha256(key);
 }
 
 std::array<uint8_t, kHmacBytes> HmacBinder::ComputeTag(const PeerKey& key, std::span<const uint8_t> mac_input) {
