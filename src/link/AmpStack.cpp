@@ -1,6 +1,7 @@
 #include "amp/link/AmpStack.h"
 
 #include "amp/L1/Endpoint.h"
+#include "amp/L2/MshHandshake.h"
 #include "amp/link/RuntimeCore.h"
 
 namespace pp::amp {
@@ -19,6 +20,10 @@ Roe<std::unique_ptr<AmpStack>> AmpStack::Create(std::shared_ptr<adp::DatagramIo>
   }
   if (auto valid = ValidatePeerLinkConfig(config.link_config); !valid) {
     return valid.error();
+  }
+  // The check each handshake makes, once here, so a host hears of an identity that cannot sign at start.
+  if (auto usable = CheckMshIdentity(config.identity); !usable) {
+    return usable.error();
   }
   auto stack = std::unique_ptr<AmpStack>(new AmpStack());
   stack->io_ = std::move(io);

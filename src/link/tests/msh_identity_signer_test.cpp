@@ -1,7 +1,10 @@
 #include "amp/link/Types.h"
 
+#include "amp/L1/Clock.h"
+#include "amp/L1/MemoryDatagramIo.h"
 #include "amp/L2/MshHandshake.h"
 #include "amp/L2/MshMessages.h"
+#include "amp/link/AmpStack.h"
 
 #include "crypto/MlDsa.h"
 #include "crypto/MlKem.h"
@@ -195,6 +198,49 @@ TEST(MshIdentitySignerTest, AnIdentityThatCannotSignIsRefused) {
   EXPECT_FALSE(static_cast<bool>(CheckMshIdentity(bad_public)));
   EXPECT_TRUE(static_cast<bool>(CheckMshIdentity(SignerIdentity())));
   EXPECT_FALSE(static_cast<bool>(MshHandshake::Run(no_signer, SignerIdentity())));
+}
+
+Roe<std::unique_ptr<AmpStack>> StackWith(MshIdentity identity) {
+  auto hub = adp::MemoryDatagramIo::MakeHub();
+  AmpStack::Config config;
+  config.identity = std::move(identity);
+  config.local_peer_id = "QmTest";
+  return AmpStack::Create(std::make_shared<adp::MemoryDatagramIo>(hub, adp::IpEndpoint::V4(10, 9, 0, 1, 1000)),
+                          std::make_shared<adp::VirtualClock>(1'000'000), std::move(config));
+}
+
+TEST(MshIdentitySignerTest, AStackRefusesAnIdentityThatCannotSignAtCreate) {
+  auto none = StackWith(MshIdentity{});
+  ASSERT_FALSE(static_cast<bool>(none));
+  EXPECT_NE(none.error().message.find("not ML-DSA-65 size"), std::string::npos) << none.error().message;
+
+  MshIdentity no_signer;
+  no_signer.ml_dsa_public_key = SignerIdentity().ml_dsa_public_key;
+  auto unsigned_stack = StackWith(std::move(no_signer));
+  ASSERT_FALSE(static_cast<bool>(unsigned_stack));
+  EXPECT_NE(unsigned_stack.error().message.find("no signer"), std::string::npos) << unsigned_stack.error().message;
+
+  MshIdentity bad_public = SignerIdentity();
+  bad_public.ml_dsa_public_key.pop_back();
+  EXPECT_FALSE(static_cast<bool>(StackWith(std::move(bad_public))));
+
+  EXPECT_TRUE(static_cast<bool>(StackWith(SignerIdentity())));
+  auto keys = NewKeys();
+  MshIdentity two_keys;
+  two_keys.ml_dsa_secret_key = std::move(keys.secret_key);
+  two_keys.ml_dsa_public_key = std::move(keys.public_key);
+  EXPECT_TRUE(static_cast<bool>(StackWith(std::move(two_keys)))) << "the deprecated two-key form still starts";
+}
+
+TEST(MshIdentitySignerTest, CreateDoesNotAskTheSigner) {
+  MshIdentity identity = SignerIdentity();
+  auto asked = std::make_shared<std::atomic<int>>(0);
+  identity.sign = [inner = identity.sign, asked](std::span<const uint8_t> message) {
+    asked->fetch_add(1);
+    return inner(message);
+  };
+  ASSERT_TRUE(static_cast<bool>(StackWith(std::move(identity))));
+  EXPECT_EQ(asked->load(), 0) << "a signer is first asked at the first handshake";
 }
 
 } // namespace

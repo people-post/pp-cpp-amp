@@ -54,7 +54,7 @@ using MshIdentitySigner = std::function<Roe<ByteVector>(std::span<const uint8_t>
  *
  * Give it a signer (`sign`, for instance FromSecretKey) so amp never holds the private key. A handshake is refused
  * before anything is sent when the public key is not ML-DSA-65 size, or when there is no signer and no secret key of
- * that size.
+ * that size; since v9.17.0 AmpStack::Create refuses such an identity at start.
  */
 struct MshIdentity {
   /**
