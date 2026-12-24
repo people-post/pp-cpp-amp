@@ -834,7 +834,10 @@ void PeerLink::FinishEstablishment(MshAdpEstablished established) {
   }
 
   if (connection_) {
-    connection_->UpgradeBinder(session->AssocKey());
+    if (auto upgraded = connection_->UpgradeBinder(session->AssocKey()); !upgraded) {
+      FailAssociationMessage(Error(upgraded.error().message), Err::HandshakeFailed);
+      return;
+    }
   }
   session_ = std::make_shared<Session>(std::move(*session));
   mux_ = std::make_unique<ChannelMux>(session_->Material().initiator);

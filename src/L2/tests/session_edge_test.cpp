@@ -71,7 +71,8 @@ TEST(SessionEdgeTest, AssocKeyMatchesMaterial) {
                                        established->transcript_hash);
   ASSERT_TRUE(static_cast<bool>(session));
   const auto assoc = session->AssocKey();
-  EXPECT_EQ(0, std::memcmp(assoc.bytes.data(), session->Material().k_assoc.View().data(), kAssocKeyBytes));
+  ASSERT_EQ(assoc.size(), kAssocKeyBytes);
+  EXPECT_EQ(assoc.data(), session->Material().k_assoc.View().data()); // a view, not a copy
 }
 
 TEST(SessionEdgeTest, BidirectionalSealOpenAfterHandshake) {
