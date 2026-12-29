@@ -168,6 +168,7 @@ public:
   std::optional<LinkHandle> PublishedLinkByDialKey(const DialKey& key);
   size_t RequestDropLink(const DialKey& peer_key);
   void EnsureAssociation(const DialKey& peer_key, LinkCb on_complete);
+  void EnsureAssociation(const DialKey& peer_key, LinkWork work, LinkCb on_complete);
   void OpenChannel(const DialKey& peer_key, const std::string& protocol_id, ChannelPolicy policy,
                    ChannelCb on_complete);
   void OpenChannel(LinkHandle link, const std::string& protocol_id, ChannelPolicy policy, ChannelCb on_complete);
@@ -186,6 +187,7 @@ public:
   void SetInboundAdmission(std::function<bool()> admit);
   uint64_t InboundRefusedByAdmission() const;
   PeerLinkBudgetStats BudgetStats() const;
+  PeerLinkCapStats CapStats() const;
   TrafficStats TrafficStatsSnapshot() const;
   void SetUplinkRate(uint64_t bytes_per_s);
   void SetTrafficPolicy(const TrafficPolicy& policy);

@@ -111,6 +111,8 @@ public:
   std::optional<LinkSnapshotEx> SnapshotOf(LinkHandle handle) const;
   adp::EndpointStats DatagramStats() const;
   PeerLinkBudgetStats BudgetStats() const;
+  /** AmpRuntime::CapStats (v9.19): any thread. */
+  PeerLinkCapStats CapStats() const;
   /** AmpRuntime::TrafficByClass and TransferBudget (v8.1): any thread. */
   TrafficStats TrafficByClass() const;
   TrafficBudget TransferBudget(TrafficClass cls) const;

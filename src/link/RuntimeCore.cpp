@@ -1068,6 +1068,10 @@ void RuntimeCore::EnsureAssociation(const DialKey& peer_key, LinkCb on_complete)
   links_.EnsureAssociation(peer_key, std::move(on_complete));
 }
 
+void RuntimeCore::EnsureAssociation(const DialKey& peer_key, const LinkWork work, LinkCb on_complete) {
+  links_.EnsureAssociation(peer_key, work, std::move(on_complete));
+}
+
 void RuntimeCore::OpenChannel(const DialKey& peer_key, const std::string& protocol_id, ChannelPolicy policy,
                               ChannelCb on_complete) {
   links_.OpenChannel(peer_key, protocol_id, std::move(policy), std::move(on_complete));
@@ -1129,6 +1133,10 @@ uint64_t RuntimeCore::InboundRefusedByAdmission() const {
 
 PeerLinkBudgetStats RuntimeCore::BudgetStats() const {
   return links_.BudgetStats();
+}
+
+PeerLinkCapStats RuntimeCore::CapStats() const {
+  return links_.CapStats();
 }
 
 void RuntimeCore::SetTrafficPolicy(const TrafficPolicy& policy) {

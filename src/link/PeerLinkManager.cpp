@@ -507,6 +507,16 @@ size_t PeerLinkManager::CountConnectedLinksForPeerId(const std::string& peer_id)
   return n;
 }
 
+PeerLinkCapStats PeerLinkManager::CapStats() const {
+  PeerLinkCapStats stats;
+  stats.dials_refused_at_cap = dials_refused_at_cap_.load(std::memory_order_relaxed);
+  stats.dials_refused_table_full = dials_refused_table_full_.load(std::memory_order_relaxed);
+  stats.inbound_refused_table_full = inbound_refused_table_full_.load(std::memory_order_relaxed);
+  stats.yielding_dials_refused = yielding_dials_refused_.load(std::memory_order_relaxed);
+  stats.yielding_links_taken = yielding_links_taken_.load(std::memory_order_relaxed);
+  return stats;
+}
+
 PeerLinkBudgetStats PeerLinkManager::BudgetStats() const {
   const auto datagrams = endpoint_.Stats();
   PeerLinkBudgetStats stats;
@@ -795,8 +805,16 @@ LinkStateView PeerLinkManager::BuildLinkStateView() const {
 }
 
 void PeerLinkManager::EnsureAssociation(const std::string& peer_key, LinkCb on_complete) {
+  EnsureAssociation(peer_key, LinkWork::Own, std::move(on_complete));
+}
+
+void PeerLinkManager::EnsureAssociation(const std::string& peer_key, const LinkWork work, LinkCb on_complete) {
   std::lock_guard lock(strand_mu_);
+  const bool own = work == LinkWork::Own;
   if (auto* connected = table_.FindByDialKey(peer_key); connected && connected->Phase() == PeerLinkPhase::Connected) {
+    if (own) {
+      ClaimLocked(peer_key, connected);
+    }
     if (on_complete) {
       on_complete(LinkRoe());
     }
@@ -811,6 +829,9 @@ void PeerLinkManager::EnsureAssociation(const std::string& peer_key, LinkCb on_c
       if (existing->PeerKey() != peer_key) {
         BindDialAlias(existing->Id(), peer_key);
       }
+      if (own) {
+        ClaimLocked(existing->PeerKey(), existing);
+      }
       if (on_complete) {
         on_complete(LinkRoe());
       }
@@ -820,6 +841,9 @@ void PeerLinkManager::EnsureAssociation(const std::string& peer_key, LinkCb on_c
 
   // A hostname being resolved for this key: its dial follows (OnHostResolved).
   if (resolving_.contains(peer_key)) {
+    if (own) {
+      ClaimLocked(peer_key, nullptr);
+    }
     inflight_associations_[peer_key].push_back(std::move(on_complete));
     return;
   }
@@ -827,6 +851,9 @@ void PeerLinkManager::EnsureAssociation(const std::string& peer_key, LinkCb on_c
   // Join an ADP dial in flight; a nested handshake under the same key is a different link (A024).
   if (auto* existing = FindAdpLinkForKey(peer_key)) {
     if (existing->Phase() == PeerLinkPhase::Handshaking || existing->Phase() == PeerLinkPhase::Dialing) {
+      if (own) {
+        ClaimLocked(peer_key, existing);
+      }
       inflight_associations_[peer_key].push_back(std::move(on_complete));
       return;
     }
@@ -853,17 +880,15 @@ void PeerLinkManager::EnsureAssociation(const std::string& peer_key, LinkCb on_c
   }
   book_.EraseExpiredBackoff(peer_key, now);
 
-  if (book_.ConcurrentDials() >= book_.Config().max_concurrent_dials) {
-    if (on_complete) {
-      on_complete(
-          LinkRoe::error(LinkFailure::Of(LinkErr::TooManyConcurrentDials, "amp link: too many concurrent dials")));
-    }
-    return;
+  if (own) {
+    yielding_keys_.erase(peer_key);
+  } else {
+    yielding_keys_.insert(peer_key);
   }
-
-  if (AtLinkCapacityLocked()) {
+  if (auto refused = DialRefusalLocked(peer_key)) {
+    yielding_keys_.erase(peer_key);
     if (on_complete) {
-      on_complete(LinkRoe::error(LinkFailure::Of(LinkErr::MaxLinksReached, "amp link: max links reached")));
+      on_complete(LinkRoe::error(std::move(*refused)));
     }
     return;
   }
@@ -907,27 +932,14 @@ void PeerLinkManager::BeginOutboundDialLocked(const std::string& peer_key) {
     return;
   }
 
-  if (book_.ConcurrentDials() >= book_.Config().max_concurrent_dials) {
+  if (auto refused = DialRefusalLocked(peer_key)) {
+    yielding_keys_.erase(peer_key);
     auto waiters = std::move(inflight_associations_[peer_key]);
     inflight_associations_.erase(peer_key);
-    PostCompletion([waiters = std::move(waiters)]() mutable {
+    PostCompletion([waiters = std::move(waiters), refused = std::move(*refused)]() mutable {
       for (auto& waiter : waiters) {
         if (waiter) {
-          waiter(
-              LinkRoe::error(LinkFailure::Of(LinkErr::TooManyConcurrentDials, "amp link: too many concurrent dials")));
-        }
-      }
-    });
-    return;
-  }
-
-  if (AtLinkCapacityLocked()) {
-    auto waiters = std::move(inflight_associations_[peer_key]);
-    inflight_associations_.erase(peer_key);
-    PostCompletion([waiters = std::move(waiters)]() mutable {
-      for (auto& waiter : waiters) {
-        if (waiter) {
-          waiter(LinkRoe::error(LinkFailure::Of(LinkErr::MaxLinksReached, "amp link: max links reached")));
+          waiter(LinkRoe::error(refused));
         }
       }
     });
@@ -967,10 +979,15 @@ void PeerLinkManager::BeginOutboundDialLocked(const std::string& peer_key) {
   }
 
   book_.IncConcurrentDials();
+  const bool yielding = yielding_keys_.contains(peer_key);
+  if (yielding) {
+    yielding_counted_.insert(peer_key);
+  }
 
   auto link =
       std::make_unique<PeerLink>(peer_key, ep_it->second.peer_id, true, *opened, local_identity_, MakeHostPorts());
   AssignLinkIdentity(*link);
+  link->SetYielding(yielding);
   // Insert before StartOutboundHandshake: Start may FailAssociation synchronously (send
   // failure), and FinishDial must FindLink / ScheduleDropLink against a table occupant.
   // Inserting after Start left a zombie link and raced DropLink on Windows (SEH 0xc0000005).
@@ -1055,6 +1072,9 @@ void PeerLinkManager::OpenChannelOnLink(PeerLink& link, const std::string& proto
     }
     return;
   }
+  if (!policy.yielding) {
+    link.SetYielding(false); // the host's own open claims the link
+  }
   auto channel_id = link.Mux()->OpenOutbound(protocol_id, policy);
   if (channel_id) {
     EmitChannelOpen(ChannelOpenEvent{link.Handle(), link.RemotePeerId(), protocol_id, /*outbound=*/true});
@@ -1090,24 +1110,26 @@ void PeerLinkManager::OpenChannel(const std::string& peer_key, const std::string
     OpenChannelOnLink(*live, protocol_id, std::move(policy), std::move(on_complete));
     return;
   }
-  EnsureAssociation(peer_key, [this, peer_key, protocol_id, policy = std::move(policy),
-                               on_complete = std::move(on_complete)](LinkRoe assoc) mutable {
-    if (!assoc) {
-      if (on_complete) {
-        on_complete(ChannelRoe::error(assoc.error()));
-      }
-      return;
-    }
-    auto* link = ResolveConnectedLink(peer_key);
-    if (!link) {
-      if (on_complete) {
-        on_complete(
-            ChannelRoe::error(LinkFailure::Of(LinkErr::AssociationNotReady, "amp link: association not ready")));
-      }
-      return;
-    }
-    OpenChannelOnLink(*link, protocol_id, policy, std::move(on_complete));
-  });
+  const LinkWork work = policy.yielding ? LinkWork::Yielding : LinkWork::Own;
+  EnsureAssociation(peer_key, work,
+                    [this, peer_key, protocol_id, policy = std::move(policy),
+                     on_complete = std::move(on_complete)](LinkRoe assoc) mutable {
+                      if (!assoc) {
+                        if (on_complete) {
+                          on_complete(ChannelRoe::error(assoc.error()));
+                        }
+                        return;
+                      }
+                      auto* link = ResolveConnectedLink(peer_key);
+                      if (!link) {
+                        if (on_complete) {
+                          on_complete(ChannelRoe::error(
+                              LinkFailure::Of(LinkErr::AssociationNotReady, "amp link: association not ready")));
+                        }
+                        return;
+                      }
+                      OpenChannelOnLink(*link, protocol_id, policy, std::move(on_complete));
+                    });
 }
 
 void PeerLinkManager::SetProtocolHandler(const std::string& protocol_id, ProtocolHandler handler) {
@@ -1181,6 +1203,7 @@ void PeerLinkManager::FinishDial(const std::string& peer_key, const LinkHandle h
   {
     std::lock_guard lock(strand_mu_);
     book_.DecConcurrentDials();
+    yielding_counted_.erase(peer_key);
     const bool suppress_backoff = suppress_dial_backoff_.erase(peer_key) > 0;
     if (!result) {
       last_error_[peer_key] = result.error();
@@ -1193,6 +1216,7 @@ void PeerLinkManager::FinishDial(const std::string& peer_key, const LinkHandle h
         pending_candidate_retry_.push_back(peer_key);
       } else {
         book_.ResetDialIndex(peer_key);
+        yielding_keys_.erase(peer_key); // the dial is over
         if (!suppress_backoff) {
           book_.ArmBackoff(peer_key);
           LinkEvent event;
@@ -1220,7 +1244,8 @@ void PeerLinkManager::FinishDial(const std::string& peer_key, const LinkHandle h
       }
     } else {
       last_error_.erase(peer_key);
-      book_.ClearBackoff(peer_key); // the failures in a row end: the next backoff starts small again
+      yielding_keys_.erase(peer_key); // the dial is over; its link says whose it is
+      book_.ClearBackoff(peer_key);   // the failures in a row end: the next backoff starts small again
       if (auto* rec = book_.Find(peer_key)) {
         book_.PromoteDialWinner(peer_key, rec->multiaddr);
       } else {
@@ -1269,6 +1294,10 @@ bool PeerLinkManager::AtLinkCapacityLocked() const {
   if (table_.size() < book_.Config().max_links) {
     return false; // the walk below only matters at the limit (it ran per new handshake)
   }
+  return LinksHeldLocked() >= book_.Config().max_links;
+}
+
+size_t PeerLinkManager::LinksHeldLocked() const {
   // A link whose peer already closed is gone in all but bookkeeping — Tick evicts it — so it holds
   // no slot: a Close and a new peer's handshake landing in one Pump must not refuse the newcomer.
   size_t closed = 0;
@@ -1278,7 +1307,117 @@ bool PeerLinkManager::AtLinkCapacityLocked() const {
       ++closed;
     }
   });
-  return table_.size() - closed >= book_.Config().max_links;
+  return table_.size() - closed;
+}
+
+size_t PeerLinkManager::OwnDialsLocked() const {
+  const size_t all = book_.ConcurrentDials();
+  return all > yielding_counted_.size() ? all - yielding_counted_.size() : 0;
+}
+
+bool PeerLinkManager::YieldingDialFitsLocked() const {
+  const PeerLinkConfig& config = book_.Config();
+  return book_.ConcurrentDials() + kYieldingDialHeadroom < config.max_concurrent_dials &&
+         LinksHeldLocked() + kYieldingLinkHeadroom < config.max_links;
+}
+
+std::optional<LinkFailure> PeerLinkManager::DialRefusalLocked(const std::string& peer_key) {
+  if (yielding_keys_.contains(peer_key)) {
+    if (!YieldingDialFitsLocked()) {
+      yielding_dials_refused_.fetch_add(1, std::memory_order_relaxed);
+      return LinkFailure::Of(LinkErr::Yielded, "amp link: yielding dial without headroom");
+    }
+    return std::nullopt;
+  }
+  if (OwnDialsLocked() >= book_.Config().max_concurrent_dials) {
+    dials_refused_at_cap_.fetch_add(1, std::memory_order_relaxed);
+    return LinkFailure::Of(LinkErr::TooManyConcurrentDials, "amp link: too many concurrent dials");
+  }
+  if (AtLinkCapacityLocked() && !TakeYieldingLinkLocked()) {
+    dials_refused_table_full_.fetch_add(1, std::memory_order_relaxed);
+    return LinkFailure::Of(LinkErr::MaxLinksReached, "amp link: max links reached");
+  }
+  return std::nullopt;
+}
+
+bool PeerLinkManager::TakeYieldingLinkLocked() {
+  PeerLink* idle = nullptr;
+  int64_t idle_rx = 0;
+  PeerLink* dialing = nullptr;
+  PeerLink* busy = nullptr;
+  int64_t busy_rx = 0;
+  table_.ForEach([&](PeerLink& link) {
+    auto* conn = link.ConnectionOrNull();
+    if (!link.IsYielding() || link.IsCarrierBacked() || !conn || conn->IsClosed()) {
+      return;
+    }
+    if (link.Phase() == PeerLinkPhase::Handshaking || link.Phase() == PeerLinkPhase::Dialing) {
+      dialing = dialing ? dialing : &link;
+      return;
+    }
+    if (link.Phase() != PeerLinkPhase::Connected) {
+      return;
+    }
+    const ChannelMux* mux = link.Mux();
+    const int64_t rx = conn->LastAuthRxMs();
+    if (!mux || !mux->HasOpenChannelsBesidesCapability()) {
+      if (!idle || rx < idle_rx) {
+        idle = &link;
+        idle_rx = rx;
+      }
+    } else if (mux->CarriesOnlyYieldingWork() && (!busy || rx < busy_rx)) {
+      busy = &link;
+      busy_rx = rx;
+    }
+  });
+  PeerLink* taken = idle ? idle : dialing ? dialing : busy;
+  if (!taken) {
+    return false;
+  }
+  yielding_links_taken_.fetch_add(1, std::memory_order_relaxed);
+  adp::Connection* conn = taken->ConnectionOrNull();
+  if (taken == dialing) {
+    // As AbortInflightDial: its waiters are told now, and the handshake's own end (FinishDial, at once) arms no
+    // backoff; closing its connection frees its slot now (Tick removes the link).
+    const std::string key = taken->PeerKey();
+    std::vector<LinkCb> waiters;
+    if (auto it = inflight_associations_.find(key); it != inflight_associations_.end()) {
+      waiters = std::move(it->second);
+      inflight_associations_.erase(it);
+    }
+    pending_candidate_retry_.erase(std::remove(pending_candidate_retry_.begin(), pending_candidate_retry_.end(), key),
+                                   pending_candidate_retry_.end());
+    suppress_dial_backoff_.insert(key);
+    taken->FailHandshakeTimeout();
+    last_error_.erase(key);
+    conn->Close(adp::CloseReason::TableFull);
+    const auto yielded =
+        LinkRoe::error(LinkFailure::Of(LinkErr::Yielded, "amp link: yielding dial gave way to the host's own"));
+    PostCompletion([waiters = std::move(waiters), yielded]() mutable {
+      for (auto& waiter : waiters) {
+        if (waiter) {
+          waiter(yielded);
+        }
+      }
+    });
+    return true;
+  }
+  // Closed now (its peer is told), so it holds no slot; Tick removes it, and its channels end with it. Its drop is
+  // queued first, so the close's own (ConnectionClosed) does not name it.
+  ScheduleDropLink(taken->Handle(), LinkDropReason::Yielded);
+  conn->Close(adp::CloseReason::TableFull);
+  return true;
+}
+
+void PeerLinkManager::ClaimLocked(const std::string& peer_key, PeerLink* link) {
+  yielding_keys_.erase(peer_key);
+  yielding_counted_.erase(peer_key); // a dial in flight counts as the host's own from now on
+  if (!link) {
+    link = FindAdpLinkForKey(peer_key);
+  }
+  if (link) {
+    link->SetYielding(false);
+  }
 }
 
 bool PeerLinkManager::EvictIdleInboundLocked() {
@@ -1306,9 +1445,10 @@ bool PeerLinkManager::EvictIdleInboundLocked() {
   if (!oldest) {
     return false;
   }
-  // Closed now (its peer is told), so it holds no slot; Tick removes it.
-  oldest->ConnectionOrNull()->Close(adp::CloseReason::TableFull);
+  // Closed now (its peer is told), so it holds no slot; Tick removes it. Its drop is queued first, so the close's own
+  // (ConnectionClosed) does not name it.
   ScheduleDropLink(oldest->Handle(), LinkDropReason::IdleEvicted);
+  oldest->ConnectionOrNull()->Close(adp::CloseReason::TableFull);
   return true;
 }
 
@@ -1446,6 +1586,7 @@ void PeerLinkManager::OnInboundConnection(std::shared_ptr<adp::Connection> conne
   // A full table first makes room by evicting its longest-idle inbound link; failing that, the
   // newcomer is refused at once (a Close its dialer takes as a refusal), like a TCP reset.
   if (AtLinkCapacityLocked() && !EvictIdleInboundLocked()) {
+    inbound_refused_table_full_.fetch_add(1, std::memory_order_relaxed);
     connection->Close(adp::CloseReason::TableFull);
     return;
   }
@@ -1655,6 +1796,7 @@ void PeerLinkManager::IngestRemoteCapabilityAddrs(PeerLink& link, const Capabili
 
 void PeerLinkManager::MarkWarm(const std::string& peer_key) {
   std::lock_guard lock(strand_mu_);
+  ClaimLocked(peer_key, FindLink(peer_key)); // the host keeps it: its own
   if (auto* link = FindLink(peer_key)) {
     link->MarkWarm();
     return;
@@ -1668,6 +1810,7 @@ void PeerLinkManager::MarkWarm(const std::string& peer_key) {
 
 void PeerLinkManager::MarkHot(const std::string& peer_key) {
   std::lock_guard lock(strand_mu_);
+  ClaimLocked(peer_key, FindLink(peer_key)); // the host keeps it: its own
   if (auto* link = FindLink(peer_key)) {
     link->MarkHot();
     return;
@@ -2218,7 +2361,12 @@ void PeerLinkManager::EstablishNestedOverCarrier(const std::string& peer_key, st
     return;
   }
 
-  if (AtLinkCapacityLocked()) {
+  // The host's own nested dial (the initiator) takes a yielding link at a full table, as its ADP dials do; the far
+  // side's, like any inbound association, does not.
+  if (AtLinkCapacityLocked() && !(initiator && TakeYieldingLinkLocked())) {
+    if (initiator) {
+      dials_refused_table_full_.fetch_add(1, std::memory_order_relaxed);
+    }
     if (on_complete) {
       on_complete(LinkRoe::error(LinkFailure::Of(LinkErr::MaxLinksReached, "amp link: max links reached")));
     }
@@ -2797,6 +2945,7 @@ LinkSnapshotEx PeerLinkManager::SnapshotOf(const PeerLink* link, const DialKey& 
   out.base.phase = link->Phase();
   out.base.carrier_backed = link->IsCarrierBacked();
   out.keepalive_tier = link->GetKeepaliveTier();
+  out.yielding = link->IsYielding();
   if (const auto* conn = link->ConnectionOrNull(); conn && !link->IsCarrierBacked()) {
     out.remote = conn->PeerEndpoint();
     if (conn->LastAuthRxMs() > 0) {

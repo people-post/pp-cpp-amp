@@ -390,7 +390,14 @@ public:
   std::optional<LinkHandle> PublishedLinkByDialKey(const DialKey& key);
   /** Drop the links `peer_key` (a dial key or PeerId) names, telling each peer: how many. Any thread. */
   size_t RequestDropLink(const DialKey& peer_key);
+  /** A Connected link for `peer_key`, dialing if there is none: for the host's own work (LinkWork::Own). */
   void EnsureAssociation(const DialKey& peer_key, LinkCb on_complete);
+  /**
+   * EnsureAssociation for `work` (v9.19; docs/architecture/YIELDING.md). The host's own claims the link, or the dial
+   * in flight, for the host. A yielding dial starts only with headroom (kYieldingDialHeadroom, kYieldingLinkHeadroom)
+   * and fails LinkErr::Yielded otherwise, or when the host's own dial takes it at a full table.
+   */
+  void EnsureAssociation(const DialKey& peer_key, LinkWork work, LinkCb on_complete);
   /**
    * Open `protocol_id` to `peer_key` (a dial key or a PeerId): on the Connected link ConnectedLinkFor names if there is
    * one, else after dialing. The channel's id, or why not; AwaitChannelOpen next. A key's link, for an open, a bind
@@ -441,6 +448,8 @@ public:
   uint64_t InboundRefusedByAdmission() const;
   /** What the budgets (PeerLinkConfig::budgets, A-ADV-01/05/07) turned away, since start. Any thread. */
   PeerLinkBudgetStats BudgetStats() const;
+  /** What the link caps turned away, and what yielding work gave up, since start (v9.19). Any thread. */
+  PeerLinkCapStats CapStats() const;
   /**
    * What this node's links sent, by traffic class, since start (pp-specs traffic-classes TC012): frames, bytes, how
    * long frames waited to be sent, refusals of a full send queue. Any thread.

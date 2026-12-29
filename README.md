@@ -46,6 +46,7 @@ commit of its feature PR (`chore: vX.Y.Z`), not in a chore PR of its own as befo
 | [docs/architecture/ADR_LINK_PLANE.md](docs/architecture/ADR_LINK_PLANE.md) | Link plane ADR |
 | [projects/stream-transport/DESIGN.md](projects/stream-transport/DESIGN.md) | Stream transport for networks without UDP (TCP / TLS / WebSocket, Bluetooth; proposed, not built) |
 | [docs/architecture/KEEPALIVE.md](docs/architecture/KEEPALIVE.md) | NAT / association keepalive |
+| [docs/architecture/YIELDING.md](docs/architecture/YIELDING.md) | Yielding work: dials and links for others' work give way to the host's own at the dial cap and a full table |
 | [docs/ops/TUNING.md](docs/ops/TUNING.md) | Tunable transport policy (`PeerLinkConfig::adp` / `::mux` / `::budgets`) |
 
 The stack's design history, contracts and test matrices live here, with the code they describe.

@@ -39,6 +39,8 @@ enum class LinkDropReason : uint8_t {
   Unresponsive,
   /** The dialed peer speaks another wire version (its version negotiation reply). */
   VersionMismatch,
+  /** The link table was full: this link, held by yielding work only, made room for the host's own dial (v9.19). */
+  Yielded,
 };
 
 inline const char* LinkDropReasonName(const LinkDropReason reason) {
@@ -49,6 +51,8 @@ inline const char* LinkDropReasonName(const LinkDropReason reason) {
       return "unresponsive";
     case LinkDropReason::VersionMismatch:
       return "version-mismatch";
+    case LinkDropReason::Yielded:
+      return "yielded";
     case LinkDropReason::Unknown:
       return "unknown";
     case LinkDropReason::ConnectionClosed:
