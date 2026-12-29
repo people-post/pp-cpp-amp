@@ -64,7 +64,9 @@ An inbound association at a full table is the host's own too: whoever dials in i
 rule 1 only: an idle yielding link (no open channel but the capability channel), silent at least
 `kMinIdleForEvictionMs` (1 s), as for an idle inbound link. Never a dial in flight, never one with a channel open.
 With none, it evicts the inbound link idle longest, or is refused, as before. So a flood of newcomers clears only links
-nothing is using, and leftover links from finished yielding work do not push a real peer's idle link out first.
+nothing is using, and leftover links from finished yielding work do not push a real peer's idle link out first. A peer
+dialing in over a carrier (the far side of a nested association) takes an idle yielding link the same way; with none,
+it is refused, as before.
 
 ## Counts
 
@@ -76,4 +78,4 @@ nothing is using, and leftover links from finished yielding work do not push a r
 | `dials_refused_table_full` | the host's own dials refused at a full table with no yielding link to take |
 | `inbound_refused_table_full` | inbound hellos refused at a full table (a dialer that resent counts again) |
 | `yielding_dials_refused` | yielding dials refused for want of headroom |
-| `yielding_links_taken` | yielding links and yielding dials in flight the host's own dials took |
+| `yielding_links_taken` | yielding links and yielding dials in flight taken at a full table: by the host's own dials, or (idle links only) by peers dialing in |

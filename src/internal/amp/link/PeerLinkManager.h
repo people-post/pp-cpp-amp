@@ -480,7 +480,8 @@ private:
   /** Which yielding links a full table may take (TakeYieldingLinkLocked). */
   enum class YieldingTake {
     Any,      ///< the host's own dial: idle, else a dial in flight, else one carrying only yielding work
-    IdleOnly, ///< an inbound newcomer: idle only (no channel besides capability, silent kMinIdleForEvictionMs)
+    IdleOnly, ///< a peer dialing in (ADP or over a carrier): idle only (no channel besides capability, silent
+              ///< kMinIdleForEvictionMs)
   };
   /**
    * The table is full and the host's own work needs a slot: close a link only yielding work holds, to make room now.

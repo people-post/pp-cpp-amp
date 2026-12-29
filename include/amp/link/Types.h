@@ -184,13 +184,16 @@ struct PeerLinkCapStats {
   /** The host's own dials refused at a full table with no yielding link to take (MaxLinksReached). */
   uint64_t dials_refused_table_full = 0;
   /**
-   * Inbound associations refused at a full table with no idle inbound link to evict (CloseReason::TableFull): each
+   * Inbound associations refused at a full table with no idle link to take (CloseReason::TableFull): each
    * hello refused, so a dialer that resent its hello before it heard the refusal counts more than once.
    */
   uint64_t inbound_refused_table_full = 0;
   /** Yielding dials refused for want of headroom (LinkErr::Yielded). */
   uint64_t yielding_dials_refused = 0;
-  /** Yielding links (or yielding dials in flight) the host's own dial took at a full table. */
+  /**
+   * Yielding links (or yielding dials in flight) taken at a full table: by the host's own dials, or (idle links only)
+   * by peers dialing in, directly or over a carrier.
+   */
   uint64_t yielding_links_taken = 0;
 };
 

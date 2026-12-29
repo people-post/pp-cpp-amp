@@ -2369,9 +2369,9 @@ void PeerLinkManager::EstablishNestedOverCarrier(const std::string& peer_key, st
     return;
   }
 
-  // The host's own nested dial (the initiator) takes a yielding link at a full table, as its ADP dials do; the far
-  // side's, like any inbound association, does not.
-  if (AtLinkCapacityLocked() && !(initiator && TakeYieldingLinkLocked(YieldingTake::Any))) {
+  // At a full table the host's own nested dial (the initiator) takes a yielding link as its ADP dials do; a peer
+  // dialing in over a carrier (the far side) takes an idle one only, as an inbound ADP association does.
+  if (AtLinkCapacityLocked() && !TakeYieldingLinkLocked(initiator ? YieldingTake::Any : YieldingTake::IdleOnly)) {
     if (initiator) {
       dials_refused_table_full_.fetch_add(1, std::memory_order_relaxed);
     }

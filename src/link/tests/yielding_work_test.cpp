@@ -384,6 +384,58 @@ TEST(YieldingWorkTest, TheHostsOwnNestedDialTakesAYieldingLinkAtAFullTable) {
   EXPECT_EQ(net->host.links->CapStats().yielding_links_taken, 1u);
 }
 
+// A peer dialing in over a carrier (the host is the nested association's far side) takes an idle yielding link at a
+// full table, as an inbound ADP association does.
+TEST(YieldingWorkTest, APeerDialingInOverACarrierTakesAnIdleYieldingLink) {
+  ASSERT_GE(sodium_init(), 0);
+  auto net = Net::Make(6, [](PeerLinkConfig& c) { c.max_links = 6; });
+  net->host.links->EnableNestedCarrierAccept(true);
+  const std::string yielding = net->Server(1);
+  ASSERT_EQ(Connect(*net, yielding, LinkWork::Yielding), LinkErr::Ok);
+  // Server 0 dials in and will carry its nested dial to the host on that link.
+  Node& peer = net->servers[0];
+  auto host_addr = FormatAdpMultiaddr(net->host.addr, net->host.peer_id);
+  ASSERT_TRUE(static_cast<bool>(host_addr));
+  ASSERT_TRUE(static_cast<bool>(peer.links->RegisterEndpoint("host", *host_addr)));
+  std::optional<bool> in;
+  peer.links->EnsureAssociation("host", [&](LinkRoe r) { in = static_cast<bool>(r); });
+  net->PumpUntil([&] { return in.has_value(); });
+  ASSERT_EQ(in, std::optional<bool>(true));
+  for (size_t i = 2; i < 6; ++i) {
+    ASSERT_EQ(Connect(*net, net->Server(i), LinkWork::Own), LinkErr::Ok) << i;
+  }
+  ASSERT_EQ(net->host.links->CountLinks(), 6u);
+  for (int step = 0; step < 15; ++step) {
+    net->clock->Advance(100);
+    net->PumpAll();
+  }
+
+  std::optional<uint32_t> channel_id;
+  peer.links->OpenChannel("host", kAmpCircuitCarrierProtocolId, CircuitCarrierChannelPolicy(), [&](ChannelRoe c) {
+    if (c) {
+      channel_id = *c;
+    }
+  });
+  net->PumpUntil([&] {
+    const PeerLink* link = peer.links->FindLink("host");
+    return channel_id && link && link->Mux() && link->Mux()->State(*channel_id) == ChannelState::Open;
+  });
+  ASSERT_TRUE(channel_id.has_value());
+  auto carrier = std::make_shared<ChannelSession>();
+  ChannelSessionAccess::Bind(*carrier, *peer.links->FindLink("host")->Mux(), *channel_id, CircuitCarrierChannelPolicy(),
+                             [](Roe<std::vector<uint8_t>>) { return true; });
+  std::optional<bool> nested;
+  peer.links->EstablishNestedOverCarrier("nested:host", carrier, true,
+                                         [&](LinkRoe r) { nested = static_cast<bool>(r); });
+  net->PumpUntil([&] { return nested.has_value(); });
+  EXPECT_EQ(nested, std::optional<bool>(true));
+  EXPECT_FALSE(Connected(*net, yielding)) << "the idle yielding link made room";
+  EXPECT_EQ(net->host.links->CapStats().yielding_links_taken, 1u);
+  for (size_t i = 2; i < 6; ++i) {
+    EXPECT_TRUE(Connected(*net, "s" + std::to_string(i))) << i;
+  }
+}
+
 TEST(YieldingWorkTest, AnInboundAssociationRefusedAtAFullTableIsCounted) {
   ASSERT_GE(sodium_init(), 0);
   auto net = Net::Make(2, [](PeerLinkConfig& c) { c.max_links = 1; });
