@@ -615,7 +615,7 @@ public:
    * Abort losers + on_done settle via PostDeferred. Prefer calling from PostToIo /
    * SM work already off the mux stack — do not start under ChannelMux delivery.
    * An address is proved for its burst dial (AddressProof) only when it is already proved under the peer's own key,
-   * its PeerId (v9.24).
+   * its PeerId (v9.25).
    */
   void BurstDial(const std::vector<std::string>& multiaddrs, std::chrono::milliseconds window, BurstDialCb on_done,
                  BurstDialOptions options = {});
