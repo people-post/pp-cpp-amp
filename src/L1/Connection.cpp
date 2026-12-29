@@ -237,8 +237,8 @@ void Connection::MaybeLearnPath(const IpEndpoint& from) {
     SetPeerEndpoint(from);
     return;
   }
-  // A new path is taken once the association is authenticated (its binder key upgraded): before that its packets are
-  // HMAC'd with the public pre-session key, and it keeps sending where it was opened to or first heard from.
+  // A new path is taken once the association is authenticated (its binder key upgraded); before that it keeps sending
+  // where it was opened to or first heard from.
   if (authenticated_ && from != peer_) {
     // Authenticated packet from a new path — migrate (NAT remap / handoff).
     SetPeerEndpoint(from);
