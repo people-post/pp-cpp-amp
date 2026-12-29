@@ -23,6 +23,10 @@ namespace {
 IpEndpoint V6(const std::string& text, const uint16_t port = 4000) {
   auto prefix = ParseIpPrefix(text + "/128");
   EXPECT_TRUE(prefix) << text;
+  if (prefix && prefix->family == IpEndpoint::Family::V4) { // an IPv4-mapped address: the prefix holds it unmapped
+    const auto& a = prefix->addr;
+    return IpEndpoint::V6({0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, a[0], a[1], a[2], a[3]}, port);
+  }
   return IpEndpoint::V6(prefix ? prefix->addr : std::array<uint8_t, 16>{}, port);
 }
 
@@ -45,6 +49,19 @@ TEST(IpNetworksTest, AMalformedOrEverythingPrefixIsRefused) {
        {"203.0.113.0", "203.0.113.0/", "203.0.113.0/x", "203.0.113.0/24x", "203.0.113/24", "203.0.113.0/33",
         "2001:db8::/129", "fe80::1%eth0/64", "nonsense/8", "0.0.0.0/0", "::/0", "203.0.113.0/0", "2001:db8::/0"}) {
     EXPECT_FALSE(ParseIpPrefix(bad)) << bad;
+  }
+}
+
+TEST(IpNetworksTest, AnIPv4MappedPrefixIsTheIPv4PrefixUnderIt) {
+  const auto mapped = ParseIpPrefix("::ffff:203.0.113.77/120");
+  ASSERT_TRUE(mapped);
+  EXPECT_EQ(*mapped, *ParseIpPrefix("203.0.113.0/24")) << "::ffff:a.b.c.d/(96+n) is a.b.c.d/n";
+  EXPECT_TRUE(PrefixContains(*mapped, IpEndpoint::V4(203, 0, 113, 9, 1)));
+  EXPECT_TRUE(PrefixContains(*mapped, V6("::ffff:203.0.113.9")));
+  EXPECT_FALSE(PrefixContains(*mapped, IpEndpoint::V4(203, 0, 114, 9, 1)));
+  EXPECT_EQ(*ParseIpPrefix("::ffff:203.0.113.77/128"), *ParseIpPrefix("203.0.113.77/32"));
+  for (const char* bad : {"::ffff:203.0.113.0/96", "::ffff:0.0.0.0/96", "::ffff:203.0.113.0/129"}) {
+    EXPECT_FALSE(ParseIpPrefix(bad)) << bad << ": every IPv4 address, or no prefix at all";
   }
 }
 

@@ -212,9 +212,9 @@ struct LinkEvent {
    */
   bool yielding = false;
   /**
-   * DialFailed: the addresses this dial tried that this host had proved for the peer (AddressProof: registered as
-   * proved, or where a dial of this host's completed), in the order tried. Empty: it tried only addresses nobody has
-   * proved.
+   * DialFailed: the addresses this dial's attempts went to that were proved for the peer as each attempt started
+   * (AddressProof: registered as proved, or where a dial of this host's completed), in the order tried. Empty: it
+   * tried only addresses nobody had proved.
    */
   std::vector<std::string> proved_addresses_tried;
   /**

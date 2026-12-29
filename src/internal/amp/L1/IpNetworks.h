@@ -28,7 +28,9 @@ inline constexpr size_t kMaxAttachedNetworks = 64;
 
 /**
  * "203.0.113.0/24" or "2001:db8::/64". Refused: no "/", an address that does not parse (an IPv6 zone id too), a length
- * that is not a number, is 0, or is beyond 32 (IPv4) or 128 (IPv6). Bits past the length are cleared.
+ * that is not a number, is 0, or is beyond 32 (IPv4) or 128 (IPv6). Bits past the length are cleared. An IPv4-mapped
+ * prefix of 97 to 128 is its IPv4 prefix (::ffff:a.b.c.d/(96+n) is a.b.c.d/n; 96 is refused like 0): addresses are
+ * judged unmapped.
  */
 Roe<IpPrefix> ParseIpPrefix(const std::string& cidr);
 

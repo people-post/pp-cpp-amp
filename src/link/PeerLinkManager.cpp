@@ -853,7 +853,7 @@ void PeerLinkManager::EnsureAssociation(const std::string& peer_key, const LinkW
     if (own) {
       ClaimLocked(peer_key, nullptr);
     }
-    inflight_associations_[peer_key].push_back(std::move(on_complete));
+    JoinDialLocked(peer_key, std::move(on_complete));
     return;
   }
 
@@ -863,7 +863,7 @@ void PeerLinkManager::EnsureAssociation(const std::string& peer_key, const LinkW
       if (own) {
         ClaimLocked(peer_key, existing);
       }
-      inflight_associations_[peer_key].push_back(std::move(on_complete));
+      JoinDialLocked(peer_key, std::move(on_complete));
       return;
     }
     // Stale Backoff/Idle occupant blocks a fresh dial; drop and continue.
@@ -903,7 +903,7 @@ void PeerLinkManager::EnsureAssociation(const std::string& peer_key, const LinkW
   }
 
   book_.ResetDialIndex(peer_key);
-  inflight_associations_[peer_key].push_back(std::move(on_complete));
+  JoinDialLocked(peer_key, std::move(on_complete));
   BeginOutboundDialLocked(peer_key);
 }
 
@@ -915,8 +915,7 @@ void PeerLinkManager::BeginOutboundDialLocked(const std::string& peer_key) {
   if (const auto* occupant = table_.FindByDialKey(peer_key);
       occupant && occupant->Phase() == PeerLinkPhase::Connected) {
     book_.ResetDialIndex(peer_key);
-    auto waiters = std::move(inflight_associations_[peer_key]);
-    inflight_associations_.erase(peer_key);
+    auto waiters = EndDialLocked(peer_key);
     PostCompletion([waiters = std::move(waiters)]() mutable {
       for (auto& waiter : waiters) {
         if (waiter) {
@@ -928,8 +927,7 @@ void PeerLinkManager::BeginOutboundDialLocked(const std::string& peer_key) {
   }
   const auto ep_it = book_.Endpoints().find(peer_key);
   if (ep_it == book_.Endpoints().end()) {
-    auto waiters = std::move(inflight_associations_[peer_key]);
-    inflight_associations_.erase(peer_key);
+    auto waiters = EndDialLocked(peer_key);
     PostCompletion([waiters = std::move(waiters)]() mutable {
       for (auto& waiter : waiters) {
         if (waiter) {
@@ -943,8 +941,7 @@ void PeerLinkManager::BeginOutboundDialLocked(const std::string& peer_key) {
 
   if (auto refused = DialRefusalLocked(peer_key)) {
     yielding_keys_.erase(peer_key);
-    auto waiters = std::move(inflight_associations_[peer_key]);
-    inflight_associations_.erase(peer_key);
+    auto waiters = EndDialLocked(peer_key);
     PostCompletion([waiters = std::move(waiters), refused = std::move(*refused)]() mutable {
       for (auto& waiter : waiters) {
         if (waiter) {
@@ -975,9 +972,7 @@ void PeerLinkManager::BeginOutboundDialLocked(const std::string& peer_key) {
     opened = endpoint_.Open(params);
   }
   if (!opened) {
-    dial_facts_.erase(peer_key); // the dial ends here, with no DialFailed
-    auto waiters = std::move(inflight_associations_[peer_key]);
-    inflight_associations_.erase(peer_key);
+    auto waiters = EndDialLocked(peer_key); // the dial ends here, with no DialFailed
     PostCompletion([waiters = std::move(waiters), msg = opened.error().message]() mutable {
       for (auto& waiter : waiters) {
         if (waiter) {
@@ -989,7 +984,6 @@ void PeerLinkManager::BeginOutboundDialLocked(const std::string& peer_key) {
   }
 
   book_.IncConcurrentDials();
-  dial_facts_.try_emplace(peer_key, DialFacts{endpoint_.GetClock().NowMs(), {}, {}}); // its first attempt starts it
   const bool yielding = yielding_keys_.contains(peer_key);
   if (yielding) {
     yielding_counted_.insert(peer_key);
@@ -1004,6 +998,11 @@ void PeerLinkManager::BeginOutboundDialLocked(const std::string& peer_key) {
   // Inserting after Start left a zombie link and raced DropLink on Windows (SEH 0xc0000005).
   PeerLink* raw = link.get();
   const LinkHandle handle = raw->Handle();
+  if (const auto facts = dial_facts_.find(peer_key); facts != dial_facts_.end()) {
+    const auto& rec = ep_it->second; // as it is now: a later registration may move the dial's active candidate
+    facts->second.attempt =
+        DialAttempt{handle, rec.multiaddr, book_.IsProved(peer_key, rec.multiaddr), adp::EffectiveFamily(rec.endpoint)};
+  }
   table_.Insert(std::move(link));
   raw->StartOutboundHandshake(
       [this, peer_key, handle](PeerLink::LinkRoe result) { FinishDial(peer_key, handle, WrapPeerLinkResult(result)); });
@@ -1063,8 +1062,7 @@ void PeerLinkManager::FailCandidateLocked(const std::string& peer_key, const std
   }
   book_.ResetDialIndex(peer_key);
   book_.ArmBackoff(peer_key, yielding_keys_.erase(peer_key) > 0 ? LinkWork::Yielding : LinkWork::Own);
-  auto waiters = std::move(inflight_associations_[peer_key]);
-  inflight_associations_.erase(peer_key);
+  auto waiters = EndDialLocked(peer_key);
   PostCompletion([waiters = std::move(waiters), message]() mutable {
     for (auto& waiter : waiters) {
       if (waiter) {
@@ -1208,22 +1206,37 @@ void PeerLinkManager::ApplyProtocolHandlers(PeerLink& link) {
   }
 }
 
-void PeerLinkManager::NoteDialAttemptFailed(const std::string& peer_key) {
+void PeerLinkManager::JoinDialLocked(const std::string& peer_key, LinkCb on_complete) {
+  auto& waiting = inflight_associations_[peer_key];
+  if (waiting.empty()) {
+    dial_facts_[peer_key] = DialFacts{endpoint_.GetClock().NowMs(), {}, {}, {}}; // the first waiter: the dial begins
+  }
+  waiting.push_back(std::move(on_complete));
+}
+
+std::vector<LinkCb> PeerLinkManager::EndDialLocked(const std::string& peer_key) {
+  std::vector<LinkCb> waiters;
+  if (auto it = inflight_associations_.find(peer_key); it != inflight_associations_.end()) {
+    waiters = std::move(it->second);
+    inflight_associations_.erase(it);
+  }
+  dial_facts_.erase(peer_key);
+  return waiters;
+}
+
+void PeerLinkManager::NoteDialAttemptFailed(const std::string& peer_key, const LinkHandle handle) {
   const auto facts = dial_facts_.find(peer_key);
-  const auto* rec = book_.Find(peer_key);
-  if (facts == dial_facts_.end() || rec == nullptr || !book_.IsProved(peer_key, rec->multiaddr)) {
-    return;
+  if (facts == dial_facts_.end() || !facts->second.attempt || facts->second.attempt->handle != handle) {
+    return; // not this dial's attempt
   }
+  const DialAttempt attempt = std::move(*facts->second.attempt);
+  facts->second.attempt.reset();
   auto& tried = facts->second.proved_tried;
-  if (std::find(tried.begin(), tried.end(), rec->multiaddr) != tried.end()) {
+  if (!attempt.proved || std::find(tried.begin(), tried.end(), attempt.address) != tried.end()) {
     return;
   }
-  tried.push_back(rec->multiaddr);
-  std::optional<adp::IpEndpoint::Family> family;
-  if (rec->resolved) {
-    family = adp::EffectiveFamily(rec->endpoint);
-  }
-  facts->second.families.push_back(family);
+  tried.push_back(attempt.address);
+  facts->second.families.push_back(attempt.family);
 }
 
 bool PeerLinkManager::HeardOutsideDuring(const DialFacts& facts, const int64_t now_ms) const {
@@ -1251,7 +1264,7 @@ void PeerLinkManager::FinishDial(const std::string& peer_key, const LinkHandle h
     const bool suppress_backoff = suppress_dial_backoff_.erase(peer_key) > 0;
     if (!result) {
       last_error_[peer_key] = result.error();
-      NoteDialAttemptFailed(peer_key);  // before ForgetResolution: a hostname's family is still known
+      NoteDialAttemptFailed(peer_key, handle);
       book_.ForgetResolution(peer_key); // a hostname's address may be stale: resolve it again
       const LinkDropReason reason = suppress_backoff ? LinkDropReason::DialAborted : DropReasonFor(result.error());
       // Try the next DialBook candidate before arming long backoff / failing waiters.
@@ -1289,12 +1302,9 @@ void PeerLinkManager::FinishDial(const std::string& peer_key, const LinkHandle h
           dial_failed = std::move(event);
         }
         ScheduleDropLink(handle, reason);
-        waiters = std::move(inflight_associations_[peer_key]);
-        inflight_associations_.erase(peer_key);
-        dial_facts_.erase(peer_key);
+        waiters = EndDialLocked(peer_key);
       }
     } else {
-      dial_facts_.erase(peer_key);
       last_error_.erase(peer_key);
       yielding_keys_.erase(peer_key); // the dial is over; its link says whose it is
       book_.ClearBackoff(peer_key);   // the failures in a row end: the next backoff starts small again
@@ -1306,8 +1316,7 @@ void PeerLinkManager::FinishDial(const std::string& peer_key, const LinkHandle h
       if (auto* link = table_.FindLive(handle)) {
         RefreshPresence(*link);
       }
-      waiters = std::move(inflight_associations_[peer_key]);
-      inflight_associations_.erase(peer_key);
+      waiters = EndDialLocked(peer_key);
     }
   }
   if (dial_failed) {
@@ -1439,11 +1448,7 @@ bool PeerLinkManager::TakeYieldingLinkLocked(const YieldingTake which) {
     // As AbortInflightDial: its waiters are told now, and the handshake's own end (FinishDial, at once) arms no
     // backoff; closing its connection frees its slot now (Tick removes the link).
     const std::string key = taken->PeerKey();
-    std::vector<LinkCb> waiters;
-    if (auto it = inflight_associations_.find(key); it != inflight_associations_.end()) {
-      waiters = std::move(it->second);
-      inflight_associations_.erase(it);
-    }
+    std::vector<LinkCb> waiters = EndDialLocked(key);
     pending_candidate_retry_.erase(std::remove(pending_candidate_retry_.begin(), pending_candidate_retry_.end(), key),
                                    pending_candidate_retry_.end());
     suppress_dial_backoff_.insert(key);
@@ -1602,11 +1607,7 @@ void PeerLinkManager::AbortInflightDial(const std::string& peer_key) {
       std::remove(pending_candidate_retry_.begin(), pending_candidate_retry_.end(), peer_key),
       pending_candidate_retry_.end());
 
-  std::vector<LinkCb> waiters;
-  if (auto it = inflight_associations_.find(peer_key); it != inflight_associations_.end()) {
-    waiters = std::move(it->second);
-    inflight_associations_.erase(it);
-  }
+  std::vector<LinkCb> waiters = EndDialLocked(peer_key);
   suppress_dial_backoff_.insert(peer_key);
 
   // FailAssociation → establish_cb → FinishDial (ScheduleDropLink, no backoff). Do not

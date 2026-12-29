@@ -552,9 +552,10 @@ public:
    * The networks this host is attached to: its interfaces' prefixes ("203.0.113.0/24", "2001:db8::/64"), replacing the
    * list held. A peer reached at an address inside one is on a local network, as one in the fixed local ranges is
    * (10/8, 172.16/12, 192.168/16, 169.254/16, 127/8, 100.64/10, ::1, fe80::/10, fc00::/7; an IPv4-mapped address by
-   * its IPv4 address): its packets never count as heard from outside (LinkEvent::heard_outside). Refused whole,
-   * keeping the list held, when an entry does not parse, has a prefix of 0 or beyond its family's bits, or there are
-   * more than 64. Empty: none, the fixed ranges alone. Any thread; keep it current as the interfaces change.
+   * its IPv4 address): its packets never count as heard from outside (LinkEvent::heard_outside). An IPv4-mapped
+   * prefix is its IPv4 prefix ("::ffff:203.0.113.0/120" is "203.0.113.0/24"). Refused whole, keeping the list held,
+   * when an entry does not parse, has a prefix of 0 (an IPv4-mapped one of 96) or beyond its family's bits, or there
+   * are more than 64. Empty: none, the fixed ranges alone. Any thread; keep it current as the interfaces change.
    */
   Roe<void> SetAttachedNetworks(const std::vector<std::string>& cidrs);
   /** Forget the key's addresses (a link it has stays). */

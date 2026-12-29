@@ -1,5 +1,6 @@
 #include "amp/L1/IpNetworks.h"
 
+#include <algorithm>
 #include <charconv>
 
 #if defined(_WIN32)
@@ -15,20 +16,22 @@ namespace pp::adp {
 
 namespace {
 
+/** Whether a 16-byte address is IPv4-mapped (::ffff:a.b.c.d). */
+bool IsV4Mapped(const std::array<uint8_t, 16>& a) {
+  for (size_t i = 0; i < 10; ++i) {
+    if (a[i] != 0) {
+      return false;
+    }
+  }
+  return a[10] == 0xff && a[11] == 0xff;
+}
+
 /** An IPv4-mapped IPv6 address (::ffff:a.b.c.d) as its IPv4 address; any other address as it is. */
 IpEndpoint Unmapped(const IpEndpoint& address) {
-  if (address.family != IpEndpoint::Family::V6) {
+  if (address.family != IpEndpoint::Family::V6 || !IsV4Mapped(address.addr)) {
     return address;
   }
   const auto& a = address.addr;
-  for (size_t i = 0; i < 10; ++i) {
-    if (a[i] != 0) {
-      return address;
-    }
-  }
-  if (a[10] != 0xff || a[11] != 0xff) {
-    return address;
-  }
   return IpEndpoint::V4(a[12], a[13], a[14], a[15], address.port);
 }
 
@@ -97,6 +100,15 @@ Roe<IpPrefix> ParseIpPrefix(const std::string& cidr) {
     }
     if (length > 128) {
       return Error("ip network: ipv6 prefix length beyond 128");
+    }
+    if (length >= 96 && IsV4Mapped(prefix.addr)) { // ::ffff:a.b.c.d/(96+n) is a.b.c.d/n: addresses are unmapped
+      if (length == 96) {
+        return Error("ip network: ipv4-mapped prefix length 96 holds every ipv4 address");
+      }
+      prefix.family = IpEndpoint::Family::V4;
+      std::copy(prefix.addr.begin() + 12, prefix.addr.end(), prefix.addr.begin());
+      std::fill(prefix.addr.begin() + 4, prefix.addr.end(), uint8_t{0});
+      length -= 96;
     }
   } else {
     prefix.family = IpEndpoint::Family::V4;
