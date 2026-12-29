@@ -4906,6 +4906,54 @@ TEST(ProvedAnswerTest, AFailedHandshakeMessageAndAnotherIdentityAreThePeersWord)
   }
 }
 
+TEST(ProvedAnswerTest, AnUnknownMessageTypeAndPiecesThatMakeNoMessageAreThePeersWord) {
+  ASSERT_GE(sodium_init(), 0);
+  const struct {
+    const char* what;
+    RewriteHandshakeIo::Rewrite rewrite;
+  } cases[] = {
+      {"bob's hello sent as an MSH message type this release does not know",
+       [](adp::WirePacket& packet) {
+         auto& p = packet.payload;
+         const bool msh = !p.empty() && (p[0] == static_cast<uint8_t>(AmpAdpPayloadKind::Msh) ||
+                                         p[0] == static_cast<uint8_t>(AmpAdpPayloadKind::MshChunk));
+         if (packet.type != adp::PacketType::PlainReliable || !msh || p.size() < 2 ||
+             p[1] != static_cast<uint8_t>(MshMessageType::ServerHello)) {
+           return false;
+         }
+         p[1] = 0x7f;
+         return true;
+       }},
+      {"bob's hello in pieces whose count is 0",
+       [](adp::WirePacket& packet) {
+         auto& p = packet.payload;
+         if (packet.type != adp::PacketType::PlainReliable || p.size() < 6 ||
+             p[0] != static_cast<uint8_t>(AmpAdpPayloadKind::MshChunk) ||
+             p[1] != static_cast<uint8_t>(MshMessageType::ServerHello)) {
+           return false;
+         }
+         p[4] = 0; // [kind][type][index u16][count u16]
+         p[5] = 0;
+         return true;
+       }},
+  };
+  ASSERT_FALSE(IsKnownMshMessageType(0x7f));
+  for (const auto& c : cases) {
+    std::shared_ptr<RewriteHandshakeIo> io;
+    auto fixture = PeerLinkFixture::Create(false, {}, {}, [&](std::shared_ptr<adp::DatagramIo> inner) {
+      io = std::make_shared<RewriteHandshakeIo>(std::move(inner), c.rewrite);
+      return io;
+    });
+    ASSERT_TRUE(static_cast<bool>(fixture));
+    const auto out = DialAt(*fixture, "bob", {{BobAt(*fixture), AddressProof::Proved}});
+    ASSERT_GE(io->rewritten, 1u) << c.what;
+    ASSERT_TRUE(out.failed.has_value()) << c.what;
+    EXPECT_EQ(out.failed->reason, LinkDropReason::HandshakeFailed) << c.what;
+    ASSERT_TRUE(out.failed->proved_answer.has_value()) << c.what;
+    EXPECT_EQ(out.failed->proved_answer->kind, DialAnswerKind::HandshakeMessage) << c.what;
+  }
+}
+
 TEST(ProvedAnswerTest, AnUnprovenAddressesAnswerIsNotOne) {
   ASSERT_GE(sodium_init(), 0);
   auto fixture = PeerLinkFixture::Create(false);
@@ -5040,65 +5088,110 @@ TEST(ProvedAnswerTest, AFailureOnThisSideIsNotThePeersWord) {
   }
 }
 
+namespace {
+
+/**
+ * A's dial of bob at `dialed` alone (proved); the hello reaches `dialed`, and an answer naming its association (a
+ * Close, or a version reply) comes back from `sender`. The DialFailed.
+ */
+std::optional<LinkEvent> AnswerFrom(const adp::IpEndpoint& dialed, const adp::IpEndpoint& sender,
+                                    const bool version_reply) {
+  auto fixture = PeerLinkFixture::Create(false);
+  EXPECT_TRUE(static_cast<bool>(fixture));
+  if (!fixture) {
+    return std::nullopt;
+  }
+  auto at_dialed = std::make_shared<adp::MemoryDatagramIo>(fixture->hub, dialed);
+  auto at_sender = sender == dialed ? at_dialed : std::make_shared<adp::MemoryDatagramIo>(fixture->hub, sender);
+  fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(3000);
+  std::optional<LinkEvent> failed;
+  fixture->mgr_a->AddLinkEventListener([&failed](const LinkEvent& event) {
+    if (event.kind == LinkEvent::Kind::DialFailed) {
+      failed = event;
+    }
+  });
+  const auto address = FormatAdpMultiaddr(dialed, "QmBob");
+  EXPECT_TRUE(static_cast<bool>(address));
+  if (!address) {
+    return std::nullopt;
+  }
+  EXPECT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *address, AddressProof::Proved)));
+  std::optional<bool> dial_ok;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { dial_ok = result.isOk(); });
+  std::vector<uint8_t> hello;
+  for (int i = 0; i < 50 && hello.empty(); ++i) {
+    fixture->PumpBoth();
+    auto got = at_dialed->RecvFrom();
+    if (got && got->has_value()) {
+      hello = std::move((*got)->second);
+    }
+  }
+  EXPECT_FALSE(hello.empty()) << "the hello did not reach the dialed address";
+  if (hello.empty()) {
+    return std::nullopt;
+  }
+  std::vector<uint8_t> answer;
+  if (version_reply) {
+    static constexpr uint8_t kOther[] = {3};
+    answer = adp::WireCodec::EncodeVersionNegotiation(hello, kOther);
+  } else {
+    auto close = adp::WireCodec::Decode(hello);
+    EXPECT_TRUE(static_cast<bool>(close));
+    close->type = adp::PacketType::Close;
+    close->seq = 0;
+    close->payload = {static_cast<uint8_t>(adp::CloseReason::Admission)};
+    auto encoded = adp::WireCodec::Encode(*close);
+    auto sealed = adp::HmacBinder(PreSessionPeerKey()).Seal(*encoded);
+    EXPECT_TRUE(static_cast<bool>(sealed));
+    answer = std::move(*sealed);
+  }
+  EXPECT_TRUE(static_cast<bool>(at_sender->SendTo(fixture->addr_a, answer)));
+  fixture->PumpTimed([&] { return dial_ok.has_value(); }, 9000);
+  fixture->PumpTimed([] { return false; }, 50);
+  EXPECT_TRUE(dial_ok.has_value() && !*dial_ok);
+  if (failed) {
+    EXPECT_EQ(failed->reason, version_reply ? LinkDropReason::VersionMismatch : LinkDropReason::TransportFailed)
+        << "the answer ended the attempt";
+  }
+  return failed;
+}
+
+} // namespace
+
 TEST(ProvedAnswerTest, AnAnswerFromAnotherAddressThanTheAttemptsIsNotOne) {
   ASSERT_GE(sodium_init(), 0);
+  const auto dialed = adp::IpEndpoint::V4(203, 0, 113, 7, 907);
   for (const bool version_reply : {false, true}) {
     for (const bool from_elsewhere : {false, true}) {
-      auto fixture = PeerLinkFixture::Create(false);
-      ASSERT_TRUE(static_cast<bool>(fixture));
-      const auto dialed = adp::IpEndpoint::V4(203, 0, 113, 7, 907);
-      auto at_dialed = std::make_shared<adp::MemoryDatagramIo>(fixture->hub, dialed);
-      auto elsewhere = std::make_shared<adp::MemoryDatagramIo>(fixture->hub, adp::IpEndpoint::V4(10, 0, 0, 9, 909));
-      fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(3000);
-      std::optional<LinkEvent> failed;
-      fixture->mgr_a->AddLinkEventListener([&failed](const LinkEvent& event) {
-        if (event.kind == LinkEvent::Kind::DialFailed) {
-          failed = event;
-        }
-      });
-      const std::string address = *FormatAdpMultiaddr(dialed, "QmBob");
-      ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", address, AddressProof::Proved)));
-      std::optional<bool> dial_ok;
-      fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { dial_ok = result.isOk(); });
-      // The hello reaches the dialed address; an answer naming its association comes back.
-      std::vector<uint8_t> hello;
-      for (int i = 0; i < 50 && hello.empty(); ++i) {
-        fixture->PumpBoth();
-        auto got = at_dialed->RecvFrom();
-        ASSERT_TRUE(static_cast<bool>(got));
-        if (got->has_value()) {
-          hello = std::move((*got)->second);
-        }
-      }
-      ASSERT_FALSE(hello.empty());
-      std::vector<uint8_t> answer;
-      if (version_reply) {
-        static constexpr uint8_t kOther[] = {3};
-        answer = adp::WireCodec::EncodeVersionNegotiation(hello, kOther);
-      } else {
-        auto close = adp::WireCodec::Decode(hello);
-        ASSERT_TRUE(static_cast<bool>(close));
-        close->type = adp::PacketType::Close;
-        close->seq = 0;
-        close->payload = {static_cast<uint8_t>(adp::CloseReason::Admission)};
-        auto encoded = adp::WireCodec::Encode(*close);
-        ASSERT_TRUE(static_cast<bool>(encoded));
-        auto sealed = adp::HmacBinder(PreSessionPeerKey()).Seal(*encoded);
-        ASSERT_TRUE(static_cast<bool>(sealed));
-        answer = std::move(*sealed);
-      }
-      ASSERT_TRUE(static_cast<bool>((from_elsewhere ? elsewhere : at_dialed)->SendTo(fixture->addr_a, answer)));
-      fixture->PumpTimed([&] { return dial_ok.has_value(); }, 9000);
-      fixture->PumpTimed([] { return false; }, 50);
-      ASSERT_TRUE(dial_ok.has_value() && !*dial_ok);
+      const auto failed =
+          AnswerFrom(dialed, from_elsewhere ? adp::IpEndpoint::V4(10, 0, 0, 9, 909) : dialed, version_reply);
       ASSERT_TRUE(failed.has_value());
-      EXPECT_EQ(failed->reason, version_reply ? LinkDropReason::VersionMismatch : LinkDropReason::TransportFailed)
-          << "the answer ended the attempt";
       EXPECT_EQ(failed->proved_answer.has_value(), !from_elsewhere)
           << (version_reply ? "a version reply " : "a Close ")
           << (from_elsewhere ? "from another address" : "from the dialed address");
     }
   }
+}
+
+TEST(ProvedAnswerTest, AnAddressDialedInIpv4MappedFormMatchesItsIpv4Reply) {
+  ASSERT_GE(sodium_init(), 0);
+  // Dialed as ::ffff:203.0.113.7; a socket reports the reply's sender as 203.0.113.7.
+  const auto mapped = adp::IpEndpoint::V6({0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 203, 0, 113, 7}, 907);
+  for (const bool version_reply : {false, true}) {
+    const auto failed = AnswerFrom(mapped, adp::IpEndpoint::V4(203, 0, 113, 7, 907), version_reply);
+    ASSERT_TRUE(failed.has_value());
+    ASSERT_TRUE(failed->proved_answer.has_value()) << (version_reply ? "a version reply" : "a Close");
+    EXPECT_EQ(failed->proved_answer->address, *FormatAdpMultiaddr(mapped, "QmBob"));
+  }
+}
+
+TEST(ProvedAnswerTest, ALinkLocalAddressDialedWithoutAScopeDoesNotMatchAReplyWithOne) {
+  ASSERT_GE(sodium_init(), 0);
+  const std::array<uint8_t, 16> fe80_7 = {0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7};
+  const auto unscoped = adp::IpEndpoint::V6(fe80_7, 907);
+  const auto failed = AnswerFrom(unscoped, adp::IpEndpoint::V6(fe80_7, 907, /*scope_id=*/2), false);
+  ASSERT_TRUE(failed.has_value());
+  EXPECT_FALSE(failed->proved_answer.has_value()) << "the stated limit: the reply carries its interface's scope";
 }
 
 } // namespace

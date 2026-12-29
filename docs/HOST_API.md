@@ -217,11 +217,14 @@ before.
 that went to an address proved for the peer as it started and ended on the peer's word, with what it said
 (`DialAnswer`: the address; its `DialAnswerKind`; that attempt's failure; a Close's reason, or the reason byte as sent
 when this release does not know it; the versions the peer named). The peer's word is a packet from the address the
-attempt went to, on that attempt's own association (every packet the association took came from there): a Close, a
-reply naming versions we do not speak, a handshake message from the peer that failed, or a handshake completed as
-another identity. The last is authenticated; the other three are not (before the session's keys). A failure on this
-side, a timeout and a send with no route are not the peer's word. A later attempt that ended otherwise leaves it as it
-was. `adp::IsKnownCloseReason` says whether a Close reason is one this release knows. Additive.
+attempt went to, on that attempt's own association (every packet the association took came from there, an
+IPv4-mapped address read as its IPv4 address; a link-local IPv6 address dialed without a scope does not match a reply
+that carries its interface's): a Close, a reply naming versions we do not speak, a handshake message from the peer that
+failed (it did not decode or verify, it is of an MSH message type this release does not know, or its pieces do not
+make a message), or a handshake completed as another identity. The last is authenticated; the other three are not
+(before the session's keys). A failure on this side, a timeout and a send with no route are not the peer's word. A
+later attempt that ended otherwise leaves it as it was. `adp::IsKnownCloseReason` says whether a Close reason is one
+this release knows. Additive.
 
 The order: these docs (#69); the verbs above (#70); the driver (`AmpDriver`, #71, with the host's pump thread as the
 internal `DriverThread` and its tests); the port (`ProtocolPort`); then v7.2.0. Each is additive.

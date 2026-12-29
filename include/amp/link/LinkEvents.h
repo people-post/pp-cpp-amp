@@ -161,8 +161,9 @@ enum class DialAnswerKind : uint8_t {
   VersionReply,
   /**
    * A handshake message from the peer that failed: its hello, payload or Finished did not decode, its identity
-   * signature did not verify, its payload's KEM key is not its hello's, or its Finished does not match the transcript.
-   * Not authenticated: it is the message that failed to.
+   * signature did not verify, its payload's KEM key is not its hello's, its Finished does not match the transcript, it
+   * is of an MSH message type this release does not know, or its pieces (MSH chunks) do not make a message. Not
+   * authenticated: it is the message that failed to be.
    */
   HandshakeMessage,
   /** The handshake completed as another identity than the one dialed. Authenticated: its signature verified. */
@@ -287,11 +288,13 @@ struct LinkEvent {
   /**
    * DialFailed: the last attempt of this dial that went to an address proved for the peer as it started (as in
    * `proved_addresses_tried`) and that ended on the peer's word: a packet from that address, on that attempt's own
-   * association (every packet the association took came from there), that was a Close, a reply naming versions we do
-   * not speak, a handshake message that failed, or a handshake completed as another identity (DialAnswerKind) — with
-   * what it said. A failure on this side (its identity, its own key, message or secret), a timeout and a send with no
-   * route are not the peer's word. Unset when no attempt of the dial ended so. A later attempt that ended otherwise
-   * (an unproven address, or silence) leaves it as it was: `reason` is then the last attempt's, not this one's.
+   * association (every packet the association took came from there; adp::Connection::TookOnlyFromOpenedAddress says
+   * how addresses compare), that was a Close, a reply naming versions we do not speak, a handshake message that failed
+   * (one that did not decode or verify, of an MSH message type this release does not know, or pieces that do not make
+   * a message), or a handshake completed as another identity (DialAnswerKind) — with what it said. A failure on this
+   * side (its identity, its own key, message or secret), a timeout and a send with no route are not the peer's word.
+   * Unset when no attempt of the dial ended so. A later attempt that ended otherwise (an unproven address, or silence)
+   * leaves it as it was: `reason` is then the last attempt's, not this one's.
    */
   std::optional<DialAnswer> proved_answer;
 };

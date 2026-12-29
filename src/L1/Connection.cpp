@@ -1,6 +1,7 @@
 #include "amp/L1/Connection.h"
 
 #include "amp/L1/Endpoint.h"
+#include "amp/L1/IpNetworks.h"
 #include "amp/L1/WireCodec.h"
 
 #include "crypto/SodiumUtil.h"
@@ -829,6 +830,12 @@ void Connection::HandleAuthenticated(const WirePacket& pkt, const IpEndpoint& fr
       }
       break;
     }
+  }
+}
+
+void Connection::NoteTakenFrom(const IpEndpoint& from) {
+  if (Unmapped(from) != Unmapped(params_.peer)) {
+    took_from_elsewhere_ = true;
   }
 }
 
