@@ -212,7 +212,12 @@ struct LinkEvent {
     Connected,
     /** Link removed from the table; `reason` set. */
     Dropped,
-    /** ADP remote endpoint migrated (authenticated packet from a new address). */
+    /**
+     * ADP remote endpoint migrated: a fresh packet from a new address once the association is authenticated (its
+     * binder key upgraded). Before that an association sends where it was opened to (accepted: where its first
+     * datagram came from), so a dial whose peer answers from another address is Connected at the address dialed, and
+     * PathChanged follows at the first authenticated packet from the answering one.
+     */
     PathChanged,
     /**
      * A dial ended without a link after every dial-book candidate was tried (not a dial this side

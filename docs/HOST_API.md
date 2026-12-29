@@ -226,6 +226,14 @@ make a message), or a handshake completed as another identity. The last is authe
 later attempt that ended otherwise leaves it as it was. `adp::IsKnownCloseReason` says whether a Close reason is one
 this release knows. Additive.
 
+**v9.24: a path is learned once authenticated.** An association moves its peer's address to a fresh packet's only
+once it is authenticated (its binder key upgraded at the handshake's end); before that it sends where it was opened to,
+or, accepted, where its first datagram came from. A dial whose peer answers from another address than the one dialed
+(a multi-homed host, a hairpinning router) completes all the same: its handshake goes to the address dialed,
+`Connected` names that address, and a `PathChanged` follows at the first authenticated packet from the answering one.
+A path change during the handshake is taken once the association is authenticated. A rebinding of a live link moves
+it as before.
+
 The order: these docs (#69); the verbs above (#70); the driver (`AmpDriver`, #71, with the host's pump thread as the
 internal `DriverThread` and its tests); the port (`ProtocolPort`); then v7.2.0. Each is additive.
 
