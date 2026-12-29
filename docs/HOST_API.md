@@ -226,6 +226,12 @@ make a message), or a handshake completed as another identity. The last is authe
 later attempt that ended otherwise leaves it as it was. `adp::IsKnownCloseReason` says whether a Close reason is one
 this release knows. Additive.
 
+**v9.24: a burst dial's addresses are proved only as they are for the peer.** `BurstDial` dials each address under a
+key of its own; an address counts as proved for that dial (`proved_addresses_tried`, `proved_answer`) only when it is
+already proved under the peer's own key (its PeerId), in whichever form each is written: the same peer id and IP address
+and port, an IPv4-mapped address read as its IPv4 address, or the same hostname in any letter case, family and port.
+Any other burst address is unproven. A burst that completes proves its address under its burst key only.
+
 The order: these docs (#69); the verbs above (#70); the driver (`AmpDriver`, #71, with the host's pump thread as the
 internal `DriverThread` and its tests); the port (`ProtocolPort`); then v7.2.0. Each is additive.
 

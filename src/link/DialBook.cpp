@@ -1,8 +1,11 @@
 #include "amp/link/DialBook.h"
 
+#include "amp/L1/IpNetworks.h"
+
 #include <random>
 
 #include <algorithm>
+#include <cctype>
 #include <iterator>
 
 namespace pp::amp {
@@ -17,6 +20,25 @@ void InsertCandidateFront(std::vector<std::string>& candidates, const std::strin
   if (candidates.size() > DialBook::kMaxCandidatesPerKey) {
     candidates.resize(DialBook::kMaxCandidatesPerKey);
   }
+}
+
+/** `a` and `b` name the same address (DialBook::IsProvedAddress). */
+bool SameAddress(const std::string& a, const std::string& b) {
+  if (a == b) {
+    return true;
+  }
+  const auto pa = ParseAdpMultiaddr(a);
+  const auto pb = ParseAdpMultiaddr(b);
+  if (!pa || !pb || pa->peer_id != pb->peer_id || pa->IsHostname() != pb->IsHostname()) {
+    return false;
+  }
+  if (!pa->IsHostname()) {
+    return adp::Unmapped(pa->endpoint) == adp::Unmapped(pb->endpoint);
+  }
+  const auto lower = [](unsigned char c) { return static_cast<char>(std::tolower(c)); };
+  return pa->host_family == pb->host_family && pa->endpoint.port == pb->endpoint.port &&
+         std::equal(pa->hostname.begin(), pa->hostname.end(), pb->hostname.begin(), pb->hostname.end(),
+                    [&](const char x, const char y) { return lower(x) == lower(y); });
 }
 
 } // namespace
@@ -126,6 +148,15 @@ void DialBook::MarkProved(EndpointRecord& rec, const std::string& multiaddr) {
 bool DialBook::IsProved(const DialKey& peer_key, const std::string& multiaddr) const {
   const auto* rec = Find(peer_key);
   return rec != nullptr && std::find(rec->proved.begin(), rec->proved.end(), multiaddr) != rec->proved.end();
+}
+
+bool DialBook::IsProvedAddress(const DialKey& peer_key, const std::string& multiaddr) const {
+  const auto* rec = Find(peer_key);
+  if (rec == nullptr) {
+    return false;
+  }
+  return std::any_of(rec->proved.begin(), rec->proved.end(),
+                     [&](const std::string& proved) { return SameAddress(proved, multiaddr); });
 }
 
 Roe<void> DialBook::RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr, const AddressProof proof) {
