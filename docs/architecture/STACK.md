@@ -396,7 +396,8 @@ Its entry points:
   backoff for the process's lifetime; keys made for one job (a probe, a punch target, a bridge
   target) should be dropped with `UnregisterEndpoint` when the job ends. `BurstDial` drops its own.
 - **A full node answers like a TCP server.** A full link table evicts its longest-idle inbound
-  link, else refuses the newcomer at once (`Err::TransportFailed`, "refused by the peer"); a full
+  link (quiet 1 s since its last receive and since this side let it go), else refuses the
+  newcomer at once (`Err::TransportFailed`, "refused by the peer"); a full
   handshake backlog drops the hello silently and the dialer resends it on a doubling interval; a
   failed dial backs off from 1 s, doubling to 30 s, jittered ([TUNING.md](../ops/TUNING.md)).
 - **A key's candidates are tried in turn.** With another candidate still to try, one that has

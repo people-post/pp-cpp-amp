@@ -408,7 +408,8 @@ private:
    */
   /**
    * The link table is full: close the inbound link idle longest (connected, not warm, no open
-   * channel, nothing received for kMinIdleForEvictionMs) to make room. False when none is.
+   * channel, quiet for kMinIdleForEvictionMs: nothing received and not let go, Connection::QuietSinceMs) to make room.
+   * False when none is.
    */
   bool EvictIdleInboundLocked();
   void ScheduleDropLink(std::string peer_key, LinkDropReason reason);
@@ -480,12 +481,12 @@ private:
   /** Which yielding links a full table may take (TakeYieldingLinkLocked). */
   enum class YieldingTake {
     Any,      ///< the host's own dial: idle, else a dial in flight, else one carrying only yielding work
-    IdleOnly, ///< a peer dialing in (ADP or over a carrier): idle only (no channel besides capability, silent
-              ///< kMinIdleForEvictionMs)
+    IdleOnly, ///< a peer dialing in (ADP or over a carrier): idle only (no channel besides capability, quiet
+              ///< kMinIdleForEvictionMs: Connection::QuietSinceMs)
   };
   /**
    * The table is full and the host's own work needs a slot: close a link only yielding work holds, to make room now.
-   * An idle yielding link first (the one heard from longest ago), else (Any only) a yielding dial in flight (its
+   * An idle yielding link first (the one quiet longest), else (Any only) a yielding dial in flight (its
    * waiters fail Yielded), else (Any only) a yielding link whose open channels are all yielding work (they end with
    * it). False when none is.
    */
