@@ -4419,5 +4419,292 @@ TEST(ReleaseCompatTest, AnUnreadableOfferIsStillAnsweredWithOurs) {
   EXPECT_FALSE(fixture->mgr_a->UnreadableCapability("QmBob").has_value());
 }
 
+// What a failed dial proves: the proved addresses it tried (AddressProof), and whether this host heard a peer outside
+// its local networks while it ran (LinkEvent::heard_outside).
+
+TEST(DialBookTest, AnAddressIsProvedByTheUsersWordOrACompletedDialNeverByAnUnprovenRegistration) {
+  DialBook book({});
+  const std::string a = "/ip4/203.0.113.1/udp/1/adp/2/p2p/QmP";
+  const std::string b = "/ip4/203.0.113.2/udp/2/adp/2/p2p/QmP";
+  const std::string c = "/ip4/203.0.113.3/udp/3/adp/2/p2p/QmP";
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("k", a)));
+  EXPECT_TRUE(book.IsProved("k", a)) << "proved by default: the user's word";
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("k", b, AddressProof::Unproven)));
+  EXPECT_FALSE(book.IsProved("k", b));
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("k", a, AddressProof::Unproven)));
+  EXPECT_TRUE(book.IsProved("k", a)) << "an unproven registration never takes a proof back";
+  book.PromoteDialWinner("k", b);
+  EXPECT_TRUE(book.IsProved("k", b)) << "a dial of this host's completed there";
+
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {c}, AddressProof::Unproven)));
+  EXPECT_FALSE(book.IsProved("k", c));
+  EXPECT_TRUE(book.IsProved("k", a)) << "kept though the candidates were replaced";
+  EXPECT_TRUE(book.IsProved("k", b));
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {c})));
+  EXPECT_TRUE(book.IsProved("k", c));
+}
+
+TEST(DialBookTest, APeersOwnReportOfItsAddressesIsUnproven) {
+  DialBook book({});
+  const std::string known = "/ip4/203.0.113.1/udp/1/adp/2/p2p/QmP";
+  const std::string reported = "/ip4/198.51.100.1/udp/1/adp/2/p2p/QmP";
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("QmP", known)));
+  book.IngestRemoteAddrs("QmP", {reported});
+  ASSERT_EQ(book.Find("QmP")->candidates.size(), 2u);
+  EXPECT_FALSE(book.IsProved("QmP", reported));
+  EXPECT_TRUE(book.IsProved("QmP", known));
+}
+
+namespace {
+
+/**
+ * A's dial to a peer at two dead addresses, registered with `proof`, its events heard; `during` runs once the dial is
+ * under way. The DialFailed, if one came.
+ */
+std::optional<LinkEvent> DialTheDead(PeerLinkFixture& fixture, const AddressProof proof,
+                                     const std::function<void()>& during = {}) {
+  fixture.mgr_a->Book().Config().dial_attempt_timeout = std::chrono::milliseconds(30);
+  fixture.mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(5000);
+  std::optional<LinkEvent> failed;
+  fixture.mgr_a->AddLinkEventListener([&failed](const LinkEvent& event) {
+    if (event.kind == LinkEvent::Kind::DialFailed) {
+      failed = event;
+    }
+  });
+  const std::string key = "QmGone";
+  auto dead1 = FormatAdpMultiaddr(adp::IpEndpoint::V4(203, 0, 113, 1, 901), key);
+  auto dead2 = FormatAdpMultiaddr(adp::IpEndpoint::V4(203, 0, 113, 2, 902), key);
+  EXPECT_TRUE(dead1 && dead2);
+  EXPECT_TRUE(static_cast<bool>(fixture.mgr_a->RegisterEndpoints(key, {*dead1, *dead2}, proof)));
+  std::optional<bool> dial_ok;
+  fixture.mgr_a->EnsureAssociation(key, [&](LinkRoe result) { dial_ok = result.isOk(); });
+  fixture.clock->Advance(10);
+  fixture.PumpBoth();
+  if (during) {
+    during();
+  }
+  for (int i = 0; i < 1000 && !dial_ok; ++i) {
+    fixture.clock->Advance(10);
+    fixture.PumpBoth();
+  }
+  fixture.PumpBoth();
+  EXPECT_TRUE(dial_ok.has_value() && !*dial_ok);
+  return failed;
+}
+
+std::vector<std::string> DeadAddresses() {
+  return {*FormatAdpMultiaddr(adp::IpEndpoint::V4(203, 0, 113, 1, 901), "QmGone"),
+          *FormatAdpMultiaddr(adp::IpEndpoint::V4(203, 0, 113, 2, 902), "QmGone")};
+}
+
+} // namespace
+
+TEST(DialFailedFactsTest, ADialOverOnlyUnprovenAddressesTriedNoneProved) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  const auto failed = DialTheDead(*fixture, AddressProof::Unproven, [&] {
+    fixture->ep_a->NoteHeardOutside(adp::IpEndpoint::Family::V4, fixture->clock->NowMs());
+  });
+  ASSERT_TRUE(failed.has_value());
+  EXPECT_TRUE(failed->proved_addresses_tried.empty());
+  EXPECT_FALSE(failed->heard_outside) << "nothing proved was tried: there is nothing to judge";
+}
+
+TEST(DialFailedFactsTest, ADialNamesTheProvedAddressesItTriedAndWhetherAnyoneOutsideWasHeard) {
+  ASSERT_GE(sodium_init(), 0);
+  auto quiet = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(quiet));
+  const auto unheard = DialTheDead(*quiet, AddressProof::Proved);
+  ASSERT_TRUE(unheard.has_value());
+  EXPECT_EQ(unheard->proved_addresses_tried, DeadAddresses()) << "both, in the order tried";
+  EXPECT_FALSE(unheard->heard_outside) << "nobody outside heard while it ran";
+
+  auto heard = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(heard));
+  const auto failed = DialTheDead(*heard, AddressProof::Proved, [&] {
+    heard->ep_a->NoteHeardOutside(adp::IpEndpoint::Family::V4, heard->clock->NowMs());
+  });
+  ASSERT_TRUE(failed.has_value());
+  EXPECT_EQ(failed->proved_addresses_tried, DeadAddresses());
+  EXPECT_TRUE(failed->heard_outside);
+
+  auto other_family = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(other_family));
+  const auto v6_only = DialTheDead(*other_family, AddressProof::Proved, [&] {
+    other_family->ep_a->NoteHeardOutside(adp::IpEndpoint::Family::V6, other_family->clock->NowMs());
+  });
+  ASSERT_TRUE(v6_only.has_value());
+  EXPECT_FALSE(v6_only->heard_outside) << "an IPv6 peer heard says nothing about IPv4 addresses";
+}
+
+TEST(DialFailedFactsTest, HeardBeforeTheDialOrAheadOfNowIsNotHeard) {
+  ASSERT_GE(sodium_init(), 0);
+  auto before = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(before));
+  before->ep_a->NoteHeardOutside(adp::IpEndpoint::Family::V4, before->clock->NowMs());
+  before->clock->Advance(1000);
+  const auto stale = DialTheDead(*before, AddressProof::Proved);
+  ASSERT_TRUE(stale.has_value());
+  EXPECT_FALSE(stale->heard_outside) << "heard before the dial began";
+
+  auto ahead = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(ahead));
+  const auto stepped = DialTheDead(*ahead, AddressProof::Proved, [&] {
+    // A time from before the clock stepped back: later than every moment of this dial.
+    ahead->ep_a->NoteHeardOutside(adp::IpEndpoint::Family::V4, ahead->clock->NowMs() + 3'600'000);
+  });
+  ASSERT_TRUE(stepped.has_value());
+  EXPECT_FALSE(stepped->heard_outside) << "a time ahead of now is not heard";
+}
+
+TEST(DialFailedFactsTest, AnAttemptCountsWhereItWentNotAnAddressRegisteredWhileItRan) {
+  ASSERT_GE(sodium_init(), 0);
+  for (const AddressProof proof : {AddressProof::Unproven, AddressProof::Proved}) {
+    auto fixture = PeerLinkFixture::Create();
+    ASSERT_TRUE(static_cast<bool>(fixture));
+    fixture->mgr_a->Book().Config().dial_attempt_timeout = std::chrono::milliseconds(30);
+    fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(5000);
+    std::optional<LinkEvent> failed;
+    fixture->mgr_a->AddLinkEventListener([&failed](const LinkEvent& event) {
+      if (event.kind == LinkEvent::Kind::DialFailed) {
+        failed = event;
+      }
+    });
+    const std::string key = "QmGone";
+    const auto dead = FormatAdpMultiaddr(adp::IpEndpoint::V4(203, 0, 113, 1, 901), key);
+    const auto later =
+        FormatAdpMultiaddr(adp::IpEndpoint::V6({0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3}, 903), key);
+    ASSERT_TRUE(dead && later);
+    ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint(key, *dead, proof)));
+    std::optional<bool> dial_ok;
+    fixture->mgr_a->EnsureAssociation(key, [&](LinkRoe result) { dial_ok = result.isOk(); });
+    fixture->clock->Advance(10);
+    fixture->PumpBoth();
+    // While the attempt at `dead` runs, a proved address of another family becomes the front candidate.
+    ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint(key, *later)));
+    fixture->ep_a->NoteHeardOutside(adp::IpEndpoint::Family::V4, fixture->clock->NowMs());
+    for (int i = 0; i < 1000 && !dial_ok; ++i) {
+      fixture->clock->Advance(10);
+      fixture->PumpBoth();
+    }
+    fixture->PumpBoth();
+    ASSERT_TRUE(dial_ok.has_value() && !*dial_ok);
+    ASSERT_TRUE(failed.has_value());
+    if (proof == AddressProof::Proved) {
+      EXPECT_EQ(failed->proved_addresses_tried, std::vector<std::string>{*dead}) << "only where the attempts went";
+      EXPECT_TRUE(failed->heard_outside) << "judged by the family the attempts went to";
+    } else {
+      EXPECT_TRUE(failed->proved_addresses_tried.empty()) << "no attempt went to the proved address";
+      EXPECT_FALSE(failed->heard_outside);
+    }
+  }
+}
+
+TEST(DialFailedFactsTest, ADialEndedByThePeersOwnLinkLeavesNothingToTheNextDial) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  fixture->ep_a->SetAcceptEnabled(true);
+  fixture->mgr_a->Book().Config().dial_attempt_timeout = std::chrono::milliseconds(30);
+  fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(5000);
+  const std::string key = "QmBob";
+  const auto dead1 = FormatAdpMultiaddr(adp::IpEndpoint::V4(203, 0, 113, 1, 901), key);
+  const auto dead2 = FormatAdpMultiaddr(adp::IpEndpoint::V4(203, 0, 113, 2, 902), key);
+  const auto dead3 = FormatAdpMultiaddr(adp::IpEndpoint::V4(203, 0, 113, 3, 903), key);
+  ASSERT_TRUE(dead1 && dead2 && dead3);
+
+  // A's dial at two proved addresses; while its first attempt runs, bob's own link to A connects.
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints(key, {*dead1, *dead2})));
+  std::optional<bool> first_ok;
+  fixture->mgr_a->EnsureAssociation(key, [&](LinkRoe result) { first_ok = result.isOk(); });
+  ASSERT_TRUE(
+      static_cast<bool>(fixture->mgr_b->RegisterEndpoint("alice", *FormatAdpMultiaddr(fixture->addr_a, "QmAlice"))));
+  bool inbound = false;
+  fixture->mgr_b->EnsureAssociation("alice", [&](LinkRoe result) { inbound = result.isOk(); });
+  for (int i = 0; i < 200 && !inbound; ++i) { // Pump only: keep A's first attempt pending
+    fixture->pump_a->Pump();
+    fixture->pump_b->Pump();
+  }
+  ASSERT_TRUE(inbound);
+  fixture->ep_a->NoteHeardOutside(adp::IpEndpoint::Family::V4, fixture->clock->NowMs()); // during the first dial
+  // The first attempt fails; its retry waits for the next Tick.
+  const auto attempt_failed = [&] {
+    const auto* link = fixture->mgr_a->FindLink(key);
+    return link && link->IsOutbound() && link->Phase() != PeerLinkPhase::Handshaking &&
+           link->Phase() != PeerLinkPhase::Dialing;
+  };
+  for (int i = 0; i < 100 && !attempt_failed(); ++i) {
+    fixture->clock->Advance(10);
+    fixture->PumpBoth();
+  }
+  ASSERT_TRUE(attempt_failed());
+  ASSERT_FALSE(first_ok.has_value());
+  // Other work on A asks for bob: bob's own link takes the key. The retry meets it Connected; the dial ends there.
+  bool second_caller = false;
+  fixture->mgr_a->EnsureAssociation(key, [&](LinkRoe result) { second_caller = result.isOk(); });
+  ASSERT_TRUE(second_caller);
+  ASSERT_FALSE(fixture->mgr_a->FindLink(key)->IsOutbound()) << "bob's own link holds the key";
+  fixture->PumpBoth();
+  ASSERT_TRUE(first_ok.has_value());
+  ASSERT_TRUE(*first_ok) << "the dial ended on bob's own link";
+
+  // The link goes; later a new dial at another proved address fails, nobody outside heard since it began.
+  fixture->mgr_a->RequestDropLink(key);
+  fixture->PumpTimed([&] { return !fixture->mgr_a->IsConnected(key); }, 1000, 10);
+  ASSERT_FALSE(fixture->mgr_a->IsConnected(key));
+  fixture->clock->Advance(1000);
+  std::optional<LinkEvent> failed;
+  fixture->mgr_a->AddLinkEventListener([&failed](const LinkEvent& event) {
+    if (event.kind == LinkEvent::Kind::DialFailed) {
+      failed = event;
+    }
+  });
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints(key, {*dead3})));
+  std::optional<bool> second_ok;
+  fixture->mgr_a->EnsureAssociation(key, [&](LinkRoe result) { second_ok = result.isOk(); });
+  for (int i = 0; i < 1000 && !second_ok; ++i) {
+    fixture->clock->Advance(10);
+    fixture->PumpBoth();
+  }
+  fixture->PumpBoth();
+  ASSERT_TRUE(second_ok.has_value() && !*second_ok);
+  ASSERT_TRUE(failed.has_value());
+  EXPECT_EQ(failed->proved_addresses_tried, std::vector<std::string>{*dead3}) << "only this dial's";
+  EXPECT_FALSE(failed->heard_outside) << "heard during the first dial, before this one began";
+}
+
+TEST(DroppedFactsTest, ALostLinkSaysWhetherAnyoneOutsideWasHeardSinceItLastHeardItsPeer) {
+  ASSERT_GE(sodium_init(), 0);
+  for (const bool heard : {false, true}) {
+    auto fixture = PeerLinkFixture::Create(/*lossy=*/true);
+    ASSERT_TRUE(static_cast<bool>(fixture));
+    ASSERT_TRUE(
+        static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *FormatAdpMultiaddr(fixture->addr_b, "QmBob"))));
+    bool associated = false;
+    fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
+    fixture->PumpUntil([&] { return associated; });
+    ASSERT_TRUE(associated);
+    const LinkHandle handle = fixture->mgr_a->FindLink("bob")->Handle();
+    std::optional<LinkEvent> dropped;
+    fixture->mgr_a->AddLinkEventListener([&](const LinkEvent& event) {
+      if (event.kind == LinkEvent::Kind::Dropped && event.handle == handle) {
+        dropped = event;
+      }
+    });
+    // Heard from outside before the link last heard its peer: never counts.
+    fixture->ep_a->NoteHeardOutside(adp::IpEndpoint::Family::V4, fixture->clock->NowMs() - 1);
+    fixture->lossy_b->SetDropRate(1.0); // bob goes silent
+    fixture->PumpTimed([] { return false; }, 500, 100);
+    if (heard) {
+      fixture->ep_a->NoteHeardOutside(adp::IpEndpoint::Family::V4, fixture->clock->NowMs());
+    }
+    fixture->PumpTimed([&] { return dropped.has_value(); }, 30000, 100);
+    ASSERT_TRUE(dropped.has_value());
+    EXPECT_TRUE(dropped->was_connected);
+    EXPECT_EQ(dropped->heard_outside, heard) << (heard ? "another peer outside heard since" : "nobody heard since");
+  }
+}
+
 } // namespace
 } // namespace pp::amp

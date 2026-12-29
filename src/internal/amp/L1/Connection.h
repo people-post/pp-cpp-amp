@@ -272,6 +272,8 @@ private:
   uint32_t TruncTs(int64_t now_ms) const;
   bool AcceptSkew(uint32_t ts, int64_t now_ms) const;
   void MaybeLearnPath(const IpEndpoint& from);
+  /** A fresh authenticated packet came at `now_ms`: tell the endpoint when its peer is outside (NoteHeardOutside). */
+  void NoteHeard(int64_t now_ms);
   /** Deliver contiguous Reliable payloads only (hold OOO until the gap fills). */
   void DeliverReliableInOrder();
 
@@ -331,6 +333,15 @@ private:
   void MarkClosed();
   PathChangeHandler on_path_change_;
   int64_t last_auth_rx_ms_ = 0;
+  /**
+   * Whether peer_ is outside this host's networks (Endpoint::IsOutside), as judged for `outside_judged_peer_` under the
+   * endpoint's networks generation `outside_judged_generation_`: judged again when either changes (a path change, the
+   * networks replaced), so each packet costs one atomic load and a compare.
+   */
+  bool outside_ = false;
+  bool outside_judged_ = false;
+  IpEndpoint outside_judged_peer_{};
+  uint64_t outside_judged_generation_ = 0;
   /** When this side last let go of its keepalive cadence (StopKeepalive) after an RX; 0 if not since. */
   int64_t let_go_ms_ = 0;
   int64_t unanswered_since_ms_ = 0;

@@ -73,12 +73,14 @@ bool AmpGuest::TryRunOnLane(const std::function<void()>& fn) const {
   return true;
 }
 
-Roe<void> AmpGuest::RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr) const {
-  return runtime_->RegisterEndpoint(peer_key, multiaddr);
+Roe<void> AmpGuest::RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr,
+                                     const AddressProof proof) const {
+  return runtime_->RegisterEndpoint(peer_key, multiaddr, proof);
 }
 
-Roe<void> AmpGuest::RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs) const {
-  return runtime_->RegisterEndpoints(peer_key, multiaddrs);
+Roe<void> AmpGuest::RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs,
+                                      const AddressProof proof) const {
+  return runtime_->RegisterEndpoints(peer_key, multiaddrs, proof);
 }
 
 void AmpGuest::UnregisterEndpoint(const DialKey& peer_key) const {

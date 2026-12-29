@@ -112,9 +112,11 @@ public:
   void SetListenAddrDisclosure(ListenAddrDisclosure disclosure);
 
   std::optional<std::string> PreferredMultiaddr(const std::string& peer_id) const;
-  Roe<void> RegisterEndpoint(const std::string& peer_key, const std::string& multiaddr);
+  Roe<void> RegisterEndpoint(const std::string& peer_key, const std::string& multiaddr,
+                             AddressProof proof = AddressProof::Proved);
   /** Best-first candidate list. Preferred = first entry. */
-  Roe<void> RegisterEndpoints(const std::string& peer_key, const std::vector<std::string>& multiaddrs);
+  Roe<void> RegisterEndpoints(const std::string& peer_key, const std::vector<std::string>& multiaddrs,
+                              AddressProof proof = AddressProof::Proved);
   /**
    * Forget a dial key registered for one job (probe, punch, bridge target): its endpoints and
    * backoff. The book otherwise keeps every key ever registered. A dial in flight under the key
@@ -600,6 +602,32 @@ private:
   std::unordered_set<std::string> yielding_keys_;
   /** Of those, the keys whose attempt in flight is counted as a yielding dial (IncConcurrentDials to FinishDial). */
   std::unordered_set<std::string> yielding_counted_;
+  /** One attempt of a dial, as it was when it started: its link, its address, and whether that was proved. */
+  struct DialAttempt {
+    LinkHandle handle;
+    std::string address;
+    bool proved = false;
+    adp::IpEndpoint::Family family = adp::IpEndpoint::Family::V4;
+  };
+  /**
+   * A dial's facts for its DialFailed, from its begin (the first waiter) to its end (EndDialLocked): when it began
+   * (Amp clock), the attempt in flight, and the proved addresses its failed attempts went to, each with its family.
+   */
+  struct DialFacts {
+    int64_t started_ms = 0;
+    std::optional<DialAttempt> attempt;
+    std::vector<std::string> proved_tried;
+    std::vector<adp::IpEndpoint::Family> families;
+  };
+  std::unordered_map<std::string, DialFacts> dial_facts_;
+  /** `on_complete` waits for `peer_key`'s dial; the first waiter begins it, and its facts start then. */
+  void JoinDialLocked(const std::string& peer_key, LinkCb on_complete);
+  /** `peer_key`'s dial ends: its waiters, taken out, and its facts go. Every end of a dial comes here. */
+  std::vector<LinkCb> EndDialLocked(const std::string& peer_key);
+  /** The attempt on `handle` failed: note its address in the dial's facts when it was proved as it started. */
+  void NoteDialAttemptFailed(const std::string& peer_key, LinkHandle handle);
+  /** LinkEvent::heard_outside for a dial with `facts` that ends at `now_ms`. */
+  bool HeardOutsideDuring(const DialFacts& facts, int64_t now_ms) const;
   std::atomic<uint64_t> dials_refused_at_cap_{0};
   std::atomic<uint64_t> dials_refused_table_full_{0};
   std::atomic<uint64_t> inbound_refused_table_full_{0};

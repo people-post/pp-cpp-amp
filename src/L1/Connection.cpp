@@ -242,6 +242,23 @@ void Connection::MaybeLearnPath(const IpEndpoint& from) {
   }
 }
 
+void Connection::NoteHeard(const int64_t now_ms) {
+  // Before the binder's upgrade its key is the well-known pre-session one: such a packet proves no peer.
+  if (endpoint_ == nullptr || !authenticated_) {
+    return;
+  }
+  const uint64_t generation = endpoint_->NetworksGeneration();
+  if (!outside_judged_ || generation != outside_judged_generation_ || peer_ != outside_judged_peer_) {
+    outside_ = endpoint_->IsOutside(peer_);
+    outside_judged_ = true;
+    outside_judged_peer_ = peer_;
+    outside_judged_generation_ = generation;
+  }
+  if (outside_) {
+    endpoint_->NoteHeardOutside(EffectiveFamily(peer_), now_ms);
+  }
+}
+
 void Connection::DeliverReliableInOrder() {
   if (!on_message_) {
     return;
@@ -702,6 +719,7 @@ void Connection::HandleAuthenticated(const WirePacket& pkt, const IpEndpoint& fr
     ++auth_rx_count_;
     unanswered_since_ms_ = 0;
     MaybeLearnPath(from);
+    NoteHeard(now_ms);
   }
 
   switch (pkt.type) {

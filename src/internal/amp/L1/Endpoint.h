@@ -4,6 +4,7 @@
 
 #include "amp/L1/Connection.h"
 #include "amp/L1/DatagramIo.h"
+#include "amp/L1/IpNetworks.h"
 #include "amp/L1/Types.h"
 
 #include <atomic>
@@ -151,6 +152,23 @@ public:
   }
   void NoteRttSample(int64_t rtt_ms);
 
+  /**
+   * The networks this host is attached to (its interfaces' prefixes), set by its user: an address inside one is on a
+   * local network, as one in a local range is (IsInLocalRange). Replaces the list whole. Any thread.
+   */
+  void SetAttachedNetworks(std::vector<IpPrefix> networks);
+  /** Bumped by each SetAttachedNetworks: an association judged under an older one judges its peer again. Any thread. */
+  uint64_t NetworksGeneration() const { return networks_generation_.load(std::memory_order_acquire); }
+  /** `address` is past this host's local networks: neither in a local range nor in an attached network. Any thread. */
+  bool IsOutside(const IpEndpoint& address) const;
+  /**
+   * An association whose peer is outside (IsOutside) took a fresh authenticated packet at `now_ms` (Amp clock).
+   * Counted by the associations (Connection).
+   */
+  void NoteHeardOutside(IpEndpoint::Family family, int64_t now_ms);
+  /** When an authenticated packet last came from a peer outside, of `family` (Amp-clock ms; 0: never). Any thread. */
+  int64_t LastHeardOutsideMs(IpEndpoint::Family family) const;
+
 private:
   void HandleDatagram(const IpEndpoint& from, std::span<const uint8_t> datagram);
   /** A datagram whose first nibble is not kWireVersion: a version negotiation reply, or another version's packet. */
@@ -200,6 +218,12 @@ private:
   std::unordered_map<IpEndpoint, int64_t, IpEndpointHash> sent_to_;
   /** Over the cap: every endpoint counts as sent to until then. */
   int64_t sent_to_overflow_until_ms_ = 0;
+
+  mutable std::mutex networks_mu_;
+  std::shared_ptr<const std::vector<IpPrefix>> networks_ = std::make_shared<const std::vector<IpPrefix>>();
+  std::atomic<uint64_t> networks_generation_{0};
+  std::atomic<int64_t> last_outside_rx_v4_ms_{0};
+  std::atomic<int64_t> last_outside_rx_v6_ms_{0};
 
   std::atomic<uint64_t> tx_datagrams_{0};
   std::atomic<uint64_t> tx_bytes_{0};

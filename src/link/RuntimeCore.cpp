@@ -1,5 +1,6 @@
 #include "amp/link/RuntimeCore.h"
 
+#include "amp/L1/IpNetworks.h"
 #include "amp/L3/ChannelMux.h"
 #include "amp/link/AdpMultiaddr.h"
 #include "amp/link/PeerLink.h"
@@ -1155,6 +1156,15 @@ size_t RuntimeCore::CountLinks() const {
   return links_.CountLinks(); // lock-free on any thread
 }
 
+Roe<void> RuntimeCore::SetAttachedNetworks(const std::vector<std::string>& cidrs) {
+  auto networks = adp::ParseIpPrefixes(cidrs);
+  if (!networks) {
+    return networks.error();
+  }
+  endpoint_.SetAttachedNetworks(std::move(*networks));
+  return {};
+}
+
 void RuntimeCore::SetListenAddrDisclosure(ListenAddrDisclosure disclosure) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
   links_.SetListenAddrDisclosure(std::move(disclosure));
@@ -1251,16 +1261,18 @@ bool RuntimeCore::IsReachable(const std::string& peer_id) const {
                                       [&](const LinkStateView& view) { return view.IsReachable(peer_id); });
 }
 
-Roe<void> RuntimeCore::RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr) {
-  return links_.RegisterEndpoint(peer_key, multiaddr);
+Roe<void> RuntimeCore::RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr,
+                                        const AddressProof proof) {
+  return links_.RegisterEndpoint(peer_key, multiaddr, proof);
 }
 
 void RuntimeCore::UnregisterEndpoint(const DialKey& peer_key) {
   links_.UnregisterEndpoint(peer_key);
 }
 
-Roe<void> RuntimeCore::RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs) {
-  return links_.RegisterEndpoints(peer_key, multiaddrs);
+Roe<void> RuntimeCore::RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs,
+                                         const AddressProof proof) {
+  return links_.RegisterEndpoints(peer_key, multiaddrs, proof);
 }
 
 std::optional<std::string> RuntimeCore::PreferredMultiaddr(const std::string& peer_id) const {

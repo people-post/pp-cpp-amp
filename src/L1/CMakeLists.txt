@@ -4,6 +4,7 @@ pp_amp_add_library(pp_amp_l1
   Connection.cpp
   Endpoint.cpp
   HmacBinder.cpp
+  IpNetworks.cpp
   LossyDatagramIo.cpp
   MemoryDatagramIo.cpp
   OsUdpDatagramIo.cpp

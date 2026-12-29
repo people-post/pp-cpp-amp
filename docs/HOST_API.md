@@ -200,6 +200,19 @@ each channel opened on a link (`ChannelOpenEvent`: the link, its PeerId, the pro
 one this host opens, and a peer's that a protocol handler took (not a refused one, not the capability channel); on the
 io lane, off the open's stack. What a host's list of the parties it talks to reads "why" from.
 
+**v9.22: what a failed dial or a lost link proves.** `RegisterEndpoint(s)` (runtime and guest) take an `AddressProof`:
+`Proved`, the default, is the host's own word for the address; `Unproven` is an address nobody has proved for the peer
+(another peer named it). An address is proved, too, once a dial of this host's to it completes, and an `Unproven`
+registration never takes a proof back; a peer's own report of its addresses is unproven. `LinkEvent` gains, for
+`DialFailed`, `proved_addresses_tried` (the proved addresses the dial tried; empty: only unproven ones) and, for
+`DialFailed` and a connected link's `Dropped`, `heard_outside`: whether this host took an authenticated packet from a
+peer past its local networks while the dial ran, or since the link last heard its peer, of the same address family.
+Local networks are the fixed private, shared, link-local and loopback ranges, and the networks the host is attached to,
+which it sets with **`AmpRuntime::SetAttachedNetworks`** (its interfaces' prefixes, at most 64, a prefix of 0
+refused), so a neighbour on the host's own subnet or IPv6 prefix never counts. A packet counts only once its
+association's binder key is upgraded. Not set for carried links. Additive: every existing call builds and behaves as
+before.
+
 The order: these docs (#69); the verbs above (#70); the driver (`AmpDriver`, #71, with the host's pump thread as the
 internal `DriverThread` and its tests); the port (`ProtocolPort`); then v7.2.0. Each is additive.
 

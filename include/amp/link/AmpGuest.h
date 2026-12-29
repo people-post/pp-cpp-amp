@@ -82,8 +82,10 @@ public:
   void RemoveLinkEventListener(LinkEventListenerId id) const;
 
   /** Where to dial a key (AmpRuntime::RegisterEndpoint): a port's open by that key dials it. */
-  Roe<void> RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr) const;
-  Roe<void> RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs) const;
+  Roe<void> RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr,
+                             AddressProof proof = AddressProof::Proved) const;
+  Roe<void> RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs,
+                              AddressProof proof = AddressProof::Proved) const;
   void UnregisterEndpoint(const DialKey& peer_key) const;
 
   /**

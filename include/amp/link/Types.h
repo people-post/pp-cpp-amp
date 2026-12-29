@@ -170,6 +170,14 @@ struct PeerLinkBudgetStats {
 enum class LinkWork : uint8_t { Own, Yielding };
 
 /**
+ * What a registered address stands on (RegisterEndpoint). `Proved`, the default: the host's user vouches for it (its
+ * own configuration, an address it knows). `Unproven`: an address nobody has proved for the peer, such as one another
+ * peer named. An address is proved once a dial of this host's to it completes; an `Unproven` registration never takes
+ * that back. A failed dial says which proved addresses it tried (LinkEvent::proved_addresses_tried).
+ */
+enum class AddressProof : uint8_t { Proved, Unproven };
+
+/**
  * A yielding dial starts only while the dials in flight, the host's own and yielding ones together, are fewer than
  * `max_concurrent_dials` less this, and more than kYieldingLinkHeadroom of the table's `max_links` slots are free.
  * So with `max_concurrent_dials` of 2 or less, or `max_links` of 4 or less, no yielding dial ever starts.
