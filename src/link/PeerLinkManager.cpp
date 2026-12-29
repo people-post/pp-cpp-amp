@@ -393,6 +393,13 @@ void PeerLinkManager::DropLink(const std::string& peer_key, const LinkDropReason
 
 void PeerLinkManager::DropLinkNow(PeerLink& live, const LinkDropReason reason) {
   PeerLink* link = &live;
+  // A dial under way on this link ends with it (FinishDial, now: its waiters told, its count given back), with no
+  // backoff and no next candidate. A dual dial's other link connected to the peer: the association stands.
+  if (link->IsOutbound() && !link->IsCarrierBacked() && link->DialUnderWay()) {
+    suppress_dial_backoff_.insert(link->PeerKey()); // FinishDial takes it
+    link->EndDialWithDrop(LinkDropReasonName(reason),
+                          reason == LinkDropReason::DualDialLost || reason == LinkDropReason::Displaced);
+  }
   const LinkId id = link->Id();
   LinkEvent dropped = MakeLinkEvent(LinkEvent::Kind::Dropped, *link);
   dropped.reason = reason;

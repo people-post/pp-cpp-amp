@@ -916,6 +916,23 @@ void PeerLink::FailHandshakeTimeout() {
   FailAssociation(Failure::Of(Err::DialTimeout, "amp link: dial timeout"));
 }
 
+void PeerLink::EndDialWithDrop(const char* why, const bool association_may_stand) {
+  if (!establish_cb_) {
+    return;
+  }
+  const bool stands = association_may_stand && !remote_peer_id_.empty() && host_.has_other_connected &&
+                      host_.has_other_connected(remote_peer_id_);
+  if (stands) {
+    phase_ = PeerLinkPhase::Backoff;
+    handshake_.reset();
+    auto established = std::move(establish_cb_);
+    establish_cb_ = nullptr;
+    established(LinkRoe());
+    return;
+  }
+  FailAssociation(Failure::Of(Err::Generic, std::string("amp link: the dial's link was dropped (") + why + ")"));
+}
+
 void PeerLink::FailRefused(const adp::ClosePayload& close) {
   peers_word_ = DialAnswerKind::Close;
   switch (close.reason) {

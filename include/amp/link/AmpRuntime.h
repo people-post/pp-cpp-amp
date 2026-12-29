@@ -388,7 +388,11 @@ public:
   std::optional<LinkSendBudget> SendBudget(LinkHandle handle);
   /** The link `key` names now — its own, or the one it is an alias of (published off the lane). */
   std::optional<LinkHandle> PublishedLinkByDialKey(const DialKey& key);
-  /** Drop the links `peer_key` (a dial key or PeerId) names, telling each peer: how many. Any thread. */
+  /**
+   * Drop the links `peer_key` (a dial key or PeerId) names, telling each peer: how many. Any thread. A dial under way
+   * on such a link ends with it: its waiters hear the failure, and it no longer counts toward max_concurrent_dials
+   * (no backoff; the dial's other addresses are not tried).
+   */
   size_t RequestDropLink(const DialKey& peer_key);
   /** A Connected link for `peer_key`, dialing if there is none: for the host's own work (LinkWork::Own). */
   void EnsureAssociation(const DialKey& peer_key, LinkCb on_complete);
