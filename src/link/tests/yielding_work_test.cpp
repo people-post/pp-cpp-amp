@@ -517,5 +517,63 @@ TEST(YieldingWorkTest, AnInboundAssociationAtAFullTableTakesOnlyAnIdleYieldingLi
   EXPECT_EQ(yielded, 1u);
 }
 
+// The same rule as an idle inbound link's: a yielding link let go a moment ago (its warm channel closed) is not idle,
+// however long it was quiet under the hold before. A peer dialing in at a full table takes it only once it has been
+// quiet kMinIdleForEvictionMs since the let-go.
+TEST(YieldingWorkTest, AnInboundAssociationAtAFullTableDoesNotTakeAYieldingLinkJustLetGo) {
+  ASSERT_GE(sodium_init(), 0);
+  auto net = Net::Make(10, [](PeerLinkConfig& c) { c.max_links = 8; });
+  const std::string held = net->Server(0);
+  ASSERT_EQ(Connect(*net, held, LinkWork::Yielding), LinkErr::Ok);
+  for (size_t i = 1; i < 8; ++i) {
+    ASSERT_EQ(Connect(*net, net->Server(i), LinkWork::Own), LinkErr::Ok) << i;
+  }
+  ASSERT_EQ(net->host.links->CountLinks(), 8u);
+  auto host_addr = FormatAdpMultiaddr(net->host.addr, net->host.peer_id);
+  ASSERT_TRUE(static_cast<bool>(host_addr));
+  const auto dial_in = [&](const size_t i) {
+    EXPECT_TRUE(static_cast<bool>(net->servers[i].links->RegisterEndpoint("host", *host_addr)));
+    std::optional<bool> in;
+    net->servers[i].links->EnsureAssociation("host", [&](LinkRoe r) { in = static_cast<bool>(r); });
+    net->PumpUntil([&] { return in.has_value(); });
+    return in;
+  };
+  const auto quiet_for = [&](const int64_t ms) {
+    for (int64_t t = 0; t < ms; t += 100) {
+      net->clock->Advance(100);
+      net->PumpAll();
+    }
+  };
+
+  ChannelPolicy warm_policy = ControlJsonChannelPolicy(std::chrono::seconds(60));
+  warm_policy.yielding = true;
+  warm_policy.keepalive = KeepaliveTier::Warm; // held while it works: its warm cadence is long, so the link is quiet
+  std::optional<ChannelRoe> opened;
+  net->host.links->OpenChannel(held, kProtocol, warm_policy, [&](ChannelRoe c) { opened = c; });
+  net->PumpUntil([&] { return opened.has_value(); });
+  ASSERT_TRUE(opened && *opened);
+  quiet_for(3 * PeerLinkManager::kMinIdleForEvictionMs);
+  // The host closes it and lets the link go; the peer's acknowledgement is lost, so nothing is heard since the hold.
+  net->servers[0].io->SetDropRate(1.0);
+  ASSERT_TRUE(static_cast<bool>(net->host.links->FindLink(held)->Mux()->CloseChannel(opened->value())));
+  net->PumpAll();
+  net->servers[0].io->SetDropRate(0.0);
+  EXPECT_EQ(dial_in(8), std::optional<bool>(false)) << "a yielding link let go a moment ago is not idle";
+  EXPECT_TRUE(Connected(*net, held));
+  const auto close_acknowledged = [&] {
+    bool outstanding = true;
+    net->host.links->WithLiveLink(net->host.links->FindLink(held)->Handle(),
+                                  [&](PeerLink& link) { outstanding = link.ConnectionOrNull()->HasOutstanding(); });
+    return !outstanding;
+  };
+  for (int step = 0; step < 50 && !close_acknowledged(); ++step) {
+    quiet_for(100); // the close is sent again and acknowledged: heard from then
+  }
+  ASSERT_TRUE(close_acknowledged());
+  quiet_for(PeerLinkManager::kMinIdleForEvictionMs + 200);
+  EXPECT_EQ(dial_in(9), std::optional<bool>(true)) << "quiet since then, it is idle now and makes room";
+  EXPECT_FALSE(Connected(*net, held));
+}
+
 } // namespace
 } // namespace pp::amp

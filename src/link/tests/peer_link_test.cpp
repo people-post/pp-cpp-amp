@@ -688,31 +688,48 @@ TEST(PeerLinkTest, AFullBacklogDropsTheHelloSilently) {
   EXPECT_NE(result->error().message.find("dial timeout"), std::string::npos) << result->error().message;
 }
 
+// Another client on the fixture's network, with its own identity and address, that dials bob.
+struct OtherClient {
+  std::shared_ptr<adp::MemoryDatagramIo> io;
+  std::unique_ptr<adp::Endpoint> ep;
+  std::unique_ptr<PeerLinkManager> mgr;
+  std::unique_ptr<EndpointPump> pump;
+
+  static std::unique_ptr<OtherClient> Make(PeerLinkFixture& fixture, const uint8_t host, const std::string& name) {
+    auto keys = crypto::MlDsa::GenerateKeyPair();
+    if (!keys) {
+      return nullptr;
+    }
+    MshIdentity identity;
+    identity.ml_dsa_secret_key = std::move(keys->secret_key);
+    identity.ml_dsa_public_key = std::move(keys->public_key);
+    auto client = std::make_unique<OtherClient>();
+    client->io = std::make_shared<adp::MemoryDatagramIo>(fixture.hub, adp::IpEndpoint::V4(10, 0, 0, host, 3000));
+    client->ep = std::make_unique<adp::Endpoint>(client->io, fixture.clock);
+    PeerLinkConfig config;
+    config.peer_id_from_identity = [bob_pub = fixture.bob.ml_dsa_public_key](const ByteVector& pk) -> std::string {
+      return pk == bob_pub ? "QmBob" : IdentityPublicKeyFingerprint(pk);
+    };
+    client->mgr = std::make_unique<PeerLinkManager>(*client->ep, identity, name, config);
+    client->pump = std::make_unique<EndpointPump>(*client->ep, *client->mgr);
+    return client;
+  }
+};
+
 // A full table makes room by closing its longest-idle inbound link (its peer is told).
 TEST(PeerLinkTest, AFullTableEvictsItsLongestIdleInboundLink) {
   ASSERT_GE(sodium_init(), 0);
   auto fixture = PeerLinkFixture::Create(false, {}, [](PeerLinkConfig& c) { c.max_links = 1; });
   ASSERT_TRUE(static_cast<bool>(fixture));
   const std::string bob = *FormatAdpMultiaddr(fixture->addr_b, "QmBob");
-  // Carol: a second client, with her own identity and address, on the same network.
-  auto carol_keys = crypto::MlDsa::GenerateKeyPair();
-  ASSERT_TRUE(carol_keys);
-  MshIdentity carol;
-  carol.ml_dsa_secret_key = std::move(carol_keys->secret_key);
-  carol.ml_dsa_public_key = std::move(carol_keys->public_key);
-  auto io_c = std::make_shared<adp::MemoryDatagramIo>(fixture->hub, adp::IpEndpoint::V4(10, 0, 0, 3, 3000));
-  adp::Endpoint ep_c(io_c, fixture->clock);
-  PeerLinkConfig config_c;
-  config_c.peer_id_from_identity = [bob_pub = fixture->bob.ml_dsa_public_key](const ByteVector& pk) -> std::string {
-    return pk == bob_pub ? "QmBob" : IdentityPublicKeyFingerprint(pk);
-  };
-  PeerLinkManager mgr_c(ep_c, carol, "QmCarol", config_c);
-  EndpointPump pump_c(ep_c, mgr_c);
+  auto carol = OtherClient::Make(*fixture, 3, "QmCarol");
+  ASSERT_TRUE(carol);
+  PeerLinkManager& mgr_c = *carol->mgr;
   auto pumpAll = [&](const std::function<bool()>& done, int64_t budget_ms) {
     for (int64_t t = 0; t < budget_ms && !done(); t += 10) {
       fixture->PumpBoth();
-      pump_c.Pump();
-      pump_c.Tick();
+      carol->pump->Pump();
+      carol->pump->Tick();
       fixture->clock->Advance(10);
     }
   };
@@ -740,6 +757,75 @@ TEST(PeerLinkTest, AFullTableEvictsItsLongestIdleInboundLink) {
   EXPECT_FALSE(fixture->mgr_a->IsConnected("bob")) << "alice's idle link was closed to make room, and she was told";
   EXPECT_EQ(fixture->mgr_b->CountLinks(), 1u);
   EXPECT_EQ(dropped, std::vector<LinkDropReason>{LinkDropReason::IdleEvicted}) << "the drop says why";
+}
+
+// A link this side let go of a moment ago is not idle, however long it was quiet under the hold before: the answer
+// sent as the hold ends may still be on its way out. A newcomer at a full table in that second is refused, the answer
+// arrives, and the link is taken only once it has been quiet kMinIdleForEvictionMs since the let-go.
+TEST(PeerLinkTest, AnAnswerSentAsTheHoldEndsArrivesWhenANewcomerDialsAFullTable) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(/*lossy=*/true, {}, [](PeerLinkConfig& c) { c.max_links = 1; });
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  const std::string bob = *FormatAdpMultiaddr(fixture->addr_b, "QmBob");
+  auto carol = OtherClient::Make(*fixture, 3, "QmCarol");
+  auto dave = OtherClient::Make(*fixture, 4, "QmDave");
+  ASSERT_TRUE(carol && dave);
+  auto pumpAll = [&](const std::function<bool()>& done, int64_t budget_ms) {
+    for (int64_t t = 0; t < budget_ms && !done(); t += 10) {
+      fixture->PumpBoth();
+      for (OtherClient* c : {carol.get(), dave.get()}) {
+        c->pump->Pump();
+        c->pump->Tick();
+      }
+      fixture->clock->Advance(10);
+    }
+  };
+  const auto dial_bob = [&](OtherClient& client) {
+    EXPECT_TRUE(static_cast<bool>(client.mgr->RegisterEndpoint("bob", bob)));
+    std::optional<LinkRoe> result;
+    client.mgr->EnsureAssociation("bob", [&](LinkRoe r) { result = std::move(r); });
+    pumpAll([&] { return result.has_value(); }, 3000);
+    return result.has_value() && result->isOk();
+  };
+  std::optional<uint32_t> asked; // bob's side of alice's ask
+  fixture->mgr_b->SetProtocolHandler("/test/ask/1.0.0",
+                                     [&](LinkHandle, const std::string&, uint32_t ch) { asked = ch; });
+
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", bob)));
+  std::optional<ChannelRoe> opened;
+  fixture->mgr_a->OpenChannel("bob", "/test/ask/1.0.0", ControlJsonChannelPolicy(std::chrono::seconds(60)),
+                              [&](ChannelRoe ch) { opened = ch; });
+  pumpAll([&] { return opened.has_value() && asked.has_value(); }, 3000);
+  ASSERT_TRUE(opened && *opened && asked);
+  std::vector<uint8_t> answer;
+  fixture->mgr_a->FindLink("bob")->Mux()->SetDataHandler(opened->value(),
+                                                         [&](uint32_t, std::vector<uint8_t> data) { answer = data; });
+  fixture->mgr_b->MarkWarm(
+      "QmAlice"); // bob holds alice's link while it works: its warm cadence is long, so it is quiet
+  pumpAll([] { return false; }, 3 * PeerLinkManager::kMinIdleForEvictionMs);
+  PeerLink* held = fixture->mgr_b->FindLink("QmAlice");
+  ASSERT_NE(held, nullptr);
+  ASSERT_GT(fixture->clock->NowMs() - held->ConnectionOrNull()->LastAuthRxMs(), PeerLinkManager::kMinIdleForEvictionMs)
+      << "quiet under the hold";
+
+  // The answer goes as the hold ends, and its first send is lost: it is still queued when the newcomer dials in.
+  fixture->lossy_b->SetDropRate(1.0);
+  const std::vector<uint8_t> sent = {'a', 'n', 's'};
+  ASSERT_TRUE(static_cast<bool>(held->Mux()->SendData(*asked, sent)));
+  ASSERT_TRUE(static_cast<bool>(held->Mux()->CloseChannel(*asked)));
+  fixture->mgr_b->ClearWarm("QmAlice");
+  pumpAll([] { return false; }, 20);
+  fixture->lossy_b->SetDropRate(0.0);
+  ASSERT_TRUE(answer.empty());
+  EXPECT_FALSE(dial_bob(*carol)) << "a link let go a moment ago is not idle";
+  pumpAll([&] { return !answer.empty(); }, 2000);
+  EXPECT_EQ(answer, sent) << "the answer arrives";
+  EXPECT_TRUE(fixture->mgr_a->IsConnected("bob"));
+
+  pumpAll([] { return false; }, PeerLinkManager::kMinIdleForEvictionMs + 200);
+  EXPECT_TRUE(dial_bob(*dave)) << "quiet since then, it is idle now and makes room";
+  pumpAll([&] { return !fixture->mgr_a->IsConnected("bob"); }, 2000);
+  EXPECT_FALSE(fixture->mgr_a->IsConnected("bob"));
 }
 
 TEST(PeerLinkTest, OpenChannelDataRoundTrip) {

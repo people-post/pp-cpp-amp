@@ -71,6 +71,14 @@ A link keeps the **highest** of three sources (the first two since v3.5.0):
     (below).
   - It reaches any holder that sends its last data as it lets go (the answer to a held request, a final message on a
     channel that held its link). Test: `PeerLinkTest.ALinkLetGoAfterAQuietHoldGetsTheColdWindowFromTheLetGo`.
+  - A full table's idle picks count from the let-go too: an idle link is one quiet `kMinIdleForEvictionMs` (1 s)
+    since the later of its last authenticated RX and the let-go (`Connection::QuietSinceMs`), for both the inbound
+    link evicted for a newcomer and the idle yielding link a newcomer takes. So a newcomer in the second after a
+    hold ends does not close the link with the answer still queued. *Bound:* the let-go is this side's own act, and
+    only the first since the last RX counts, so a link is held from idleness at most 1 s past it; a peer moves the
+    start only by sending, as before, and cannot make its link unevictable by never acknowledging. Tests:
+    `PeerLinkTest.AnAnswerSentAsTheHoldEndsArrivesWhenANewcomerDialsAFullTable`,
+    `YieldingWorkTest.AnInboundAssociationAtAFullTableDoesNotTakeAYieldingLinkJustLetGo`.
 
 Configure cadences via `PeerLinkConfig::keepalive_hot_interval` / `keepalive_warm_interval`; products choose tiers.
 

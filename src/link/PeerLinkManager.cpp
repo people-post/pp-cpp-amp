@@ -1363,9 +1363,9 @@ bool PeerLinkManager::TakeYieldingLinkLocked(const YieldingTake which) {
       return;
     }
     const ChannelMux* mux = link.Mux();
-    const int64_t rx = conn->LastAuthRxMs();
+    const int64_t rx = conn->QuietSinceMs();
     if (idle_only && now - rx < kMinIdleForEvictionMs) {
-      return; // as an idle inbound link: a newcomer takes only what has been silent a while
+      return; // as an idle inbound link: a newcomer takes only what has been quiet a while (not just let go)
     }
     if (!mux || !mux->HasOpenChannelsBesidesCapability()) {
       if (!idle || rx < idle_rx) {
@@ -1440,9 +1440,9 @@ bool PeerLinkManager::EvictIdleInboundLocked() {
     if (const auto* mux = link.Mux(); mux && mux->HasOpenChannelsBesidesCapability()) {
       return; // a channel in use (the capability channel stays open on every link)
     }
-    const int64_t rx = conn->LastAuthRxMs();
+    const int64_t rx = conn->QuietSinceMs();
     if (now - rx < kMinIdleForEvictionMs) {
-      return;
+      return; // heard from or let go a moment ago: an answer may still be on its way out
     }
     if (!oldest || rx < oldest_rx) {
       oldest = &link;

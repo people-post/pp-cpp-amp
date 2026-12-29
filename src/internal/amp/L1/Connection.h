@@ -146,6 +146,11 @@ public:
   /** Amp-clock ms of the last authenticated RX; 0 if none yet. */
   int64_t LastAuthRxMs() const { return last_auth_rx_ms_; }
   /**
+   * Amp-clock ms it has been quiet since: the later of its last authenticated RX and the moment this side last let go
+   * of its keepalive cadence (StopKeepalive). A link let go just now is not idle, however long it was quiet before.
+   */
+  int64_t QuietSinceMs() const { return std::max(last_auth_rx_ms_, let_go_ms_); }
+  /**
    * Amp-clock ms of the first data packet sent since the last authenticated RX; 0 when nothing sent since is
    * unanswered. A link that sends and hears nothing back for PeerLinkConfig::unanswered_send_window is probed
    * (docs/architecture/KEEPALIVE.md).

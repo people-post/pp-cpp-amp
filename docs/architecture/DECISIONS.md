@@ -300,7 +300,7 @@ tier's frames on a carrier the peer never read).
 ## A032 — A link that sends and hears nothing is judged by the cold window
 
 **Date:** 2026-12-11  
-**Status:** Accepted (Net, the owner), built in v9.6.0; window amended to 15 s (Hongwei), v9.7.0.  
+**Status:** Accepted, built in v9.6.0; window amended to 15 s in v9.7.0.  
 **Decision:** A Connected ADP link that has sent data and heard nothing authenticated back for
 `unanswered_send_window` (15 s; v9.6 used the cold window, 5 s) — whatever its keepalive tier — is probed as `VerifyLink` probes, and evicted
 (`unresponsive`) if nothing authenticated arrives within `network_change_grace` (2 s). The connection stamps the first
@@ -326,12 +326,14 @@ outages), 15 s (rides through short outages, frees in ~17 s), or 50 s (the old h
 ## A033 — A link let go is judged by the cold window from the let-go
 
 **Date:** 2026-12-29  
-**Status:** Accepted (Net, the owner), built in v9.20.0.  
+**Status:** Accepted, built in v9.20.0.  
 **Decision:** When this side's keepalive cadence stops (`StopKeepalive`: `ClearWarm`, or the last channel asking for
 a tier closing or lowering it), the connection keeps the moment it let go, and the link looks alive until the later of
 its last authenticated receive plus its liveness window and the let-go plus the cold window
 (`Connection::AliveUntilMs`; the link's walk is due then too). Only the first let-go since the last authenticated
-receive counts.  
+receive counts. A full table's idle picks (the inbound link evicted for a newcomer, the idle yielding link a newcomer
+takes) count a link quiet from the later of its last authenticated receive and that let-go (`Connection::QuietSinceMs`),
+one rule for both.  
 **Rationale:** A held link may sit quiet for most of its long window: a request held for its answer holds its link
 while it waits, and the peer echoes the first keepalive and then says nothing. The answer ends the hold, so the window
 fell at once to the cold window measured from the last receive, already past it, and the link was evicted at the next
@@ -341,8 +343,11 @@ none. Generic: any holder that sends its last data as it lets go.
 **Bound:** letting go never shortens a link's life, and adds at most one cold window past the first let-go since the
 last receive. A hold taken and dropped again on a peer that is gone does not keep it: while held, the hold's window
 from the last receive applies; let go again, the first let-go's cold window does. A new hold's keepalive asks for an
-echo and starts the unanswered-send window (A032).  
+echo and starts the unanswered-send window (A032). At a full table a link let go is not idle for
+`kMinIdleForEvictionMs` (1 s) past the first let-go; the let-go is this side's own act, so a peer gains no way to hold
+a slot: it moves the idle start only by sending, as before, and a peer that never acknowledges does not move it.  
 **Alternatives rejected:** keeping a held channel open until the peer closes it (each holder would work around the
 rule, and a final message on a channel that closes as it sends is ordinary); a grace after every let-go (a holder
 taking and dropping a hold on a dead peer would keep it for good); counting the stop notice as an answer (it is this
-side's own send).
+side's own send); at a full table, a link with unacknowledged data not idle (a peer that never acknowledges would hold
+its slot until the sends were given up).
