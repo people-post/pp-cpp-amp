@@ -3732,6 +3732,46 @@ TEST(PeerLinkTest, ACandidateThatAnswersKeepsTheFullDialBudget) {
   EXPECT_EQ(fixture->mgr_a->Book().Find("bob")->multiaddr, *good) << "connected on the address that answered";
 }
 
+// A yielding dial to a peer that answers keeps the full dial budget too, also at its only address: the short budget is
+// for an address that has not answered.
+TEST(PeerLinkTest, AYieldingDialThatIsAnsweredKeepsTheFullDialBudget) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  auto good = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
+  ASSERT_TRUE(static_cast<bool>(good));
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *good)));
+  fixture->mgr_a->Book().Config().dial_attempt_timeout = std::chrono::milliseconds(30);
+  fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(5000);
+
+  std::optional<bool> associated;
+  fixture->mgr_a->EnsureAssociation("bob", LinkWork::Yielding, [&](LinkRoe result) { associated = result.isOk(); });
+  const auto heard = [&] {
+    const auto* link = fixture->mgr_a->FindLink("bob");
+    const auto* conn = link ? link->ConnectionOrNull() : nullptr;
+    return conn && conn->LastAuthRxMs() > 0;
+  };
+  for (int i = 0; i < 20 && !heard() && !associated; ++i) {
+    fixture->pump_a->Pump();
+    fixture->pump_b->Pump();
+  }
+  ASSERT_FALSE(associated.has_value()) << "the handshake must still be under way";
+  ASSERT_TRUE(heard()) << "bob answered";
+  ASSERT_TRUE(fixture->mgr_a->FindLink("bob")->IsYielding());
+
+  // Bob's next flight is late: well past the attempt budget.
+  for (int i = 0; i < 20; ++i) {
+    fixture->clock->Advance(10);
+    fixture->mgr_a->Tick();
+  }
+  for (int i = 0; i < 200 && !associated; ++i) {
+    fixture->PumpBoth();
+    fixture->clock->Advance(5);
+  }
+  ASSERT_TRUE(associated.has_value());
+  EXPECT_TRUE(*associated) << "an address that answered is the peer, only slow";
+}
+
 TEST(AmpRuntimeDriveTest, PostDeferredRunsAfterWorkLane) {
   ASSERT_GE(sodium_init(), 0);
   auto created = amp_test::AmpTestHarness::Create();

@@ -872,7 +872,7 @@ void PeerLinkManager::EnsureAssociation(const std::string& peer_key, const LinkW
   }
 
   const auto now = std::chrono::steady_clock::now();
-  if (book_.InBackoff(peer_key, now)) {
+  if (book_.InBackoff(peer_key, now, own ? LinkWork::Own : LinkWork::Yielding)) {
     if (on_complete) {
       on_complete(LinkRoe::error(LinkFailure::Of(LinkErr::DialInBackoff, "amp link: dial in backoff")));
     }
@@ -1051,7 +1051,7 @@ void PeerLinkManager::FailCandidateLocked(const std::string& peer_key, const std
     return;
   }
   book_.ResetDialIndex(peer_key);
-  book_.ArmBackoff(peer_key);
+  book_.ArmBackoff(peer_key, yielding_keys_.erase(peer_key) > 0 ? LinkWork::Yielding : LinkWork::Own);
   auto waiters = std::move(inflight_associations_[peer_key]);
   inflight_associations_.erase(peer_key);
   PostCompletion([waiters = std::move(waiters), message]() mutable {
@@ -1216,13 +1216,14 @@ void PeerLinkManager::FinishDial(const std::string& peer_key, const LinkHandle h
         pending_candidate_retry_.push_back(peer_key);
       } else {
         book_.ResetDialIndex(peer_key);
-        yielding_keys_.erase(peer_key); // the dial is over
+        const LinkWork work = yielding_keys_.erase(peer_key) > 0 ? LinkWork::Yielding : LinkWork::Own; // it is over
         if (!suppress_backoff) {
-          book_.ArmBackoff(peer_key);
+          book_.ArmBackoff(peer_key, work); // a yielding dial's failure never holds back the host's own dial
           LinkEvent event;
           event.kind = LinkEvent::Kind::DialFailed;
           event.handle = handle;
           event.dial_key = peer_key;
+          event.yielding = work == LinkWork::Yielding;
           if (const auto* rec = book_.Find(peer_key)) {
             event.peer_id = rec->peer_id;
           }
@@ -2015,8 +2016,14 @@ int64_t PeerLinkManager::HandshakeBudgetMsLocked(const PeerLink& link) const {
   // A nested handshake is not one of the record's address candidates: it keeps the full budget even when the
   // peer's record has untried addresses (its key is the peer's id, so book_.Find hits). On two long legs through
   // a relay the short budget ran out before the first answer (a US <-> China call).
-  if (const auto* rec = book_.Find(link.PeerKey());
-      !link.IsCarrierBacked() && !heard && rec && rec->dial_index + 1 < rec->candidates.size() && dial_attempt_ms > 0) {
+  if (link.IsCarrierBacked() || heard || dial_attempt_ms <= 0) {
+    return budget;
+  }
+  // A yielding dial gives up an address that has not answered at the short budget even as its last candidate: an
+  // address that does not answer would hold its slot (and the work waiting on it) for the whole dial_timeout, while
+  // the host's own dials keep it. One that answers is heard and keeps dial_timeout, as above.
+  const auto* rec = book_.Find(link.PeerKey());
+  if (link.IsYielding() || (rec && rec->dial_index + 1 < rec->candidates.size())) {
     budget = std::min(budget, dial_attempt_ms);
   }
   return budget;
@@ -2825,6 +2832,7 @@ LinkEvent PeerLinkManager::MakeLinkEvent(const LinkEvent::Kind kind, PeerLink& l
   event.transport = link.Transport();
   event.path_kind = PathKindOf(link);
   event.outbound = link.IsOutbound();
+  event.yielding = link.IsYielding();
   if (auto* conn = link.ConnectionOrNull(); conn && !link.IsCarrierBacked()) {
     event.remote = conn->PeerEndpoint();
     event.unasked = !link.IsOutbound() && conn->UnaskedInbound();

@@ -405,7 +405,8 @@ Its entry points:
   only slow, and keeps the whole `dial_timeout` (a distant node, a post-quantum handshake). A
   nested handshake over a carrier is not a candidate: it always keeps the whole `dial_timeout`, even
   when the peer's record has untried addresses (two long legs through a relay need more than the
-  short budget).
+  short budget). A yielding dial gives up a silent address at `dial_attempt_timeout` even as the
+  last candidate ([YIELDING.md](YIELDING.md)).
 - **Multiaddrs may name a host.** Besides `/ip4|ip6/<ip>/udp/<port>/adp/<wire>/p2p/<id>`, a
   dial candidate may be `/dns4|dns6|dns/<host>/udp/<port>/adp/<wire>/p2p/<id>` (`dns4` asks for an
   IPv4 address, `dns6` IPv6, `dns` either; `/dnsaddr` is not supported). The name is resolved when

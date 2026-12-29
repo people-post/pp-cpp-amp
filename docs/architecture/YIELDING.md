@@ -1,6 +1,6 @@
 # Yielding work
 
-**Status:** v1 (v9.19.0)
+**Status:** v1 (v9.19.0); v9.21.0: silent addresses given up sooner, a backoff of its own, named in link events
 
 ## Purpose
 
@@ -33,6 +33,25 @@ headroom (10 at the defaults). The other way to keep the host's dials free, canc
 the host's own reaches the cap, was not taken: it ends a handshake from inside the dial path for every dial at the
 cap, where counting apart changes nothing in flight.
 
+A yielding dial gives up an address that has not answered at `dial_attempt_timeout` (800 ms), even when it is the
+key's last candidate (v9.21). The host's own dial gives a last candidate the whole `dial_timeout` (8 s), and so did a
+yielding one before: an address that never answers (a peer gone, a stale record) then held a yielding dial slot, and
+the work waiting on it, for 8 s, and work for others meets many such addresses. An address that answers is the peer,
+only slow, and keeps `dial_timeout` as the host's own does; a yielding dial the host's own work claims in flight keeps
+it too. The cost: yielding work does not reach a peer whose first answer takes longer than 800 ms (several hellos fit in
+it, so it takes a slow or busy peer, not one lost packet).
+
+A yielding dial that fails backs off as any dial does (1 s, doubling to 30 s), but in a backoff of its own: only
+yielding dials see it. The host's own dial to that key is never refused for it (`DialInBackoff`), so a peer that
+answers late, or a target someone else chose, never holds back the host's own reach; a later yielding dial to the key
+waits it out, so yielding work does not hammer an address that is gone. The host's own failures hold back both. A
+success clears both.
+
+Link events say whose work it was: `LinkEvent::yielding` is set when the link (or, for `DialFailed`, the dial) was
+yielding work's. A yielding failure or drop says less about the peer than the host's own does (a short budget, a link
+taken for room), so a consumer judging a peer's reachability can leave such events out. A dial the host's own work
+claimed in flight is the host's own and says so.
+
 ## Links
 
 A link a yielding dial made is a **yielding link** until the host's own work claims it:
@@ -52,7 +71,7 @@ A link a yielding dial made is a **yielding link** until the host's own work cla
 When the table is full, the host's own dial (ADP, or nested as the initiator) takes a slot that only yielding work
 holds, in this order:
 
-1. an idle yielding link (no open channel but the capability channel), the one heard from longest ago;
+1. an idle yielding link (no open channel but the capability channel), the one quiet longest;
 2. a yielding dial still in flight: its waiters fail `Yielded`, and it arms no backoff;
 3. a yielding link whose open channels are all yielding work: they end with it.
 
