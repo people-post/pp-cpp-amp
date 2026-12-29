@@ -199,12 +199,13 @@ TEST_F(AdpHardenTest, AcceptedConnectionCapsRetransmitsBeforeAuth) {
   ep_b->SetAcceptKey(Key());
   ep_b->SetAcceptEnabled(true);
 
-  // Raw forged packet (no Connection on A's side — nothing will ever ack B's reply).
+  // Raw forged handshake packet (no Connection on A's side — nothing will ever ack B's reply).
   pp::adp::WirePacket pkt;
-  pkt.type = pp::adp::PacketType::Ack;
+  pkt.type = pp::adp::PacketType::PlainBestEffort;
   pkt.assoc = Aid();
-  pkt.seq = 0;
+  pkt.seq = 1;
   pkt.timestamp_ms = 42;
+  pkt.payload = {0x01};
   auto enc = pp::adp::WireCodec::Encode(pkt);
   ASSERT_TRUE(enc);
   auto sealed = pp::adp::HmacBinder(Key()).Seal(*enc);
@@ -311,8 +312,9 @@ TEST_F(AdpHardenTest, PreAuthCloseAndKeepaliveAreIgnored) {
     return static_cast<bool>(io_a->SendTo(addr_b, *sealed));
   };
 
-  // Accept (Ack triggers AcceptOrCreate harmlessly, as in the retransmit-cap test above).
-  ASSERT_TRUE(sendRaw(pp::adp::PacketType::Ack, 0, {}));
+  // Accept: a plain handshake packet opens the association, as in the retransmit-cap test above.
+  const uint8_t hello = 0x01;
+  ASSERT_TRUE(sendRaw(pp::adp::PacketType::PlainBestEffort, 1, std::span<const uint8_t>(&hello, 1)));
   ep_b->Pump();
   auto accepted = ep_b->Find(Aid());
   ASSERT_NE(accepted, nullptr);
@@ -339,6 +341,66 @@ TEST_F(AdpHardenTest, PreAuthCloseAndKeepaliveAreIgnored) {
   ASSERT_TRUE(sendRaw(pp::adp::PacketType::Close, 0, {}));
   ep_b->Pump();
   EXPECT_TRUE(accepted->IsClosed()) << "post-auth Close is honored";
+}
+
+// An association starts only from a plain handshake packet: an Ack, a Close or a Keepalive naming an association the
+// endpoint does not know is dropped, with nothing made and nothing sent back.
+TEST_F(AdpHardenTest, OnlyAHandshakePacketStartsAnAssociation) {
+  auto clock = std::make_shared<pp::adp::VirtualClock>(1);
+  auto hub = pp::adp::MemoryDatagramIo::MakeHub();
+  auto addr_a = pp::adp::IpEndpoint::V4(10, 7, 7, 1, 1);
+  auto addr_b = pp::adp::IpEndpoint::V4(10, 7, 7, 2, 2);
+  auto io_a = std::make_shared<pp::adp::MemoryDatagramIo>(hub, addr_a);
+  auto io_b = std::make_shared<pp::adp::MemoryDatagramIo>(hub, addr_b);
+  auto ep_b = std::make_unique<pp::adp::Endpoint>(io_b, clock);
+  ep_b->SetAcceptKey(Key());
+  ep_b->SetAcceptEnabled(true);
+  size_t accepted = 0;
+  ep_b->SetAcceptHandler([&](const std::shared_ptr<pp::adp::Connection>&) { ++accepted; });
+
+  auto sendRaw = [&](pp::adp::PacketType type, uint32_t seq, std::vector<uint8_t> payload) {
+    pp::adp::WirePacket pkt;
+    pkt.type = type;
+    pkt.assoc = Aid();
+    pkt.seq = seq;
+    pkt.timestamp_ms = static_cast<uint32_t>(clock->NowMs());
+    pkt.payload = std::move(payload);
+    auto enc = pp::adp::WireCodec::Encode(pkt);
+    ASSERT_TRUE(enc);
+    auto sealed = pp::adp::HmacBinder(Key()).Seal(*enc);
+    ASSERT_TRUE(sealed);
+    ASSERT_TRUE(static_cast<bool>(io_a->SendTo(addr_b, *sealed)));
+  };
+  auto sentBack = [&] {
+    size_t n = 0;
+    for (;;) {
+      auto got = io_a->RecvFrom();
+      if (!got || !*got) {
+        return n;
+      }
+      ++n;
+    }
+  };
+
+  const uint64_t rejected_before = ep_b->Stats().rx_rejected;
+  sendRaw(pp::adp::PacketType::Ack, 1, {});
+  sendRaw(pp::adp::PacketType::Close, 0, {});
+  sendRaw(pp::adp::PacketType::Keepalive, 0, {0x00, 0x00, 0x13, 0x88, 0x00});
+  ep_b->Pump();
+  for (int i = 0; i < 20; ++i) { // a resend or a reply would go out on a tick
+    clock->Advance(500);
+    ep_b->Tick();
+  }
+  EXPECT_EQ(ep_b->Find(Aid()), nullptr);
+  EXPECT_EQ(accepted, 0u);
+  EXPECT_EQ(sentBack(), 0u);
+  EXPECT_EQ(ep_b->Stats().rx_rejected, rejected_before + 3);
+
+  // A plain handshake packet for the same association starts it.
+  sendRaw(pp::adp::PacketType::PlainReliable, 1, {0x01});
+  ep_b->Pump();
+  EXPECT_NE(ep_b->Find(Aid()), nullptr);
+  EXPECT_EQ(accepted, 1u);
 }
 
 // Regression: Pump() drains at most its budget per call instead of looping until EAGAIN — a

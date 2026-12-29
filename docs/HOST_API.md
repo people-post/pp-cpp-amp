@@ -226,6 +226,11 @@ make a message), or a handshake completed as another identity. The last is authe
 later attempt that ended otherwise leaves it as it was. `adp::IsKnownCloseReason` says whether a Close reason is one
 this release knows. Additive.
 
+**v9.24: an association starts only from a handshake packet.** An endpoint takes a new association only from a plain
+handshake packet (`PlainReliable` or `PlainBestEffort`, HMAC'd with the pre-session key). An Ack, a Close or a
+Keepalive naming an association the endpoint does not know is dropped, with no reply, and counted in
+`EndpointStats::rx_rejected`. A sealed packet for an unknown association is dropped too.
+
 The order: these docs (#69); the verbs above (#70); the driver (`AmpDriver`, #71, with the host's pump thread as the
 internal `DriverThread` and its tests); the port (`ProtocolPort`); then v7.2.0. Each is additive.
 

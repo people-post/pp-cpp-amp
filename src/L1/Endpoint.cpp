@@ -137,6 +137,11 @@ bool PeerBefore(const IpEndpoint& a, const IpEndpoint& b) {
 /** UDP's largest payload, IPv4 (the smaller): a GSO run's bytes stay under it. */
 constexpr size_t kMaxRunBytes = 65507;
 
+/** A packet of `type` for an association this endpoint does not know may start one: a plain handshake packet. */
+bool OpensAnAssociation(const PacketType type) {
+  return type == PacketType::PlainReliable || type == PacketType::PlainBestEffort;
+}
+
 } // namespace
 
 void Endpoint::FlushSends() {
@@ -295,9 +300,10 @@ void Endpoint::HandleDatagram(const IpEndpoint& from, std::span<const uint8_t> d
     conn->HandleDatagram(from, datagram, clock_->NowMs());
     return;
   }
-  // A new association starts only from a plain (HMAC'd) handshake packet: a sealed one names keys nobody here has.
+  // A new association starts only from a plain (HMAC'd) handshake packet, PlainReliable or PlainBestEffort: a sealed
+  // one names keys nobody here has, and an Ack, Close or Keepalive names an association this endpoint does not know.
   auto type = WireCodec::PeekType(datagram);
-  if (!accept_enabled_ || !accept_key_ || !type || IsSealed(*type)) {
+  if (!accept_enabled_ || !accept_key_ || !type || !OpensAnAssociation(*type)) {
     NoteRejected();
     return;
   }
