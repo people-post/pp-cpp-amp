@@ -129,6 +129,10 @@ PeerLinkBudgetStats AmpGuest::BudgetStats() const {
   return runtime_->BudgetStats();
 }
 
+PeerLinkCapStats AmpGuest::CapStats() const {
+  return runtime_->CapStats();
+}
+
 TrafficStats AmpGuest::TrafficByClass() const {
   return runtime_->TrafficByClass();
 }

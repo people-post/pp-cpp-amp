@@ -109,6 +109,9 @@ public:
   /** Came up through a punch (BurstDial) — set by the manager at establish. */
   bool Punched() const { return punched_; }
   void MarkPunched() { punched_ = true; }
+  /** Dialed for yielding work and not claimed by the host's own since (LinkWork; the manager sets and clears it). */
+  bool IsYielding() const { return yielding_; }
+  void SetYielding(const bool yielding) { yielding_ = yielding; }
   const ByteVector& RemoteIdentityPublicKey() const { return remote_identity_public_key_; }
   adp::Connection* ConnectionOrNull() { return connection_.get(); }
   const adp::Connection* ConnectionOrNull() const { return connection_.get(); }
@@ -458,6 +461,7 @@ private:
   Roe<std::optional<std::vector<uint8_t>>> PushMshChunk(MshMessageType type, uint16_t index, uint16_t count,
                                                         std::span<const uint8_t> chunk);
   bool punched_ = false;
+  bool yielding_ = false;
 };
 
 } // namespace pp::amp

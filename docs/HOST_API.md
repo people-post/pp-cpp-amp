@@ -112,7 +112,9 @@ call probe, and their tests; each moves when it takes v8.
   | `min_rekey_interval` | A-ADV-07: a peer asking for rekeys without end | A request sooner than the interval since the last rekey is held and answered when it ends (an honest asker completes late, never fails); with it on, a rekey ack nobody asked for is ignored |
 
   What each turned away: `AmpRuntime::BudgetStats()` (`PeerLinkBudgetStats`), any thread; the datagram counts are in
-  `DatagramStats()` too. `ValidatePeerLinkConfig` refuses a budget that is on with no window to count in.
+  `DatagramStats()` too. What the link caps (`max_concurrent_dials`, `max_links`) turned away, and what yielding work
+  gave up to the host's own: `AmpRuntime::CapStats()` (`PeerLinkCapStats`, v9.19; docs/architecture/YIELDING.md).
+  `ValidatePeerLinkConfig` refuses a budget that is on with no window to count in.
 - **The thread rule as a type** (later, after v8): the lock-taking calls take a token only the driver thread can mint.
 
 ## Step 3e: what a host still reached past the surface for (v7.2.0)

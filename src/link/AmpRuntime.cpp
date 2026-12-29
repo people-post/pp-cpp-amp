@@ -252,6 +252,10 @@ void AmpRuntime::EnsureAssociation(const DialKey& peer_key, LinkCb on_complete) 
   core_->EnsureAssociation(peer_key, std::move(on_complete));
 }
 
+void AmpRuntime::EnsureAssociation(const DialKey& peer_key, const LinkWork work, LinkCb on_complete) {
+  core_->EnsureAssociation(peer_key, work, std::move(on_complete));
+}
+
 void AmpRuntime::OpenChannel(const DialKey& peer_key, const std::string& protocol_id, ChannelPolicy policy,
                              ChannelCb on_complete) {
   core_->OpenChannel(peer_key, protocol_id, std::move(policy), std::move(on_complete));
@@ -302,6 +306,10 @@ uint64_t AmpRuntime::InboundRefusedByAdmission() const {
 
 PeerLinkBudgetStats AmpRuntime::BudgetStats() const {
   return core_->BudgetStats();
+}
+
+PeerLinkCapStats AmpRuntime::CapStats() const {
+  return core_->CapStats();
 }
 
 size_t AmpRuntime::CountLinks() const {

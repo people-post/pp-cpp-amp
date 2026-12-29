@@ -45,6 +45,8 @@ const char* LinkErrName(const LinkErr err) {
       return "VersionMismatch";
     case LinkErr::Generic:
       return "Generic";
+    case LinkErr::Yielded:
+      return "Yielded";
   }
   return "?";
 }
@@ -69,6 +71,7 @@ PortOpenErr PortOpenErrOf(const LinkErr err) {
     case LinkErr::DialInBackoff:
     case LinkErr::TooManyConcurrentDials:
     case LinkErr::MaxLinksReached:
+    case LinkErr::Yielded:
     case LinkErr::ChannelOpenFailed: // the link's mux took no more channels
       return PortOpenErr::Busy;
     case LinkErr::HandshakeFailed:

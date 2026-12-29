@@ -73,6 +73,8 @@ struct LinkSnapshotEx {
    * channels' ChannelPolicy::keepalive and, for a link carrying nested ones, theirs. None with no link.
    */
   KeepaliveTier keepalive_tier = KeepaliveTier::None;
+  /** Dialed for yielding work (LinkWork::Yielding) and not claimed by the host's own since (v9.19). */
+  bool yielding = false;
 };
 
 } // namespace pp::amp

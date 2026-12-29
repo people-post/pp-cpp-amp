@@ -673,6 +673,12 @@ TEST(PeerLinkTest, AFullTableEvictsItsLongestIdleInboundLink) {
   ASSERT_TRUE(alice.has_value() && alice->isOk());
   pumpAll([] { return false; }, PeerLinkManager::kMinIdleForEvictionMs + 200); // alice falls idle
 
+  std::vector<LinkDropReason> dropped;
+  fixture->mgr_b->AddLinkEventListener([&](const LinkEvent& e) {
+    if (e.kind == LinkEvent::Kind::Dropped) {
+      dropped.push_back(e.reason);
+    }
+  });
   ASSERT_TRUE(static_cast<bool>(mgr_c.RegisterEndpoint("bob", bob)));
   std::optional<LinkRoe> carolDial;
   mgr_c.EnsureAssociation("bob", [&](LinkRoe r) { carolDial = std::move(r); });
@@ -682,6 +688,7 @@ TEST(PeerLinkTest, AFullTableEvictsItsLongestIdleInboundLink) {
   pumpAll([&] { return !fixture->mgr_a->IsConnected("bob"); }, 2000);
   EXPECT_FALSE(fixture->mgr_a->IsConnected("bob")) << "alice's idle link was closed to make room, and she was told";
   EXPECT_EQ(fixture->mgr_b->CountLinks(), 1u);
+  EXPECT_EQ(dropped, std::vector<LinkDropReason>{LinkDropReason::IdleEvicted}) << "the drop says why";
 }
 
 TEST(PeerLinkTest, OpenChannelDataRoundTrip) {

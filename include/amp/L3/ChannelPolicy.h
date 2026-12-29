@@ -46,6 +46,13 @@ struct ChannelPolicy {
    * channel's class can change while it lasts (ChannelSession::SetTrafficClass).
    */
   std::optional<TrafficClass> traffic;
+  /**
+   * Yielding work (LinkWork::Yielding, v9.19; docs/architecture/YIELDING.md): what the host does for others, which
+   * gives way to its own. Opened to a key with no link, its dial is a yielding dial. Opened without it, a channel
+   * claims its link for the host for good. Bound with it, a channel the far side opened is yielding work; bound
+   * without it, that channel keeps its link busy while it is open. A bind's policy says it, as for every field.
+   */
+  bool yielding = false;
 };
 
 /** The traffic class a policy's sends get: its own, or its channel class's default. */

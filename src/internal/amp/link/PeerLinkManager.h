@@ -122,7 +122,14 @@ public:
    */
   void UnregisterEndpoint(const std::string& peer_key);
 
+  /** EnsureAssociation for the host's own work (LinkWork::Own). */
   void EnsureAssociation(const std::string& peer_key, LinkCb on_complete);
+  /**
+   * A Connected link for `peer_key`, dialing if there is none. For the host's own work it claims the link, or the
+   * dial in flight, for the host (LinkWork); a yielding dial starts only with headroom (kYieldingDialHeadroom) and
+   * fails Yielded otherwise.
+   */
+  void EnsureAssociation(const std::string& peer_key, LinkWork work, LinkCb on_complete);
   void OpenChannel(const std::string& peer_key, const std::string& protocol_id, ChannelPolicy policy,
                    ChannelCb on_complete);
   void OpenChannelOnLink(PeerLink& link, const std::string& protocol_id, ChannelPolicy policy, ChannelCb on_complete);
@@ -325,6 +332,8 @@ public:
   uint64_t InboundRefusedByAdmission() const { return inbound_refused_by_admission_.load(std::memory_order_relaxed); }
   /** What the budgets (PeerLinkConfig::budgets) turned away, since start. Any thread. */
   PeerLinkBudgetStats BudgetStats() const;
+  /** What the link caps turned away, and what yielding work gave up, since start. Any thread. */
+  PeerLinkCapStats CapStats() const;
   /** Every link's sends by traffic class since start (pp-specs traffic-classes TC012). Any thread. */
   TrafficStats TrafficStatsSnapshot() const { return traffic_counters_->Snapshot(); }
   /** The uplink's rate, bytes per second (0: none). Io lane. */
@@ -457,6 +466,32 @@ private:
   PeerLink* ElectDualDialWinner(PeerLink& existing, PeerLink& candidate) const;
   /** `max_links` reached, not counting links whose peer already closed (Tick evicts those). */
   bool AtLinkCapacityLocked() const;
+  /** Links holding a slot: the table, less links whose peer already closed. */
+  size_t LinksHeldLocked() const;
+  /** The host's own dials in flight: every dial less the yielding ones counted. */
+  size_t OwnDialsLocked() const;
+  /** A yielding dial has room: kYieldingDialHeadroom under the dial cap, more than kYieldingLinkHeadroom slots free. */
+  bool YieldingDialFitsLocked() const;
+  /**
+   * Why a dial for `peer_key` may not start now, counted (PeerLinkCapStats), or nullopt. A yielding key's: no
+   * headroom (Yielded). The host's own: the dial cap, or a full table with no yielding link to take.
+   */
+  std::optional<LinkFailure> DialRefusalLocked(const std::string& peer_key);
+  /** Which yielding links a full table may take (TakeYieldingLinkLocked). */
+  enum class YieldingTake {
+    Any,      ///< the host's own dial: idle, else a dial in flight, else one carrying only yielding work
+    IdleOnly, ///< a peer dialing in (ADP or over a carrier): idle only (no channel besides capability, silent
+              ///< kMinIdleForEvictionMs)
+  };
+  /**
+   * The table is full and the host's own work needs a slot: close a link only yielding work holds, to make room now.
+   * An idle yielding link first (the one heard from longest ago), else (Any only) a yielding dial in flight (its
+   * waiters fail Yielded), else (Any only) a yielding link whose open channels are all yielding work (they end with
+   * it). False when none is.
+   */
+  bool TakeYieldingLinkLocked(YieldingTake which);
+  /** The host's own work wants `peer_key`'s link or dial: it is the host's from now on (LinkWork). */
+  void ClaimLocked(const std::string& peer_key, PeerLink* link);
   void DropLink(const std::string& peer_key, LinkDropReason reason);
   /** Drop exactly `link` if it is still live — also when another link now holds its dial key. */
   void DropLinkByHandle(LinkHandle link, LinkDropReason reason);
@@ -560,6 +595,15 @@ private:
   /** Peers a burst with options is punching, and by how many bursts (NotePunching; strand_mu_). */
   std::unordered_map<std::string, int> punching_;
   std::atomic<uint64_t> opens_over_budget_{0};
+  /** Dial keys whose dial (resolving, in flight or between candidates) is for yielding work only. */
+  std::unordered_set<std::string> yielding_keys_;
+  /** Of those, the keys whose attempt in flight is counted as a yielding dial (IncConcurrentDials to FinishDial). */
+  std::unordered_set<std::string> yielding_counted_;
+  std::atomic<uint64_t> dials_refused_at_cap_{0};
+  std::atomic<uint64_t> dials_refused_table_full_{0};
+  std::atomic<uint64_t> inbound_refused_table_full_{0};
+  std::atomic<uint64_t> yielding_dials_refused_{0};
+  std::atomic<uint64_t> yielding_links_taken_{0};
   /** Every link's sends by traffic class (TrafficStats), outliving the links. */
   std::shared_ptr<TrafficCounters> traffic_counters_ = std::make_shared<TrafficCounters>();
   std::atomic<uint64_t> rekeys_held_{0};

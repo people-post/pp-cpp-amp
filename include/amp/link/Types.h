@@ -162,6 +162,41 @@ struct PeerLinkBudgetStats {
   uint64_t rekey_acks_ignored = 0;
 };
 
+/**
+ * Whose work a dial or a link is for (docs/architecture/YIELDING.md). `Own`: the host's. `Yielding`: work the host
+ * does for others, which gives way to its own: its dials start only with room to spare and never keep one of the
+ * host's own dials from starting, and at a full table the host's own dial may take a link only yielding work holds.
+ */
+enum class LinkWork : uint8_t { Own, Yielding };
+
+/**
+ * A yielding dial starts only while the dials in flight, the host's own and yielding ones together, are fewer than
+ * `max_concurrent_dials` less this, and more than kYieldingLinkHeadroom of the table's `max_links` slots are free.
+ * So with `max_concurrent_dials` of 2 or less, or `max_links` of 4 or less, no yielding dial ever starts.
+ */
+inline constexpr size_t kYieldingDialHeadroom = 2;
+inline constexpr size_t kYieldingLinkHeadroom = 4;
+
+/** What the link caps turned away, and what yielding work gave up, since start (docs/architecture/YIELDING.md). */
+struct PeerLinkCapStats {
+  /** The host's own dials refused at `max_concurrent_dials` (TooManyConcurrentDials). */
+  uint64_t dials_refused_at_cap = 0;
+  /** The host's own dials refused at a full table with no yielding link to take (MaxLinksReached). */
+  uint64_t dials_refused_table_full = 0;
+  /**
+   * Inbound associations refused at a full table with no idle link to take (CloseReason::TableFull): each
+   * hello refused, so a dialer that resent its hello before it heard the refusal counts more than once.
+   */
+  uint64_t inbound_refused_table_full = 0;
+  /** Yielding dials refused for want of headroom (LinkErr::Yielded). */
+  uint64_t yielding_dials_refused = 0;
+  /**
+   * Yielding links (or yielding dials in flight) taken at a full table: by the host's own dials, or (idle links only)
+   * by peers dialing in, directly or over a carrier.
+   */
+  uint64_t yielding_links_taken = 0;
+};
+
 /** Why a dial, an association or a channel's open failed (the code of LinkRoe / ChannelRoe). */
 enum class LinkErr : int32_t {
   Ok = 0,
@@ -180,6 +215,11 @@ enum class LinkErr : int32_t {
   /** The peer speaks another wire version (its version negotiation reply). */
   VersionMismatch,
   Generic,
+  /**
+   * Yielding work gave way (v9.19): a yielding dial with no headroom to start, or one in flight, or a yielding link,
+   * that the host's own dial took at a full table.
+   */
+  Yielded,
 };
 using LinkFailure = CodedFailure<LinkErr>;
 /** A dial's or an association's result. */
@@ -210,6 +250,10 @@ using PeerConnectedListener = std::function<void(const std::string& remote_peer_
 using PeerConnectedListenerId = uint64_t;
 
 struct PeerLinkConfig {
+  /**
+   * Links in the table at once, dialed and inbound. At it, the host's own dial takes a link only yielding work holds
+   * (LinkWork) or fails MaxLinksReached; an inbound association evicts the inbound link idle longest or is refused.
+   */
   size_t max_links = 48;
   /**
    * Cap on inbound links still Handshaking, separate from and smaller than max_links: a flood of
@@ -217,6 +261,11 @@ struct PeerLinkConfig {
    * or already-Connected links of a slot.
    */
   size_t max_pending_inbound = 16;
+  /**
+   * The host's own dials in flight at once; past it a dial fails TooManyConcurrentDials. Yielding dials
+   * (LinkWork::Yielding) are not counted against it: they start only below it less kYieldingDialHeadroom, all dials
+   * counted, so the dials in flight together stay under twice it less that headroom.
+   */
   size_t max_concurrent_dials = 6;
   std::chrono::milliseconds dial_timeout{8000};
   /**

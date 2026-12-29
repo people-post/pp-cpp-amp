@@ -226,6 +226,11 @@ public:
    * differently.
    */
   bool HasOpenChannelsBesidesCapability() const;
+  /**
+   * Every channel besides the capability channel that is not closed is yielding work (ChannelPolicy::yielding): true
+   * with none. A channel the far side opened counts as not yielding until it is bound with a yielding policy.
+   */
+  bool CarriesOnlyYieldingWork() const;
   ChannelClass Class(uint32_t channel_id) const;
   /** The highest ChannelPolicy::keepalive among channels open or opening on this mux. */
   KeepaliveTier ChannelsKeepaliveTier() const;
