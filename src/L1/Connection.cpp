@@ -1,6 +1,7 @@
 #include "amp/L1/Connection.h"
 
 #include "amp/L1/Endpoint.h"
+#include "amp/L1/IpNetworks.h"
 #include "amp/L1/WireCodec.h"
 
 #include "crypto/SodiumUtil.h"
@@ -609,6 +610,7 @@ void Connection::HandleDatagram(const IpEndpoint& from, std::span<const uint8_t>
   if (!binder_.Verify(datagram)) {
     if (pre_upgrade_key_ && HmacBinder(*pre_upgrade_key_).Verify(datagram)) {
       if (auto decoded = WireCodec::Decode(datagram)) {
+        NoteTakenFrom(from);
         HandlePreUpgradeKeyPacket(*decoded, now_ms);
         return;
       }
@@ -662,6 +664,7 @@ void Connection::HandlePreUpgradeKeyPacket(const WirePacket& pkt, const int64_t 
 }
 
 void Connection::HandleAuthenticated(const WirePacket& pkt, const IpEndpoint& from, int64_t now_ms) {
+  NoteTakenFrom(from);
   const bool sealed = IsSealed(pkt.type);
   // A sealed packet has no timestamp: under a session key its replay window is its freshness.
   if (!sealed && !AcceptSkew(pkt.timestamp_ms, now_ms)) {
@@ -830,10 +833,17 @@ void Connection::HandleAuthenticated(const WirePacket& pkt, const IpEndpoint& fr
   }
 }
 
-void Connection::HandleVersionNegotiation(const std::vector<uint8_t>& versions) {
+void Connection::NoteTakenFrom(const IpEndpoint& from) {
+  if (Unmapped(from) != Unmapped(params_.peer)) {
+    took_from_elsewhere_ = true;
+  }
+}
+
+void Connection::HandleVersionNegotiation(const std::vector<uint8_t>& versions, const IpEndpoint& from) {
   if (authenticated_ || !params_.dialer_backoff || closed_) {
     return;
   }
+  NoteTakenFrom(from);
   peer_version_mismatch_ = true;
   peer_wire_versions_ = versions;
   MarkClosed();

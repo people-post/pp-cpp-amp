@@ -164,7 +164,7 @@ Roe<void> MshAdpHandshake::FailHello(const std::span<const uint8_t> body, const 
     remote_hello_version_ = MshMessages::PeekHelloVersion(body);
     return Fail(kErrUnsupportedVersion, error.message);
   }
-  return Fail(error.message);
+  return Fail(kErrPeerMessage, error.message);
 }
 
 Roe<void> MshAdpHandshake::Start() {
@@ -244,13 +244,13 @@ Roe<void> MshAdpHandshake::HandleMsh(const MshMessageType type, const std::span<
         }
         auto parsed = MshMessages::DecodePayload(MshMessageType::ClientPayload, body);
         if (!parsed) {
-          return Fail(parsed.error().message);
+          return Fail(kErrPeerMessage, parsed.error().message);
         }
         if (auto verified = VerifyPayload(*parsed); !verified) {
-          return Fail(verified.error().message);
+          return Fail(kErrPeerMessage, verified.error().message);
         }
         if (parsed->static_kem_public_key != remote_hello_->kem_public_key) {
-          return Fail("amp msh adp: client payload kem key does not match client hello");
+          return Fail(kErrPeerMessage, "amp msh adp: client payload kem key does not match client hello");
         }
         remote_payload_ = std::move(*parsed);
         AppendPart(transcript_, std::vector<uint8_t>(body.begin(), body.end()));
@@ -286,7 +286,7 @@ Roe<void> MshAdpHandshake::HandleMsh(const MshMessageType type, const std::span<
           return Error("amp msh adp: finished out of order");
         }
         if (auto ok = MshHandshake::VerifyFinished(master_ikm_->View(), transcript_, body); !ok) {
-          return Fail(ok.error().message);
+          return Fail(kErrPeerMessage, ok.error().message);
         }
         AppendPart(transcript_, std::vector<uint8_t>(body.begin(), body.end()));
 
@@ -342,13 +342,13 @@ Roe<void> MshAdpHandshake::HandleMsh(const MshMessageType type, const std::span<
       }
       auto parsed = MshMessages::DecodePayload(MshMessageType::ServerPayload, body);
       if (!parsed) {
-        return Fail(parsed.error().message);
+        return Fail(kErrPeerMessage, parsed.error().message);
       }
       if (auto verified = VerifyPayload(*parsed); !verified) {
-        return Fail(verified.error().message);
+        return Fail(kErrPeerMessage, verified.error().message);
       }
       if (parsed->static_kem_public_key != remote_hello_->kem_public_key) {
-        return Fail("amp msh adp: server payload kem key does not match server hello");
+        return Fail(kErrPeerMessage, "amp msh adp: server payload kem key does not match server hello");
       }
       remote_payload_ = std::move(*parsed);
       AppendPart(transcript_, std::vector<uint8_t>(body.begin(), body.end()));
@@ -376,7 +376,7 @@ Roe<void> MshAdpHandshake::HandleMsh(const MshMessageType type, const std::span<
         return Error("amp msh adp: finished out of order");
       }
       if (auto ok = MshHandshake::VerifyFinished(master_ikm_->View(), transcript_, body); !ok) {
-        return Fail(ok.error().message);
+        return Fail(kErrPeerMessage, ok.error().message);
       }
       AppendPart(transcript_, std::vector<uint8_t>(body.begin(), body.end()));
       return MaybeComplete();

@@ -1209,7 +1209,7 @@ void PeerLinkManager::ApplyProtocolHandlers(PeerLink& link) {
 void PeerLinkManager::JoinDialLocked(const std::string& peer_key, LinkCb on_complete) {
   auto& waiting = inflight_associations_[peer_key];
   if (waiting.empty()) {
-    dial_facts_[peer_key] = DialFacts{endpoint_.GetClock().NowMs(), {}, {}, {}}; // the first waiter: the dial begins
+    dial_facts_[peer_key] = DialFacts{endpoint_.GetClock().NowMs(), {}, {}, {}, {}}; // the first waiter: it begins
   }
   waiting.push_back(std::move(on_complete));
 }
@@ -1224,13 +1224,35 @@ std::vector<LinkCb> PeerLinkManager::EndDialLocked(const std::string& peer_key) 
   return waiters;
 }
 
-void PeerLinkManager::NoteDialAttemptFailed(const std::string& peer_key, const LinkHandle handle) {
+void PeerLinkManager::NoteDialAttemptFailed(const std::string& peer_key, const LinkHandle handle,
+                                            const LinkDropReason reason) {
   const auto facts = dial_facts_.find(peer_key);
   if (facts == dial_facts_.end() || !facts->second.attempt || facts->second.attempt->handle != handle) {
     return; // not this dial's attempt
   }
   const DialAttempt attempt = std::move(*facts->second.attempt);
   facts->second.attempt.reset();
+  if (const auto* link = table_.FindLive(handle); attempt.proved && link) {
+    const auto* conn = link->ConnectionOrNull();
+    const auto& word = link->FailedOnPeersWord();
+    // The peer's word, from the address this attempt went to: every packet its association took came from there.
+    if (word && conn && !link->IsCarrierBacked() && conn->TookOnlyFromOpenedAddress()) {
+      DialAnswer answer;
+      answer.address = attempt.address;
+      answer.kind = *word;
+      answer.reason = reason;
+      if (*word == DialAnswerKind::Close) {
+        const adp::CloseReason said = conn->PeerClose().reason;
+        if (adp::IsKnownCloseReason(said)) {
+          answer.peer_close_reason = said;
+        } else {
+          answer.unknown_close_reason = static_cast<uint8_t>(said);
+        }
+      }
+      answer.version_mismatch = link->LastVersionMismatch();
+      facts->second.proved_answer = std::move(answer); // the last one
+    }
+  }
   auto& tried = facts->second.proved_tried;
   if (!attempt.proved || std::find(tried.begin(), tried.end(), attempt.address) != tried.end()) {
     return;
@@ -1264,9 +1286,9 @@ void PeerLinkManager::FinishDial(const std::string& peer_key, const LinkHandle h
     const bool suppress_backoff = suppress_dial_backoff_.erase(peer_key) > 0;
     if (!result) {
       last_error_[peer_key] = result.error();
-      NoteDialAttemptFailed(peer_key, handle);
-      book_.ForgetResolution(peer_key); // a hostname's address may be stale: resolve it again
       const LinkDropReason reason = suppress_backoff ? LinkDropReason::DialAborted : DropReasonFor(result.error());
+      NoteDialAttemptFailed(peer_key, handle, reason);
+      book_.ForgetResolution(peer_key); // a hostname's address may be stale: resolve it again
       // Try the next DialBook candidate before arming long backoff / failing waiters.
       // Defer DropLink + redial to Tick — destroying the PeerLink inside its handshake cb segfaults.
       if (!suppress_backoff && book_.AdvanceDialCandidate(peer_key)) {
@@ -1290,6 +1312,7 @@ void PeerLinkManager::FinishDial(const std::string& peer_key, const LinkHandle h
           if (const auto facts = dial_facts_.find(peer_key); facts != dial_facts_.end()) {
             event.proved_addresses_tried = facts->second.proved_tried;
             event.heard_outside = HeardOutsideDuring(facts->second, endpoint_.GetClock().NowMs());
+            event.proved_answer = facts->second.proved_answer;
           }
           if (const auto* link = table_.FindLive(handle)) {
             if (reason == LinkDropReason::VersionMismatch) {

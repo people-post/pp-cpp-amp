@@ -267,6 +267,13 @@ public:
   void FailMshVersionMismatch(std::vector<uint8_t> versions, const char* source);
   /** The last version mismatch this link failed on (wire or MSH, with who must update); unset otherwise. */
   const std::optional<VersionMismatchInfo>& LastVersionMismatch() const { return version_mismatch_; }
+  /**
+   * The association failed on the peer's word (DialAnswerKind): a Close, a reply naming versions we do not speak, a
+   * handshake message from it that failed, or a handshake completed as another identity. Unset for a failure on this
+   * side, a timeout, no route, and while the association has not failed. Where the packet came from is the
+   * connection's (adp::Connection::TookOnlyFromOpenedAddress).
+   */
+  const std::optional<DialAnswerKind>& FailedOnPeersWord() const { return peers_word_; }
   void DemoteForScheduledDrop();
 
   /** Index / table ops — public so LinkTable needs no friendship into PeerLink. */
@@ -408,6 +415,7 @@ private:
   std::optional<CapabilityPayload> remote_capability_;
   std::optional<UnreadableCapabilityOffer> unreadable_capability_;
   std::optional<VersionMismatchInfo> version_mismatch_;
+  std::optional<DialAnswerKind> peers_word_;
 
   std::unique_ptr<MshAdpHandshake> handshake_;
   /** Carrier-backed initiator: when the last handshake message goes again, and the wait after that. */

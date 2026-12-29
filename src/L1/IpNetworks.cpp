@@ -26,15 +26,6 @@ bool IsV4Mapped(const std::array<uint8_t, 16>& a) {
   return a[10] == 0xff && a[11] == 0xff;
 }
 
-/** An IPv4-mapped IPv6 address (::ffff:a.b.c.d) as its IPv4 address; any other address as it is. */
-IpEndpoint Unmapped(const IpEndpoint& address) {
-  if (address.family != IpEndpoint::Family::V6 || !IsV4Mapped(address.addr)) {
-    return address;
-  }
-  const auto& a = address.addr;
-  return IpEndpoint::V4(a[12], a[13], a[14], a[15], address.port);
-}
-
 bool LeadingBitsMatch(const std::array<uint8_t, 16>& a, const std::array<uint8_t, 16>& b, const unsigned bits) {
   const unsigned whole = bits / 8;
   for (unsigned i = 0; i < whole; ++i) {
@@ -151,6 +142,14 @@ bool PrefixContains(const IpPrefix& prefix, const IpEndpoint& address) {
     return false;
   }
   return LeadingBitsMatch(prefix.addr, unmapped.addr, prefix.length);
+}
+
+IpEndpoint Unmapped(const IpEndpoint& address) {
+  if (address.family != IpEndpoint::Family::V6 || !IsV4Mapped(address.addr)) {
+    return address;
+  }
+  const auto& a = address.addr;
+  return IpEndpoint::V4(a[12], a[13], a[14], a[15], address.port);
 }
 
 IpEndpoint::Family EffectiveFamily(const IpEndpoint& address) {

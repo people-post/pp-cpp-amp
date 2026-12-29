@@ -145,6 +145,64 @@ struct VersionMismatchInfo {
 };
 
 /**
+ * What the peer said that ended a dial's attempt (DialAnswer::kind). Each is a packet that came from the address the
+ * attempt went to, on that attempt's own association.
+ */
+enum class DialAnswerKind : uint8_t {
+  /**
+   * A Close (LinkEvent::peer_close_reason, its reason byte; DialAnswer::unknown_close_reason). Not authenticated: a
+   * Close during a dial is HMAC'd with the public pre-session key.
+   */
+  Close,
+  /**
+   * A reply naming versions we do not speak: the wire's version negotiation (no HMAC at all) or the peer's hello
+   * naming another MSH version (HMAC'd with the public pre-session key). Not authenticated.
+   */
+  VersionReply,
+  /**
+   * A handshake message from the peer that failed: its hello, payload or Finished did not decode, its identity
+   * signature did not verify, its payload's KEM key is not its hello's, its Finished does not match the transcript, it
+   * is of an MSH message type this release does not know, or its pieces (MSH chunks) do not make a message. Not
+   * authenticated: it is the message that failed to be.
+   */
+  HandshakeMessage,
+  /** The handshake completed as another identity than the one dialed. Authenticated: its signature verified. */
+  OtherIdentity,
+};
+
+inline const char* DialAnswerKindName(const DialAnswerKind kind) {
+  switch (kind) {
+    case DialAnswerKind::Close:
+      return "close";
+    case DialAnswerKind::VersionReply:
+      return "version-reply";
+    case DialAnswerKind::HandshakeMessage:
+      return "handshake-message";
+    case DialAnswerKind::OtherIdentity:
+      return "other-identity";
+  }
+  return "unknown";
+}
+
+/** An attempt of a dial that went to an address proved for the peer and ended on the peer's word (LinkEvent). */
+struct DialAnswer {
+  /** The address the attempt went to, as dialed: proved for the peer when the attempt started. */
+  std::string address;
+  DialAnswerKind kind = DialAnswerKind::Close;
+  /** That attempt's failure, as LinkEvent::reason reads one. */
+  LinkDropReason reason = LinkDropReason::Unknown;
+  /**
+   * Close: the reason its Close gave, one of adp::CloseReason's values; Unspecified for no reason (an empty payload)
+   * and for a reason byte this release does not know. Unspecified for the other kinds.
+   */
+  adp::CloseReason peer_close_reason = adp::CloseReason::Unspecified;
+  /** Close: the reason byte as sent, when it is one this release does not know (adp::IsKnownCloseReason). */
+  std::optional<uint8_t> unknown_close_reason;
+  /** VersionReply, and a Close naming the MSH versions the peer speaks: which, and who must update. */
+  std::optional<VersionMismatchInfo> version_mismatch;
+};
+
+/**
  * Link lifecycle event (ADR_LINK_PLANE: no PeerLink&). Delivered via the completion poster
  * (AmpRuntime::PostToIo) — never on the link's own callback stack.
  */
@@ -227,6 +285,18 @@ struct LinkEvent {
    * that lies ahead of now counts as not heard.
    */
   bool heard_outside = false;
+  /**
+   * DialFailed: the last attempt of this dial that went to an address proved for the peer as it started (as in
+   * `proved_addresses_tried`) and that ended on the peer's word: a packet from that address, on that attempt's own
+   * association (every packet the association took came from there; adp::Connection::TookOnlyFromOpenedAddress says
+   * how addresses compare), that was a Close, a reply naming versions we do not speak, a handshake message that failed
+   * (one that did not decode or verify, of an MSH message type this release does not know, or pieces that do not make
+   * a message), or a handshake completed as another identity (DialAnswerKind) — with what it said. A failure on this
+   * side (its identity, its own key, message or secret), a timeout and a send with no route are not the peer's word.
+   * Unset when no attempt of the dial ended so. A later attempt that ended otherwise (an unproven address, or silence)
+   * leaves it as it was: `reason` is then the last attempt's, not this one's.
+   */
+  std::optional<DialAnswer> proved_answer;
 };
 
 inline const char* LinkEventKindName(const LinkEvent::Kind kind) {

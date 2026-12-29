@@ -267,6 +267,7 @@ void PeerLink::HandleAdpPayload(const std::span<const uint8_t> payload) {
     }
     auto assembled = PushMshChunk(std::get<0>(*chunk), std::get<1>(*chunk), std::get<2>(*chunk), std::get<3>(*chunk));
     if (!assembled) {
+      peers_word_ = DialAnswerKind::HandshakeMessage; // its pieces do not make a message
       FailAssociationMessage(assembled.error(), Err::HandshakeFailed);
       return;
     }
@@ -791,8 +792,13 @@ void PeerLink::OnHandshakeComplete(Roe<MshAdpEstablished> established) {
           theirs.push_back(*version);
         }
       }
+      peers_word_ = DialAnswerKind::VersionReply;
       FailMshVersionMismatch(std::move(theirs), "its hello");
       return;
+    }
+    const int32_t code = established.error().code;
+    if (code == MshAdpHandshake::kErrPeerMessage || code == MshAdpHandshake::kErrUnknownMessageType) {
+      peers_word_ = DialAnswerKind::HandshakeMessage;
     }
     FailAssociationMessage(established.error(), Err::HandshakeFailed);
     return;
@@ -822,6 +828,7 @@ void PeerLink::FinishEstablishment(MshAdpEstablished established) {
     }
   }
   if (!expected_peer_id.empty() && remote_peer_id_ != expected_peer_id) {
+    peers_word_ = DialAnswerKind::OtherIdentity;
     FailAssociationMessage(Error("amp link: authenticated peer id does not match dial target"), Err::HandshakeFailed);
     return;
   }
@@ -910,6 +917,7 @@ void PeerLink::FailHandshakeTimeout() {
 }
 
 void PeerLink::FailRefused(const adp::ClosePayload& close) {
+  peers_word_ = DialAnswerKind::Close;
   switch (close.reason) {
     case adp::CloseReason::Unspecified:
       // No reason: a v6.0.0 peer, whose refusals are all a reasonless Close (most often a full table).
@@ -974,6 +982,7 @@ void PeerLink::FailVersionMismatch(const std::vector<uint8_t>& versions) {
   const std::string message = "amp link: the peer speaks wire " + SpokenVersions(versions) + ", not v" +
                               std::to_string(adp::kWireVersion) + WhoUpdates(info.skew);
   version_mismatch_ = std::move(info);
+  peers_word_ = DialAnswerKind::VersionReply;
   FailAssociation(Failure::Of(Err::VersionMismatch, message));
 }
 

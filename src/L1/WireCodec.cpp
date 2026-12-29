@@ -89,6 +89,19 @@ const char* CloseReasonName(const CloseReason reason) {
   return "unknown";
 }
 
+bool IsKnownCloseReason(const CloseReason reason) {
+  switch (reason) {
+    case CloseReason::Unspecified:
+    case CloseReason::TableFull:
+    case CloseReason::Admission:
+    case CloseReason::HandshakeFailed:
+    case CloseReason::UnsupportedMshVersion:
+    case CloseReason::Shutdown:
+      return true;
+  }
+  return false;
+}
+
 std::vector<uint8_t> WireCodec::EncodeClosePayload(const CloseReason reason, const std::span<const uint8_t> versions) {
   if (reason == CloseReason::Unspecified) {
     return {};

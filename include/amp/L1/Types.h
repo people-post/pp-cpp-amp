@@ -204,6 +204,8 @@ enum class CloseReason : uint8_t {
 
 /** "table-full", "admission", …; "unspecified"; "unknown" for a byte this release does not know. */
 const char* CloseReasonName(CloseReason reason);
+/** Whether `reason` is one of the values above (a Close from a later release may carry a byte past them). */
+bool IsKnownCloseReason(CloseReason reason);
 
 /** A Close packet's payload, decoded (WireCodec::DecodeClosePayload). */
 struct ClosePayload {

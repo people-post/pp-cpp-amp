@@ -50,6 +50,9 @@ bool PrefixContains(const IpPrefix& prefix, const IpEndpoint& address);
  */
 bool IsInLocalRange(const IpEndpoint& address);
 
+/** An IPv4-mapped IPv6 address (::ffff:a.b.c.d) as its IPv4 address (same port); any other address as it is. */
+IpEndpoint Unmapped(const IpEndpoint& address);
+
 /** The family `address` is reached by: IPv4 for an IPv4-mapped IPv6 address (::ffff:a.b.c.d), else its own. */
 IpEndpoint::Family EffectiveFamily(const IpEndpoint& address);
 

@@ -114,7 +114,14 @@ public:
    * The endpoint received version negotiation naming this association. Only a dialer before authentication takes it
    * (it is unauthenticated: an established association ignores it, so a forged one cannot end a link).
    */
-  void HandleVersionNegotiation(const std::vector<uint8_t>& versions);
+  void HandleVersionNegotiation(const std::vector<uint8_t>& versions, const IpEndpoint& from);
+  /**
+   * Every packet this association took came from the address it was opened to (OpenParams::peer): each packet that
+   * passed its check (HMAC'd or sealed) and each version negotiation it took. False once one came from elsewhere.
+   * Addresses are compared as IPv4 for an IPv4-mapped IPv6 address (::ffff:a.b.c.d), and an IPv6 address with its
+   * scope: a link-local address opened without a scope does not match a packet that arrived with its interface's.
+   */
+  bool TookOnlyFromOpenedAddress() const { return !took_from_elsewhere_; }
 
   void SetPeerEndpoint(IpEndpoint peer);
   /**
@@ -293,6 +300,9 @@ private:
   bool peer_unreachable_ = false;
   bool peer_version_mismatch_ = false;
   std::vector<uint8_t> peer_wire_versions_;
+  /** A packet this association took came from another address than params_.peer (TookOnlyFromOpenedAddress). */
+  bool took_from_elsewhere_ = false;
+  void NoteTakenFrom(const IpEndpoint& from);
   /** params_.max_rtx to restore once UpgradeBinder proves the association is real (post-MSH). */
   int authenticated_max_rtx_ = 0;
   /**

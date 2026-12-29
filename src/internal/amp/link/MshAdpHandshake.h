@@ -25,13 +25,19 @@ public:
   enum class Role { Initiator, Responder };
 
   /**
-   * Error::code of a failed handshake's result (on_complete's error; -1 for any other failure). Both fail the
-   * handshake at once (STACK.md § Release compatibility) instead of leaving it to time out.
+   * Error::code of a failed handshake's result (on_complete's error; -1 for a failure on this side: its identity, its
+   * own key, message or secret). The first two fail the handshake at once (STACK.md § Release compatibility) instead
+   * of leaving it to time out.
    */
   /** The peer's hello names an MSH version we do not speak (RemoteHelloVersion has it). */
   static constexpr int32_t kErrUnsupportedVersion = 1;
   /** The peer sent an MSH message type this release does not know (IsKnownMshMessageType). */
   static constexpr int32_t kErrUnknownMessageType = 2;
+  /**
+   * A message from the peer failed: its hello, payload or Finished did not decode, its identity signature did not
+   * verify, its payload's KEM key is not its hello's, or its Finished does not match the transcript.
+   */
+  static constexpr int32_t kErrPeerMessage = 3;
 
   using SendWire = std::function<Roe<void>(std::vector<uint8_t> adp_payload)>;
   using CompleteHandler = std::function<void(Roe<MshAdpEstablished>)>;
@@ -84,7 +90,7 @@ private:
   Roe<void> Finish(Roe<MshAdpEstablished> outcome);
   Roe<void> Fail(std::string message);
   Roe<void> Fail(int32_t code, std::string message);
-  /** A hello that did not decode: kErrUnsupportedVersion when it names another version, else a plain failure. */
+  /** A hello that did not decode: kErrUnsupportedVersion when it names another version, else kErrPeerMessage. */
   Roe<void> FailHello(std::span<const uint8_t> body, const Error& error);
   Roe<void> MaybeComplete();
   /** Responder: `type` / `body` is the message it last answered, sent again (its reply was lost). */
