@@ -393,12 +393,21 @@ void PeerLinkManager::DropLink(const std::string& peer_key, const LinkDropReason
 
 void PeerLinkManager::DropLinkNow(PeerLink& live, const LinkDropReason reason) {
   PeerLink* link = &live;
-  // A dial under way on this link ends with it (FinishDial, now: its waiters told, its count given back), with no
-  // backoff and no next candidate. A dual dial's other link connected to the peer: the association stands.
+  // A dial under way on this link ends with it, now: its waiters told, its place among the dials given back, with no
+  // backoff and no next candidate. Dropped because another link to the same peer is connected (a dual dial's, or one
+  // taking its key), the dial succeeds on that link and proves nothing about its own address.
   if (link->IsOutbound() && !link->IsCarrierBacked() && link->DialUnderWay()) {
-    suppress_dial_backoff_.insert(link->PeerKey()); // FinishDial takes it
-    link->EndDialWithDrop(LinkDropReasonName(reason),
-                          reason == LinkDropReason::DualDialLost || reason == LinkDropReason::Displaced);
+    const bool for_another = (reason == LinkDropReason::DualDialLost || reason == LinkDropReason::Displaced) &&
+                             !link->RemotePeerId().empty() &&
+                             FindAnyConnectedLinkForRemotePeerId(link->RemotePeerId()) != nullptr;
+    if (for_another) {
+      if (link->StopDialUntold()) {
+        EndDialForAnotherLinkLocked(link->PeerKey());
+      }
+    } else {
+      suppress_dial_backoff_.insert(link->PeerKey()); // FinishDial takes it
+      link->EndDialWithDrop(LinkDropReasonName(reason));
+    }
   }
   const LinkId id = link->Id();
   LinkEvent dropped = MakeLinkEvent(LinkEvent::Kind::Dropped, *link);
@@ -480,6 +489,26 @@ void PeerLinkManager::DropLinkNow(PeerLink& live, const LinkDropReason reason) {
   // the drop already seen by link-event listeners (e.g. a reach record marking the peer down).
   EmitLinkEvent(std::move(dropped));
   AnswerVerifyWaiters(id, false);
+}
+
+void PeerLinkManager::EndDialForAnotherLinkLocked(const std::string& peer_key) {
+  // As FinishDial's success, less what only a link that completed its own handshake may do: no promotion or proof of
+  // the address it tried (PromoteDialWinner), no ClearBackoff, no presence for the link going.
+  book_.DecConcurrentDials();
+  yielding_counted_.erase(peer_key);
+  yielding_keys_.erase(peer_key); // the dial is over; the connected link says whose it is
+  last_error_.erase(peer_key);
+  book_.ResetDialIndex(peer_key); // the next dial starts at the first candidate, in the order they were
+  std::vector<LinkCb> waiters = EndDialLocked(peer_key);
+  if (!waiters.empty()) {
+    PostCompletion([waiters = std::move(waiters)]() mutable {
+      for (auto& waiter : waiters) {
+        if (waiter) {
+          waiter(LinkRoe());
+        }
+      }
+    });
+  }
 }
 
 void PeerLinkManager::ScheduleDropLink(std::string peer_key, const LinkDropReason reason) {

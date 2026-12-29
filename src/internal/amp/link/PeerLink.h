@@ -255,11 +255,15 @@ public:
   int64_t HandshakeStartedMs() const { return handshake_started_ms_; }
   void FailHandshakeTimeout();
   /**
-   * Its link is dropped while its handshake is under way: its dial ends with it, now. When `association_may_stand` and
-   * another link to the same peer is connected (a dual dial's other link), the association stands and the dial
-   * succeeds; otherwise it fails, naming `why`. Nothing when the dial has already ended.
+   * Its link is dropped while its handshake is under way: its dial ends with it, now, failing and naming `why`. Nothing
+   * when the dial has already ended.
    */
-  void EndDialWithDrop(const char* why, bool association_may_stand);
+  void EndDialWithDrop(const char* why);
+  /**
+   * Its link is dropped because another link to the same peer is connected: its handshake stops and its result is
+   * never told (the dial it served is told by the manager, as ended for that other link). False when it had ended.
+   */
+  bool StopDialUntold();
   /** Its handshake's result is still to be told (the dial or accept that started it waits for it). */
   bool DialUnderWay() const { return establish_cb_ != nullptr; }
   /**
