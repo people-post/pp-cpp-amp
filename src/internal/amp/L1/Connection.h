@@ -143,6 +143,10 @@ public:
   bool Sealing() const { return protection_ != nullptr; }
   /** The HMAC key before UpgradeBinder (the pre-session key), kept for the handshake's own packets (see below). */
   bool HasPreUpgradeKeyForTest() const { return pre_upgrade_key_.has_value(); }
+  /**
+   * Where this association sends: the address it was opened to (an accepted one: where its first datagram came from),
+   * moved to a fresh packet's address once the association is authenticated (OnPathChange).
+   */
   IpEndpoint PeerEndpoint() const { return peer_; }
   /**
    * Accepted, and its first datagram came from an endpoint this socket had sent nothing to in the last
@@ -278,6 +282,10 @@ private:
   Roe<void> SendPacketAsFailure(PacketType type, uint32_t seq, std::span<const uint8_t> payload, int64_t now_ms);
   uint32_t TruncTs(int64_t now_ms) const;
   bool AcceptSkew(uint32_t ts, int64_t now_ms) const;
+  /**
+   * A fresh packet came from `from`: an association with no peer address takes it; any other moves its peer to it
+   * only once authenticated (the binder key upgraded, UpgradeBinder), so a handshake keeps sending where it began.
+   */
   void MaybeLearnPath(const IpEndpoint& from);
   /** A fresh authenticated packet came at `now_ms`: tell the endpoint when its peer is outside (NoteHeardOutside). */
   void NoteHeard(int64_t now_ms);

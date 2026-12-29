@@ -118,6 +118,12 @@ public:
   Roe<void> RegisterEndpoints(const std::string& peer_key, const std::vector<std::string>& multiaddrs,
                               AddressProof proof = AddressProof::Proved);
   /**
+   * Register `multiaddr` under `key`, proved only when it is already proved for `peer_key`, the peer's own key
+   * (DialBook::IsProvedAddress); unproven otherwise. Read and registered under one lock.
+   */
+  Roe<void> RegisterEndpointProvedAsFor(const std::string& key, const std::string& multiaddr,
+                                        const std::string& peer_key);
+  /**
    * Forget a dial key registered for one job (probe, punch, bridge target): its endpoints and
    * backoff. The book otherwise keeps every key ever registered. A dial in flight under the key
    * completes; a live link stays up but can no longer be redialed under this key.
