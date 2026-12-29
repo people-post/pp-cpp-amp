@@ -59,6 +59,12 @@ public:
                               AddressProof proof = AddressProof::Proved);
   /** `multiaddr` is one of `peer_key`'s proved addresses. */
   bool IsProved(const DialKey& peer_key, const std::string& multiaddr) const;
+  /**
+   * `multiaddr` names the same address as one of `peer_key`'s proved addresses, in whichever form each is written: the
+   * same peer id and IP address and port (an IPv4-mapped IPv6 address read as its IPv4 address), or the same hostname
+   * (in any letter case), family and port.
+   */
+  bool IsProvedAddress(const DialKey& peer_key, const std::string& multiaddr) const;
   /** Forget `peer_key`'s endpoints and backoff (see PeerLinkManager::UnregisterEndpoint). */
   void UnregisterEndpoint(const DialKey& peer_key);
   std::optional<std::string> PreferredMultiaddr(const std::string& peer_id) const;

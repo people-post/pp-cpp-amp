@@ -1590,7 +1590,8 @@ void RuntimeCore::StartBurstDial(const std::vector<std::string>& multiaddrs, con
     }
     // The key shows up in link events and logs: the peer id in it as a log carries one (CS029).
     const std::string key = std::string(kBurstDialKeyPrefix) + std::to_string(i) + ":" + logging::LogId(peer_id);
-    if (auto registered = RegisterEndpoint(key, ma); !registered) {
+    // The address is proved for this dial only as it is for the peer: under the peer's own key.
+    if (auto registered = links_.RegisterEndpointProvedAsFor(key, ma, peer_id); !registered) {
       if (IsConnectedToPeerId(peer_id)) {
         BurstDialResult ok;
         ok.ok = true;

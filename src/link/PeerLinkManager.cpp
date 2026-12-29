@@ -215,6 +215,15 @@ Roe<void> PeerLinkManager::RegisterEndpoint(const std::string& peer_key, const s
   return book_.RegisterEndpoint(peer_key, multiaddr, proof);
 }
 
+Roe<void> PeerLinkManager::RegisterEndpointProvedAsFor(const std::string& key, const std::string& multiaddr,
+                                                       const std::string& peer_key) {
+  std::lock_guard lock(strand_mu_);
+  link_state_changed_ = true;
+  const AddressProof proof =
+      !peer_key.empty() && book_.IsProvedAddress(peer_key, multiaddr) ? AddressProof::Proved : AddressProof::Unproven;
+  return book_.RegisterEndpoint(key, multiaddr, proof);
+}
+
 Roe<void> PeerLinkManager::RegisterEndpoints(const std::string& peer_key, const std::vector<std::string>& multiaddrs,
                                              const AddressProof proof) {
   std::lock_guard lock(strand_mu_);

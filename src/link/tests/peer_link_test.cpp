@@ -3894,6 +3894,120 @@ TEST(AmpRuntimeDriveTest, BurstDialConnectsPeer) {
   EXPECT_GE(snap.last_rx_age_ms, 0);
 }
 
+// A burst dial's address is proved for the dial only as it is for the peer: under the peer's own key.
+struct BurstAnswer {
+  std::optional<BurstDialResult> done;
+  std::optional<LinkEvent> failed;
+};
+
+/** B refuses every dialer (its table holds none); A bursts `addrs` at B and pumps until the burst settles. */
+BurstAnswer BurstAtRefusingB(amp_test::AmpTestHarness& harness, const std::vector<std::string>& addrs) {
+  harness.mgr_b().Book().Config().max_links = 0;
+  BurstAnswer out;
+  harness.mgr_a().AddLinkEventListener([&out](const LinkEvent& event) {
+    if (event.kind == LinkEvent::Kind::DialFailed && event.dial_key.rfind(kBurstDialKeyPrefix, 0) == 0) {
+      out.failed = event;
+    }
+  });
+  harness.runtime_a->BurstDial(addrs, std::chrono::milliseconds(2000),
+                               [&out](BurstDialResult r) { out.done = std::move(r); });
+  for (size_t i = 0; i < 600 && !(out.done && out.failed); ++i) {
+    harness.PumpBoth();
+    harness.clock->Advance(5);
+  }
+  return out;
+}
+
+/** `ma`'s address as an IPv4-mapped IPv6 address (::ffff:a.b.c.d), same port and peer id. */
+std::string MappedForm(const pp::adp::IpEndpoint& v4, const std::string& peer_id) {
+  std::array<uint8_t, 16> bytes{};
+  bytes[10] = 0xff;
+  bytes[11] = 0xff;
+  for (size_t i = 0; i < 4; ++i) {
+    bytes[12 + i] = v4.addr[i];
+  }
+  return *FormatAdpMultiaddr(pp::adp::IpEndpoint::V6(bytes, v4.port), peer_id);
+}
+
+TEST(AmpRuntimeDriveTest, ABurstAtAnAddressProvedForThePeerCarriesItsAnswer) {
+  ASSERT_GE(sodium_init(), 0);
+  auto created = amp_test::AmpTestHarness::Create();
+  ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
+  auto harness = std::move(*created);
+  ASSERT_TRUE(static_cast<bool>(harness->runtime_a->RegisterEndpoint(harness->peer_id_b, harness->ma_b)));
+
+  const auto out = BurstAtRefusingB(*harness, {harness->ma_b});
+  ASSERT_TRUE(out.done.has_value());
+  EXPECT_FALSE(out.done->ok);
+  ASSERT_TRUE(out.failed.has_value());
+  EXPECT_EQ(out.failed->proved_addresses_tried, std::vector<std::string>{harness->ma_b});
+  ASSERT_TRUE(out.failed->proved_answer.has_value());
+  EXPECT_EQ(out.failed->proved_answer->address, harness->ma_b);
+  EXPECT_EQ(out.failed->proved_answer->kind, DialAnswerKind::Close);
+  EXPECT_EQ(out.failed->proved_answer->peer_close_reason, adp::CloseReason::TableFull);
+}
+
+TEST(AmpRuntimeDriveTest, ABurstAtAnAddressNotProvedForThePeerCarriesNoAnswer) {
+  ASSERT_GE(sodium_init(), 0);
+  for (const bool known_unproven : {false, true}) {
+    auto created = amp_test::AmpTestHarness::Create();
+    ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
+    auto harness = std::move(*created);
+    if (known_unproven) { // the peer's key holds the address, unproven
+      ASSERT_TRUE(static_cast<bool>(
+          harness->runtime_a->RegisterEndpoint(harness->peer_id_b, harness->ma_b, AddressProof::Unproven)));
+    }
+
+    const auto out = BurstAtRefusingB(*harness, {harness->ma_b});
+    ASSERT_TRUE(out.done.has_value());
+    EXPECT_FALSE(out.done->ok);
+    ASSERT_TRUE(out.failed.has_value()) << "known_unproven=" << known_unproven;
+    EXPECT_TRUE(out.failed->proved_addresses_tried.empty());
+    EXPECT_FALSE(out.failed->proved_answer.has_value()) << "known_unproven=" << known_unproven;
+  }
+}
+
+TEST(AmpRuntimeDriveTest, ABurstAddressProvedForThePeerInAnotherFormCounts) {
+  ASSERT_GE(sodium_init(), 0);
+  auto created = amp_test::AmpTestHarness::Create();
+  ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
+  auto harness = std::move(*created);
+  // Proved under the peer's key as ::ffff:a.b.c.d; the burst names it as a.b.c.d.
+  const std::string mapped = MappedForm(harness->addr_b, harness->peer_id_b);
+  ASSERT_NE(mapped, harness->ma_b);
+  ASSERT_TRUE(static_cast<bool>(harness->runtime_a->RegisterEndpoint(harness->peer_id_b, mapped)));
+
+  const auto out = BurstAtRefusingB(*harness, {harness->ma_b});
+  ASSERT_TRUE(out.failed.has_value());
+  EXPECT_EQ(out.failed->proved_addresses_tried, std::vector<std::string>{harness->ma_b});
+  ASSERT_TRUE(out.failed->proved_answer.has_value());
+  EXPECT_EQ(out.failed->proved_answer->address, harness->ma_b);
+}
+
+TEST(DialBookTest, AnAddressIsProvedInWhicheverFormItIsWritten) {
+  DialBook book{PeerLinkConfig{}};
+  const auto v4 = adp::IpEndpoint::V4(198, 51, 100, 7, 4001);
+  const std::string plain = *FormatAdpMultiaddr(v4, "QmBob");
+  const std::string mapped = MappedForm(v4, "QmBob");
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("QmBob", mapped)));
+  EXPECT_TRUE(book.IsProvedAddress("QmBob", plain));
+  EXPECT_TRUE(book.IsProvedAddress("QmBob", mapped));
+  EXPECT_FALSE(book.IsProved("QmBob", plain)) << "IsProved compares as written";
+  // Another peer id, port or address is not the same address; nor is anything under another key.
+  EXPECT_FALSE(book.IsProvedAddress("QmBob", *FormatAdpMultiaddr(v4, "QmCarol")));
+  EXPECT_FALSE(book.IsProvedAddress("QmBob", *FormatAdpMultiaddr(adp::IpEndpoint::V4(198, 51, 100, 7, 4002), "QmBob")));
+  EXPECT_FALSE(book.IsProvedAddress("QmBob", *FormatAdpMultiaddr(adp::IpEndpoint::V4(198, 51, 100, 8, 4001), "QmBob")));
+  EXPECT_FALSE(book.IsProvedAddress("QmCarol", plain));
+  // A hostname: the same name in any letter case, family and port.
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("QmDan", "/dns4/node.example.org/udp/4001/adp/2/p2p/QmDan")));
+  EXPECT_TRUE(book.IsProvedAddress("QmDan", "/dns4/Node.Example.ORG/udp/4001/adp/2/p2p/QmDan"));
+  EXPECT_FALSE(book.IsProvedAddress("QmDan", "/dns6/node.example.org/udp/4001/adp/2/p2p/QmDan"));
+  EXPECT_FALSE(book.IsProvedAddress("QmDan", "/dns4/node.example.org/udp/4002/adp/2/p2p/QmDan"));
+  // Unproven registrations prove nothing, in any form.
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("QmEve", plain, AddressProof::Unproven)));
+  EXPECT_FALSE(book.IsProvedAddress("QmEve", mapped));
+}
+
 TEST(AmpRuntimeDriveTest, IsConnectedToPeerIdIgnoresCarrierOnly) {
   ASSERT_GE(sodium_init(), 0);
   auto created = amp_test::AmpTestHarness::Create();
