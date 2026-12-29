@@ -245,7 +245,7 @@ handshake packet (`PlainReliable` or `PlainBestEffort`, HMAC'd with the pre-sess
 Keepalive naming an association the endpoint does not know is dropped, with no reply, and counted in
 `EndpointStats::rx_rejected`. A sealed packet for an unknown association is dropped too.
 
-**v9.24: a dial whose link is dropped ends with it.** A link dropped while its dial is under way (`RequestDropLink`,
+**v9.27: a dial whose link is dropped ends with it.** A link dropped while its dial is under way (`RequestDropLink`,
 a link displaced by another for its key, shutdown) ends that dial at once: its waiters hear the failure, which names
 the drop (`LinkErr::Generic`, "the dial's link was dropped (requested)"), and the dial no longer counts toward
 `max_concurrent_dials`. No backoff is armed, no `DialFailed` is reported, and the dial's other addresses are not tried.
