@@ -1996,12 +1996,26 @@ TEST(PeerLinkTest, SnapshotReportsPathKindRemoteAndRxAge) {
   EXPECT_EQ(*direct.remote, fixture->addr_b);
   EXPECT_GE(direct.last_rx_age_ms, 300);
 
-  EXPECT_TRUE(direct.carrier_peer_id.empty());
+  EXPECT_FALSE(direct.carrier_remote.has_value());
 
   const auto carrier = fixture->mgr_a->GetSnapshotByDialKey(nested->nested_key);
   EXPECT_EQ(carrier.path_kind, LinkPathKind::Carrier);
   EXPECT_FALSE(carrier.remote.has_value());
-  EXPECT_EQ(carrier.carrier_peer_id, "QmBob") << "the link its carrier channel is on";
+  ASSERT_TRUE(carrier.carrier_remote.has_value()) << "the far side of the link its carrier channel is on";
+  EXPECT_EQ(*carrier.carrier_remote, fixture->addr_b);
+
+  // The side that accepted the nested link: the far side of the link the carrier came in on.
+  bool seen_inbound = false;
+  for (const LinkSnapshotEx& link : fixture->mgr_b->LinksOfPeer("QmAlice")) {
+    if (link.path_kind != LinkPathKind::Carrier) {
+      EXPECT_FALSE(link.carrier_remote.has_value());
+      continue;
+    }
+    seen_inbound = true;
+    ASSERT_TRUE(link.carrier_remote.has_value());
+    EXPECT_EQ(*link.carrier_remote, fixture->addr_a);
+  }
+  EXPECT_TRUE(seen_inbound);
 }
 
 // The OS reports no route to the peer — drop the link at

@@ -61,10 +61,11 @@ struct LinkSnapshotEx {
   /** Current ADP remote endpoint (follows path migration); empty for carrier links / no link. */
   std::optional<adp::IpEndpoint> remote;
   /**
-   * A carrier link's (path_kind Carrier): the PeerId of the link that carries it, the relay between (v9.18). Empty
-   * for other links, and once that link is gone.
+   * A carrier link's (path_kind Carrier): the remote endpoint of the direct link it rides on, followed down through
+   * carriers that ride carrier links (v9.18). What a host can key a carried peer's network by: the far side of a link
+   * it holds, which a PeerId the peer chose cannot change. Empty for other links, and once a link it rode is gone.
    */
-  std::string carrier_peer_id;
+  std::optional<adp::IpEndpoint> carrier_remote;
   /** Milliseconds since the last authenticated RX on the association; -1 when unknown. */
   int64_t last_rx_age_ms = -1;
   /**

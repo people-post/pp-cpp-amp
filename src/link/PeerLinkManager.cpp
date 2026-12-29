@@ -2225,8 +2225,18 @@ void PeerLinkManager::EstablishNestedOverCarrier(const std::string& peer_key, st
     return;
   }
 
+  // The link the carrier channel is on: found once here, so a snapshot follows it without a search.
+  LinkHandle carried_on{};
+  if (const ChannelMux* mux = ChannelSessionAccess::Mux(std::as_const(*carrier))) {
+    table_.ForEach([&](const PeerLink& under) {
+      if (under.Mux() == mux) {
+        carried_on = under.Handle();
+      }
+    });
+  }
   auto link =
       std::make_unique<PeerLink>(peer_key, peer_key, initiator, std::move(carrier), local_identity_, MakeHostPorts());
+  link->SetCarriedOn(carried_on);
   AssignLinkIdentity(*link);
   PeerLink* raw = link.get();
   const LinkHandle handle = raw->Handle();
@@ -2793,14 +2803,14 @@ LinkSnapshotEx PeerLinkManager::SnapshotOf(const PeerLink* link, const DialKey& 
       out.last_rx_age_ms = endpoint_.GetClock().NowMs() - conn->LastAuthRxMs();
     }
   }
-  // A carrier link: the link whose mux its carrier channel is on is the relay's.
-  if (const ChannelSession* carrier = link->IsCarrierBacked() ? link->Carrier() : nullptr) {
-    if (const ChannelMux* mux = ChannelSessionAccess::Mux(*carrier)) {
-      table_.ForEach([&](const PeerLink& other) {
-        if (out.carrier_peer_id.empty() && &other != link && other.Mux() == mux) {
-          out.carrier_peer_id = other.RemotePeerId();
-        }
-      });
+  // A carrier link: down the links it rides on to a direct one, whose far side is the network it came from.
+  const PeerLink* under = link;
+  for (int depth = 0; under && under->IsCarrierBacked() && depth < kMaxCarrierDepth; ++depth) {
+    under = table_.FindLive(under->CarriedOn());
+  }
+  if (link->IsCarrierBacked() && under && !under->IsCarrierBacked()) {
+    if (const auto* conn = under->ConnectionOrNull()) {
+      out.carrier_remote = conn->PeerEndpoint();
     }
   }
   return out;
