@@ -116,6 +116,10 @@ public:
   const ChannelMux* Mux() const { return mux_.get(); }
   Session* GetSession() { return session_.get(); }
   ChannelSession* Carrier() { return carrier_.get(); }
+  const ChannelSession* Carrier() const { return carrier_.get(); }
+  /** Carrier-backed: the link its carrier channel is on (set as it is built; LinkSnapshotEx::carrier_remote). */
+  LinkHandle CarriedOn() const { return carried_on_; }
+  void SetCarriedOn(LinkHandle via) { carried_on_ = via; }
 
   const CapabilityPayload* RemoteCapability() const { return remote_capability_ ? &*remote_capability_ : nullptr; }
 
@@ -430,6 +434,7 @@ private:
   std::array<TierSpaces, 2> tier_spaces_;
   std::array<uint64_t, 3> carrier_frames_sent_{};
   std::unique_ptr<ChannelMux> mux_;
+  LinkHandle carried_on_{};
   ByteVector transcript_hash_;
   CompleteCb establish_cb_;
 

@@ -473,6 +473,8 @@ private:
   void PostCompletion(std::function<void()> fn);
   void AssignLinkIdentity(PeerLink& link);
   void RefreshPresence(PeerLink& link);
+  /** Carriers riding carrier links, followed at most this deep (LinkSnapshotEx::carrier_remote). */
+  static constexpr int kMaxCarrierDepth = 4;
   LinkSnapshotEx SnapshotOf(const PeerLink* link, const DialKey& dial_key, bool has_endpoint,
                             const std::string& multiaddr) const;
 
