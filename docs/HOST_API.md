@@ -240,7 +240,7 @@ already proved under the peer's own key (its PeerId), in whichever form each is 
 and port, an IPv4-mapped address read as its IPv4 address, or the same hostname in any letter case, family and port.
 Any other burst address is unproven. A burst that completes proves its address under its burst key only.
 
-**v9.24: an association starts only from a handshake packet.** An endpoint takes a new association only from a plain
+**v9.26: an association starts only from a handshake packet.** An endpoint takes a new association only from a plain
 handshake packet (`PlainReliable` or `PlainBestEffort`, HMAC'd with the pre-session key). An Ack, a Close or a
 Keepalive naming an association the endpoint does not know is dropped, with no reply, and counted in
 `EndpointStats::rx_rejected`. A sealed packet for an unknown association is dropped too.
