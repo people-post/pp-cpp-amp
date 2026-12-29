@@ -292,6 +292,28 @@ jobs:
       - name: Run them
         run: ctest --test-dir build-fuzz -L fuzz --output-on-failure --no-tests=error
 
+  # GCC 12, as Debian 12 has it: the oldest compiler Amp is built with. Its standard library differs from the newer
+  # ones the other jobs use, so this job catches code that builds there and not here.
+  # Informational for now: not among the jobs `required` waits for, so a red run here does not gate a merge.
+  gcc12:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    container: debian:12
+    steps:
+      - name: Install the toolchain
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends g++ cmake ninja-build git ca-certificates python3
+          g++ --version
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=Release -DPP_AMP_BUILD_TESTS=ON
+      - name: Build
+        run: cmake --build build -j 4
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --no-tests=error -j 4
+
   # Another project adds this repository the documented way (docs/BUILD.md; pp-specs cpp-source-layout CS019).
   consumer:
     needs: changes
