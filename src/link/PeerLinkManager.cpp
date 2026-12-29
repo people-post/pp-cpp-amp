@@ -1333,14 +1333,16 @@ std::optional<LinkFailure> PeerLinkManager::DialRefusalLocked(const std::string&
     dials_refused_at_cap_.fetch_add(1, std::memory_order_relaxed);
     return LinkFailure::Of(LinkErr::TooManyConcurrentDials, "amp link: too many concurrent dials");
   }
-  if (AtLinkCapacityLocked() && !TakeYieldingLinkLocked()) {
+  if (AtLinkCapacityLocked() && !TakeYieldingLinkLocked(YieldingTake::Any)) {
     dials_refused_table_full_.fetch_add(1, std::memory_order_relaxed);
     return LinkFailure::Of(LinkErr::MaxLinksReached, "amp link: max links reached");
   }
   return std::nullopt;
 }
 
-bool PeerLinkManager::TakeYieldingLinkLocked() {
+bool PeerLinkManager::TakeYieldingLinkLocked(const YieldingTake which) {
+  const bool idle_only = which == YieldingTake::IdleOnly;
+  const int64_t now = idle_only ? endpoint_.GetClock().NowMs() : 0;
   PeerLink* idle = nullptr;
   int64_t idle_rx = 0;
   PeerLink* dialing = nullptr;
@@ -1352,7 +1354,9 @@ bool PeerLinkManager::TakeYieldingLinkLocked() {
       return;
     }
     if (link.Phase() == PeerLinkPhase::Handshaking || link.Phase() == PeerLinkPhase::Dialing) {
-      dialing = dialing ? dialing : &link;
+      if (!idle_only) {
+        dialing = dialing ? dialing : &link;
+      }
       return;
     }
     if (link.Phase() != PeerLinkPhase::Connected) {
@@ -1360,12 +1364,15 @@ bool PeerLinkManager::TakeYieldingLinkLocked() {
     }
     const ChannelMux* mux = link.Mux();
     const int64_t rx = conn->LastAuthRxMs();
+    if (idle_only && now - rx < kMinIdleForEvictionMs) {
+      return; // as an idle inbound link: a newcomer takes only what has been silent a while
+    }
     if (!mux || !mux->HasOpenChannelsBesidesCapability()) {
       if (!idle || rx < idle_rx) {
         idle = &link;
         idle_rx = rx;
       }
-    } else if (mux->CarriesOnlyYieldingWork() && (!busy || rx < busy_rx)) {
+    } else if (!idle_only && mux->CarriesOnlyYieldingWork() && (!busy || rx < busy_rx)) {
       busy = &link;
       busy_rx = rx;
     }
@@ -1583,9 +1590,10 @@ void PeerLinkManager::OnInboundConnection(std::shared_ptr<adp::Connection> conne
     connection->Close(adp::CloseReason::Admission); // before the handshake: no signature made or checked for it
     return;
   }
-  // A full table first makes room by evicting its longest-idle inbound link; failing that, the
-  // newcomer is refused at once (a Close its dialer takes as a refusal), like a TCP reset.
-  if (AtLinkCapacityLocked() && !EvictIdleInboundLocked()) {
+  // A full table first makes room by taking an idle yielding link (nothing uses it), then by evicting its longest-idle
+  // inbound link; failing both, the newcomer is refused at once (a Close its dialer takes as a refusal), like a TCP
+  // reset.
+  if (AtLinkCapacityLocked() && !TakeYieldingLinkLocked(YieldingTake::IdleOnly) && !EvictIdleInboundLocked()) {
     inbound_refused_table_full_.fetch_add(1, std::memory_order_relaxed);
     connection->Close(adp::CloseReason::TableFull);
     return;
@@ -2363,7 +2371,7 @@ void PeerLinkManager::EstablishNestedOverCarrier(const std::string& peer_key, st
 
   // The host's own nested dial (the initiator) takes a yielding link at a full table, as its ADP dials do; the far
   // side's, like any inbound association, does not.
-  if (AtLinkCapacityLocked() && !(initiator && TakeYieldingLinkLocked())) {
+  if (AtLinkCapacityLocked() && !(initiator && TakeYieldingLinkLocked(YieldingTake::Any))) {
     if (initiator) {
       dials_refused_table_full_.fetch_add(1, std::memory_order_relaxed);
     }

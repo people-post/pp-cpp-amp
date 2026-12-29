@@ -400,5 +400,70 @@ TEST(YieldingWorkTest, AnInboundAssociationRefusedAtAFullTableIsCounted) {
   EXPECT_GE(net->host.links->CapStats().inbound_refused_table_full, 1u) << "each hello refused counts";
 }
 
+// Whoever dials in is the host's own too: an inbound association at a full table takes an idle yielding link (silent
+// kMinIdleForEvictionMs), never a yielding dial in flight or a link with yielding work open.
+TEST(YieldingWorkTest, AnInboundAssociationAtAFullTableTakesOnlyAnIdleYieldingLink) {
+  ASSERT_GE(sodium_init(), 0);
+  auto net = Net::Make(10, [](PeerLinkConfig& c) { c.max_links = 8; });
+  std::vector<LinkEvent> dropped;
+  net->host.links->AddLinkEventListener([&](const LinkEvent& e) {
+    if (e.kind == LinkEvent::Kind::Dropped) {
+      dropped.push_back(e);
+    }
+  });
+  const std::string idle = net->Server(0);
+  const std::string working = net->Server(1);
+  ASSERT_EQ(Connect(*net, idle, LinkWork::Yielding), LinkErr::Ok);
+  ASSERT_EQ(Connect(*net, working, LinkWork::Yielding), LinkErr::Ok);
+  ChannelPolicy yielding_policy = ControlJsonChannelPolicy(std::chrono::seconds(60));
+  yielding_policy.yielding = true;
+  std::optional<ChannelRoe> opened;
+  net->host.links->OpenChannel(working, kProtocol, yielding_policy, [&](ChannelRoe c) { opened = c; });
+  net->PumpUntil([&] { return opened.has_value(); });
+  ASSERT_TRUE(opened && *opened);
+  const Dial in_flight = Ensure(*net, net->Nowhere(0), LinkWork::Yielding);
+  net->PumpAll();
+  ASSERT_FALSE(in_flight.code().has_value());
+  for (size_t i = 2; i < 7; ++i) {
+    ASSERT_EQ(Connect(*net, net->Server(i), LinkWork::Own), LinkErr::Ok) << i;
+  }
+  ASSERT_EQ(net->host.links->CountLinks(), 8u);
+
+  auto host_addr = FormatAdpMultiaddr(net->host.addr, net->host.peer_id);
+  ASSERT_TRUE(static_cast<bool>(host_addr));
+  const auto dial_in = [&](const size_t i) {
+    EXPECT_TRUE(static_cast<bool>(net->servers[i].links->RegisterEndpoint("host", *host_addr)));
+    std::optional<bool> in;
+    net->servers[i].links->EnsureAssociation("host", [&](LinkRoe r) { in = static_cast<bool>(r); });
+    net->PumpUntil([&] { return in.has_value(); });
+    return in;
+  };
+
+  EXPECT_EQ(dial_in(9), std::optional<bool>(false)) << "a link heard from just now is not idle";
+  EXPECT_TRUE(Connected(*net, idle));
+  for (int step = 0; step < 15; ++step) {
+    net->clock->Advance(100);
+    net->PumpAll();
+  }
+  EXPECT_EQ(dial_in(7), std::optional<bool>(true)) << "the idle yielding link made room";
+  EXPECT_FALSE(Connected(*net, idle));
+  EXPECT_EQ(dial_in(8), std::optional<bool>(false)) << "nothing idle left to take";
+  EXPECT_TRUE(Connected(*net, working)) << "a link with yielding work open stays";
+  EXPECT_NE(in_flight.code(), std::optional<LinkErr>(LinkErr::Yielded)) << "a dial in flight stays";
+  for (size_t i = 2; i < 7; ++i) {
+    EXPECT_TRUE(Connected(*net, "s" + std::to_string(i))) << i;
+  }
+
+  const PeerLinkCapStats stats = net->host.links->CapStats();
+  EXPECT_EQ(stats.yielding_links_taken, 1u);
+  EXPECT_GE(stats.inbound_refused_table_full, 2u);
+  net->PumpAll();
+  size_t yielded = 0;
+  for (const LinkEvent& e : dropped) {
+    yielded += e.reason == LinkDropReason::Yielded ? 1 : 0;
+  }
+  EXPECT_EQ(yielded, 1u);
+}
+
 } // namespace
 } // namespace pp::amp

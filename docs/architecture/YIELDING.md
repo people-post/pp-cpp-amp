@@ -58,8 +58,13 @@ holds, in this order:
 
 The link taken is closed at once (its peer is told `TableFull`), so it holds no slot, and it is dropped with
 `LinkDropReason::Yielded` (a dial in flight: `DialAborted`). With none to take, the host's own dial fails
-`MaxLinksReached` as before. An inbound association at a full table does not take yielding links: it evicts the inbound
-link idle longest, or is refused, as before.
+`MaxLinksReached` as before.
+
+An inbound association at a full table is the host's own too: whoever dials in is a peer the host answers. It takes
+rule 1 only: an idle yielding link (no open channel but the capability channel), silent at least
+`kMinIdleForEvictionMs` (1 s), as for an idle inbound link. Never a dial in flight, never one with a channel open.
+With none, it evicts the inbound link idle longest, or is refused, as before. So a flood of newcomers clears only links
+nothing is using, and leftover links from finished yielding work do not push a real peer's idle link out first.
 
 ## Counts
 

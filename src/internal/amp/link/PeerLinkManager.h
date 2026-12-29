@@ -477,12 +477,18 @@ private:
    * headroom (Yielded). The host's own: the dial cap, or a full table with no yielding link to take.
    */
   std::optional<LinkFailure> DialRefusalLocked(const std::string& peer_key);
+  /** Which yielding links a full table may take (TakeYieldingLinkLocked). */
+  enum class YieldingTake {
+    Any,      ///< the host's own dial: idle, else a dial in flight, else one carrying only yielding work
+    IdleOnly, ///< an inbound newcomer: idle only (no channel besides capability, silent kMinIdleForEvictionMs)
+  };
   /**
-   * The table is full and the host's own dial needs a slot: close a link only yielding work holds, to make room now.
-   * An idle yielding link first (the one heard from longest ago), else a yielding dial in flight (its waiters fail
-   * Yielded), else a yielding link whose open channels are all yielding work (they end with it). False when none is.
+   * The table is full and the host's own work needs a slot: close a link only yielding work holds, to make room now.
+   * An idle yielding link first (the one heard from longest ago), else (Any only) a yielding dial in flight (its
+   * waiters fail Yielded), else (Any only) a yielding link whose open channels are all yielding work (they end with
+   * it). False when none is.
    */
-  bool TakeYieldingLinkLocked();
+  bool TakeYieldingLinkLocked(YieldingTake which);
   /** The host's own work wants `peer_key`'s link or dial: it is the host's from now on (LinkWork). */
   void ClaimLocked(const std::string& peer_key, PeerLink* link);
   void DropLink(const std::string& peer_key, LinkDropReason reason);

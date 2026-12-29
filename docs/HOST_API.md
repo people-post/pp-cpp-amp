@@ -113,7 +113,8 @@ call probe, and their tests; each moves when it takes v8.
 
   What each turned away: `AmpRuntime::BudgetStats()` (`PeerLinkBudgetStats`), any thread; the datagram counts are in
   `DatagramStats()` too. What the link caps (`max_concurrent_dials`, `max_links`) turned away, and what yielding work
-  gave up to the host's own: `AmpRuntime::CapStats()` (`PeerLinkCapStats`, v9.19; docs/architecture/YIELDING.md). `ValidatePeerLinkConfig` refuses a budget that is on with no window to count in.
+  gave up to the host's own: `AmpRuntime::CapStats()` (`PeerLinkCapStats`, v9.19; docs/architecture/YIELDING.md).
+  `ValidatePeerLinkConfig` refuses a budget that is on with no window to count in.
 - **The thread rule as a type** (later, after v8): the lock-taking calls take a token only the driver thread can mint.
 
 ## Step 3e: what a host still reached past the surface for (v7.2.0)
