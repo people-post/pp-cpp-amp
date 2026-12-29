@@ -15,6 +15,10 @@ cannot show. Run nightly on `main` (`.github/workflows/lab-nightly.yml`); soft-r
   `run.sh` (one privileged container), `nightly_issues.py` (an issue per failing scenario, closed when it passes
   again).
 - **`lab.py`**: Amp's scenarios. `tools/lab/run.sh <pp-amp-lab-node> [--repeat N] [scenario …]`.
+- **One lab a machine at a time.** `run.sh` takes a file lock (`/tmp/pp-lab.lock`, `LAB_LOCK` for another) before it
+  builds the image and holds it until the container is gone. A lab's namespaces going down make the machine's interface
+  listing wait, which would show in another lab's timings. A run that waits says whom for (`pp-lab.lock.who`). A host's
+  own runner takes the same lock.
 
 | Scenario | Shape | Checks |
 |---|---|---|
