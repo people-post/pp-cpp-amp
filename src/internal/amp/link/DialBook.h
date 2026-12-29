@@ -34,6 +34,11 @@ public:
     std::string hostname;
     HostFamily host_family = HostFamily::Any;
     bool resolved = true;
+    /**
+     * The key's proved addresses (AddressProof): registered as proved, or where a dial of this host's completed. Kept
+     * when the candidates are replaced (it is a fact about the address); the oldest goes past kMaxCandidatesPerKey.
+     */
+    std::vector<std::string> proved;
   };
 
   explicit DialBook(PeerLinkConfig config) : config_(std::move(config)) {}
@@ -47,9 +52,13 @@ public:
    */
   static Roe<void> CheckEndpoint(const std::string& multiaddr);
   static Roe<void> CheckEndpoints(const std::vector<std::string>& multiaddrs);
-  Roe<void> RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr);
+  Roe<void> RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr,
+                             AddressProof proof = AddressProof::Proved);
   /** Replace candidate list (best-first). Preferred = first parseable entry. */
-  Roe<void> RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs);
+  Roe<void> RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs,
+                              AddressProof proof = AddressProof::Proved);
+  /** `multiaddr` is one of `peer_key`'s proved addresses. */
+  bool IsProved(const DialKey& peer_key, const std::string& multiaddr) const;
   /** Forget `peer_key`'s endpoints and backoff (see PeerLinkManager::UnregisterEndpoint). */
   void UnregisterEndpoint(const DialKey& peer_key);
   std::optional<std::string> PreferredMultiaddr(const std::string& peer_id) const;
@@ -63,7 +72,7 @@ public:
   bool AdvanceDialCandidate(const DialKey& peer_key);
   /** Reset dial_index to 0 and sync multiaddr/endpoint (after success or full miss). */
   void ResetDialIndex(const DialKey& peer_key);
-  /** Promote the winning multiaddr to front after a successful dial. */
+  /** Promote the winning multiaddr to front after a successful dial; a dial completed there proves it. */
   void PromoteDialWinner(const DialKey& peer_key, const std::string& multiaddr);
 
   void ClearBackoff(const DialKey& peer_key) {
@@ -103,6 +112,7 @@ public:
     }
   }
 
+  /** A peer's own report of where else to reach it: merged in, unproven (AddressProof::Unproven). */
   void IngestRemoteAddrs(const std::string& peer_id, const std::vector<std::string>& addrs);
 
   /** The active candidate of `peer_key` is a hostname with no address resolved within the TTL. */
@@ -114,6 +124,8 @@ public:
   void ForgetResolution(const DialKey& peer_key);
 
 private:
+  /** Add `multiaddr` to `rec.proved` (newest last; the oldest goes past kMaxCandidatesPerKey). */
+  static void MarkProved(EndpointRecord& rec, const std::string& multiaddr);
   bool ApplyParsed(EndpointRecord& rec, const std::string& multiaddr, const DialKey& peer_key);
   void SyncActiveFromIndex(EndpointRecord& rec);
   /** Point `rec` at `parsed` (its active candidate): the address, or a hostname's cached one. */

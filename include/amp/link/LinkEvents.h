@@ -211,6 +211,22 @@ struct LinkEvent {
    * less about the peer than the host's own does (v9.21).
    */
   bool yielding = false;
+  /**
+   * DialFailed: the addresses this dial tried that this host had proved for the peer (AddressProof: registered as
+   * proved, or where a dial of this host's completed), in the order tried. Empty: it tried only addresses nobody has
+   * proved.
+   */
+  std::vector<std::string> proved_addresses_tried;
+  /**
+   * Whether this host took an authenticated packet from a peer outside its local networks (an address in none of the
+   * fixed local ranges nor in the networks set by AmpRuntime::SetAttachedNetworks, which lists both):
+   * - DialFailed: between the dial's start and its end, of the family of each address in `proved_addresses_tried`
+   *   (false when that is empty);
+   * - Dropped of a link that had connected: after this link last heard its peer, of this link's family.
+   * False otherwise, and for carried links (a carrier's link, path_kind Carrier). A time read from the host's clock
+   * that lies ahead of now counts as not heard.
+   */
+  bool heard_outside = false;
 };
 
 inline const char* LinkEventKindName(const LinkEvent::Kind kind) {

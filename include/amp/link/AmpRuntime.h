@@ -539,8 +539,24 @@ public:
   bool IsConnected(const DialKey& peer_key) const;
   bool IsConnectedToPeerId(const std::string& peer_id) const;
   bool IsReachable(const std::string& peer_id) const;
-  Roe<void> RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr);
-  Roe<void> RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs);
+  /**
+   * Where to dial `peer_key`: in front of its candidates. `proof` says what the address stands on (AddressProof): the
+   * default, `Proved`, is the host's own word; `Unproven` never takes back a proof the address has.
+   */
+  Roe<void> RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr,
+                             AddressProof proof = AddressProof::Proved);
+  /** Replace `peer_key`'s candidates, best first; `proof` as RegisterEndpoint (proofs addresses had are kept). */
+  Roe<void> RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs,
+                              AddressProof proof = AddressProof::Proved);
+  /**
+   * The networks this host is attached to: its interfaces' prefixes ("203.0.113.0/24", "2001:db8::/64"), replacing the
+   * list held. A peer reached at an address inside one is on a local network, as one in the fixed local ranges is
+   * (10/8, 172.16/12, 192.168/16, 169.254/16, 127/8, 100.64/10, ::1, fe80::/10, fc00::/7; an IPv4-mapped address by
+   * its IPv4 address): its packets never count as heard from outside (LinkEvent::heard_outside). Refused whole,
+   * keeping the list held, when an entry does not parse, has a prefix of 0 or beyond its family's bits, or there are
+   * more than 64. Empty: none, the fixed ranges alone. Any thread; keep it current as the interfaces change.
+   */
+  Roe<void> SetAttachedNetworks(const std::vector<std::string>& cidrs);
   /** Forget the key's addresses (a link it has stays). */
   void UnregisterEndpoint(const DialKey& peer_key);
   std::optional<std::string> PreferredMultiaddr(const std::string& peer_id) const;

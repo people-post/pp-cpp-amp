@@ -404,12 +404,18 @@ bool AmpRuntime::IsReachable(const std::string& peer_id) const {
   return core_->IsReachable(peer_id);
 }
 
-Roe<void> AmpRuntime::RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr) {
-  return core_->RegisterEndpoint(peer_key, multiaddr);
+Roe<void> AmpRuntime::RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr,
+                                       const AddressProof proof) {
+  return core_->RegisterEndpoint(peer_key, multiaddr, proof);
 }
 
-Roe<void> AmpRuntime::RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs) {
-  return core_->RegisterEndpoints(peer_key, multiaddrs);
+Roe<void> AmpRuntime::RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs,
+                                        const AddressProof proof) {
+  return core_->RegisterEndpoints(peer_key, multiaddrs, proof);
+}
+
+Roe<void> AmpRuntime::SetAttachedNetworks(const std::vector<std::string>& cidrs) {
+  return core_->SetAttachedNetworks(cidrs);
 }
 
 void AmpRuntime::UnregisterEndpoint(const DialKey& peer_key) {

@@ -112,9 +112,11 @@ public:
   void SetListenAddrDisclosure(ListenAddrDisclosure disclosure);
 
   std::optional<std::string> PreferredMultiaddr(const std::string& peer_id) const;
-  Roe<void> RegisterEndpoint(const std::string& peer_key, const std::string& multiaddr);
+  Roe<void> RegisterEndpoint(const std::string& peer_key, const std::string& multiaddr,
+                             AddressProof proof = AddressProof::Proved);
   /** Best-first candidate list. Preferred = first entry. */
-  Roe<void> RegisterEndpoints(const std::string& peer_key, const std::vector<std::string>& multiaddrs);
+  Roe<void> RegisterEndpoints(const std::string& peer_key, const std::vector<std::string>& multiaddrs,
+                              AddressProof proof = AddressProof::Proved);
   /**
    * Forget a dial key registered for one job (probe, punch, bridge target): its endpoints and
    * backoff. The book otherwise keeps every key ever registered. A dial in flight under the key
@@ -600,6 +602,20 @@ private:
   std::unordered_set<std::string> yielding_keys_;
   /** Of those, the keys whose attempt in flight is counted as a yielding dial (IncConcurrentDials to FinishDial). */
   std::unordered_set<std::string> yielding_counted_;
+  /**
+   * A dial's facts for its DialFailed, from its first attempt to its end (all its candidates): when it began (Amp
+   * clock), and the proved addresses it tried (DialBook::EndpointRecord::proved), each with its family when known.
+   */
+  struct DialFacts {
+    int64_t started_ms = 0;
+    std::vector<std::string> proved_tried;
+    std::vector<std::optional<adp::IpEndpoint::Family>> families;
+  };
+  std::unordered_map<std::string, DialFacts> dial_facts_;
+  /** `peer_key`'s attempt failed at its active candidate: note it in the dial's facts when it is proved. */
+  void NoteDialAttemptFailed(const std::string& peer_key);
+  /** LinkEvent::heard_outside for a dial with `facts` that ends at `now_ms`. */
+  bool HeardOutsideDuring(const DialFacts& facts, int64_t now_ms) const;
   std::atomic<uint64_t> dials_refused_at_cap_{0};
   std::atomic<uint64_t> dials_refused_table_full_{0};
   std::atomic<uint64_t> inbound_refused_table_full_{0};

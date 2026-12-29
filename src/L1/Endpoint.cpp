@@ -413,4 +413,30 @@ void Endpoint::ReplyVersionNegotiation(const IpEndpoint& from, std::span<const u
   (void)SendRaw(from, reply);
 }
 
+void Endpoint::SetAttachedNetworks(std::vector<IpPrefix> networks) {
+  auto held = std::make_shared<const std::vector<IpPrefix>>(std::move(networks));
+  std::lock_guard lock(networks_mu_);
+  networks_ = std::move(held);
+  networks_generation_.fetch_add(1, std::memory_order_acq_rel);
+}
+
+bool Endpoint::IsOutside(const IpEndpoint& address) const {
+  std::shared_ptr<const std::vector<IpPrefix>> networks;
+  {
+    std::lock_guard lock(networks_mu_);
+    networks = networks_;
+  }
+  return IsOutsideNetworks(address, *networks);
+}
+
+void Endpoint::NoteHeardOutside(const IpEndpoint::Family family, const int64_t now_ms) {
+  (family == IpEndpoint::Family::V4 ? last_outside_rx_v4_ms_ : last_outside_rx_v6_ms_)
+      .store(now_ms, std::memory_order_release);
+}
+
+int64_t Endpoint::LastHeardOutsideMs(const IpEndpoint::Family family) const {
+  return (family == IpEndpoint::Family::V4 ? last_outside_rx_v4_ms_ : last_outside_rx_v6_ms_)
+      .load(std::memory_order_acquire);
+}
+
 } // namespace pp::adp

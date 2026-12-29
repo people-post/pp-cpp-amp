@@ -190,6 +190,8 @@ public:
   PeerLinkCapStats CapStats() const;
   TrafficStats TrafficStatsSnapshot() const;
   void SetUplinkRate(uint64_t bytes_per_s);
+  /** AmpRuntime::SetAttachedNetworks. */
+  Roe<void> SetAttachedNetworks(const std::vector<std::string>& cidrs);
   void SetTrafficPolicy(const TrafficPolicy& policy);
   TrafficPolicy TrafficPolicyNow() const { return links_.PublishedTrafficPolicy(); }
   uint64_t UplinkRate() const { return links_.PublishedUplinkRate(); }
@@ -213,8 +215,10 @@ public:
   bool IsConnected(const DialKey& peer_key) const;
   bool IsConnectedToPeerId(const std::string& peer_id) const;
   bool IsReachable(const std::string& peer_id) const;
-  Roe<void> RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr);
-  Roe<void> RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs);
+  Roe<void> RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr,
+                             AddressProof proof = AddressProof::Proved);
+  Roe<void> RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs,
+                              AddressProof proof = AddressProof::Proved);
   void UnregisterEndpoint(const DialKey& peer_key);
   std::optional<std::string> PreferredMultiaddr(const std::string& peer_id) const;
 
