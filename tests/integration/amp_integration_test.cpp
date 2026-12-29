@@ -532,6 +532,64 @@ TEST_F(AmpIntegrationTest, RekeySurvivesLoss) {
   EXPECT_TRUE(h.mgr_a().IsConnected("b"));
 }
 
+/**
+ * A peer whose answers leave from another address than the one dialed (a multi-homed host, a hairpinning router): the
+ * dial still completes, sending to the dialed address until the association is authenticated, and the first fresh
+ * authenticated packet from the answering address moves the path there (PathChanged).
+ */
+TEST_F(AmpIntegrationTest, AnswersFromAnotherAddressCompleteTheDialThenMoveThePath) {
+  auto created = MakeAmpIntegrationHarness();
+  ASSERT_TRUE(static_cast<bool>(created));
+  auto& h = **created;
+  // B also listens at `dialed`: what arrives there reaches B's socket with its sender kept; B answers from addr_b.
+  const pp::adp::IpEndpoint dialed = pp::adp::IpEndpoint::V4(10, 0, 0, 22, 2200);
+  pp::adp::MemoryDatagramIo front(h.hub, dialed);
+  size_t to_dialed = 0;
+  const auto pump = [&] {
+    h.PumpBoth();
+    for (auto got = front.RecvFrom(); got && got->has_value(); got = front.RecvFrom()) {
+      ++to_dialed;
+      ASSERT_TRUE(static_cast<bool>(h.hub->Deliver((*got)->first, h.addr_b, std::move((*got)->second))));
+    }
+  };
+  h.ep_b->SetAcceptEnabled(true);
+  ASSERT_TRUE(static_cast<bool>(h.mgr_a().RegisterEndpoint("b", *pp::amp::FormatAdpMultiaddr(dialed, h.peer_id_b))));
+  ASSERT_TRUE(static_cast<bool>(h.mgr_b().RegisterEndpoint("a", h.ma_a)));
+  std::vector<pp::amp::LinkEvent> path_events;
+  h.mgr_a().AddLinkEventListener([&](const pp::amp::LinkEvent& event) {
+    if (event.kind == pp::amp::LinkEvent::Kind::PathChanged) {
+      path_events.push_back(event);
+    }
+  });
+
+  bool done = false;
+  bool ok = false;
+  h.mgr_a().EnsureAssociation("b", [&](pp::amp::LinkRoe result) {
+    ok = result.isOk();
+    done = true;
+  });
+  for (int i = 0; i < 500 && !(done && h.mgr_a().IsConnected("b")); ++i) {
+    pump();
+  }
+  ASSERT_TRUE(ok) << "the handshake completes with every answer from another address";
+  ASSERT_TRUE(h.mgr_a().IsConnected("b"));
+  auto* link = h.mgr_a().FindLink("b");
+  ASSERT_NE(link, nullptr);
+  auto* conn = link->ConnectionOrNull();
+  ASSERT_NE(conn, nullptr);
+  EXPECT_GE(to_dialed, 2u) << "the handshake's packets went to the dialed address";
+
+  for (int i = 0; i < 200 && conn->PeerEndpoint() != h.addr_b; ++i) {
+    pump();
+  }
+  EXPECT_EQ(conn->PeerEndpoint(), h.addr_b) << "authenticated: the answering address is the path";
+  ASSERT_EQ(path_events.size(), 1u);
+  ASSERT_TRUE(path_events[0].previous_remote.has_value());
+  ASSERT_TRUE(path_events[0].remote.has_value());
+  EXPECT_EQ(*path_events[0].previous_remote, dialed);
+  EXPECT_EQ(*path_events[0].remote, h.addr_b);
+}
+
 /** N15: After path migrate, Reliable data survives loss on the primary path. */
 TEST_F(AmpIntegrationTest, PathMigrateSurvivesLoss) {
   auto created = MakeAmpIntegrationHarness();
