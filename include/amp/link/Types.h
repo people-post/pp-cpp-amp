@@ -173,7 +173,8 @@ enum class LinkWork : uint8_t { Own, Yielding };
  * What a registered address stands on (RegisterEndpoint). `Proved`, the default: the host's user vouches for it (its
  * own configuration, an address it knows). `Unproven`: an address nobody has proved for the peer, such as one another
  * peer named. An address is proved once a dial of this host's to it completes; an `Unproven` registration never takes
- * that back. A failed dial says which proved addresses it tried (LinkEvent::proved_addresses_tried).
+ * that back. A failed dial says which proved addresses it tried (LinkEvent::proved_addresses_tried) and what the last
+ * one that answered said (LinkEvent::proved_answer).
  */
 enum class AddressProof : uint8_t { Proved, Unproven };
 

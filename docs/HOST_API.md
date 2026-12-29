@@ -213,6 +213,16 @@ refused), so a neighbour on the host's own subnet or IPv6 prefix never counts. A
 association's binder key is upgraded. Not set for carried links. Additive: every existing call builds and behaves as
 before.
 
+**v9.23: what a proved address answered.** `LinkEvent::proved_answer`, for `DialFailed`: the last attempt of the dial
+that went to an address proved for the peer as it started and ended on the peer's word, with what it said
+(`DialAnswer`: the address; its `DialAnswerKind`; that attempt's failure; a Close's reason, or the reason byte as sent
+when this release does not know it; the versions the peer named). The peer's word is a packet from the address the
+attempt went to, on that attempt's own association (every packet the association took came from there): a Close, a
+reply naming versions we do not speak, a handshake message from the peer that failed, or a handshake completed as
+another identity. The last is authenticated; the other three are not (before the session's keys). A failure on this
+side, a timeout and a send with no route are not the peer's word. A later attempt that ended otherwise leaves it as it
+was. `adp::IsKnownCloseReason` says whether a Close reason is one this release knows. Additive.
+
 The order: these docs (#69); the verbs above (#70); the driver (`AmpDriver`, #71, with the host's pump thread as the
 internal `DriverThread` and its tests); the port (`ProtocolPort`); then v7.2.0. Each is additive.
 

@@ -4706,5 +4706,400 @@ TEST(DroppedFactsTest, ALostLinkSaysWhetherAnyoneOutsideWasHeardSinceItLastHeard
   }
 }
 
+// LinkEvent::proved_answer: what a proved address answered, on its attempt's own association.
+namespace {
+
+struct AnswerDial {
+  std::optional<LinkRoe> result;
+  std::optional<LinkEvent> failed;
+};
+
+/**
+ * A's dial of `key` at `registered`, each registered in turn with its proof (the last registered is tried first),
+ * pumped until it ends. `fixture`'s attempt budget is short, so a silent address that is not the last gives way soon.
+ */
+AnswerDial DialAt(PeerLinkFixture& fixture, const std::string& key,
+                  const std::vector<std::pair<std::string, AddressProof>>& registered) {
+  fixture.mgr_a->Book().Config().dial_attempt_timeout = std::chrono::milliseconds(200);
+  fixture.mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(3000);
+  AnswerDial out;
+  fixture.mgr_a->AddLinkEventListener([&out](const LinkEvent& event) {
+    if (event.kind == LinkEvent::Kind::DialFailed) {
+      out.failed = event;
+    }
+  });
+  for (const auto& [address, proof] : registered) {
+    EXPECT_TRUE(static_cast<bool>(fixture.mgr_a->RegisterEndpoint(key, address, proof)));
+  }
+  fixture.mgr_a->EnsureAssociation(key, [&out](LinkRoe r) { out.result = std::move(r); });
+  fixture.PumpTimed([&] { return out.result.has_value(); }, 9000);
+  fixture.PumpTimed([] { return false; }, 50); // the event follows the waiters
+  return out;
+}
+
+std::string BobAt(const PeerLinkFixture& fixture) {
+  return *FormatAdpMultiaddr(fixture.addr_b, "QmBob");
+}
+
+std::string SilentAt(const uint8_t host) {
+  return *FormatAdpMultiaddr(adp::IpEndpoint::V4(203, 0, 113, host, 900 + host), "QmBob");
+}
+
+/** A's manager again, with `identity`: the same configuration, bob still known as QmBob. */
+void ReplaceAlice(PeerLinkFixture& fixture, MshIdentity identity) {
+  fixture.pump_a.reset();
+  fixture.mgr_a.reset();
+  PeerLinkConfig config;
+  config.peer_id_from_identity = [bob_pub = fixture.bob.ml_dsa_public_key](const ByteVector& pk) -> std::string {
+    return pk == bob_pub ? "QmBob" : IdentityPublicKeyFingerprint(pk);
+  };
+  fixture.mgr_a = std::make_unique<PeerLinkManager>(*fixture.ep_a, std::move(identity), "QmAlice", config);
+  fixture.pump_a = std::make_unique<EndpointPump>(*fixture.ep_a, *fixture.mgr_a);
+}
+
+/** Bob's Close payload replaced by `payload` (bob refuses every dialer: his table holds none). */
+Roe<PeerLinkFixture> BobClosesWith(std::vector<uint8_t> payload, std::shared_ptr<RewriteHandshakeIo>& io) {
+  return PeerLinkFixture::Create(
+      false, {}, [](PeerLinkConfig& c) { c.max_links = 0; },
+      [&io, payload = std::move(payload)](std::shared_ptr<adp::DatagramIo> inner) {
+        io = std::make_shared<RewriteHandshakeIo>(std::move(inner), [payload](adp::WirePacket& packet) {
+          if (packet.type != adp::PacketType::Close) {
+            return false;
+          }
+          packet.payload = payload;
+          return true;
+        });
+        return io;
+      });
+}
+
+} // namespace
+
+TEST(ProvedAnswerTest, ACloseFromAProvedAddressIsItsAnswerWhateverItsReasonByte) {
+  ASSERT_GE(sodium_init(), 0);
+  const struct {
+    std::vector<uint8_t> payload;
+    adp::CloseReason reason;
+    std::optional<uint8_t> unknown;
+    LinkDropReason dropped;
+  } cases[] = {
+      {{}, adp::CloseReason::Unspecified, std::nullopt, LinkDropReason::TransportFailed},
+      {{0}, adp::CloseReason::Unspecified, std::nullopt, LinkDropReason::TransportFailed},
+      {{1}, adp::CloseReason::TableFull, std::nullopt, LinkDropReason::TransportFailed},
+      {{2}, adp::CloseReason::Admission, std::nullopt, LinkDropReason::TransportFailed},
+      {{3}, adp::CloseReason::HandshakeFailed, std::nullopt, LinkDropReason::HandshakeFailed},
+      {{5}, adp::CloseReason::Shutdown, std::nullopt, LinkDropReason::TransportFailed},
+      {{6}, adp::CloseReason::Unspecified, 6, LinkDropReason::TransportFailed},
+      {{255, 1, 2}, adp::CloseReason::Unspecified, 255, LinkDropReason::TransportFailed},
+  };
+  for (const auto& c : cases) {
+    std::shared_ptr<RewriteHandshakeIo> io;
+    auto fixture = BobClosesWith(c.payload, io);
+    ASSERT_TRUE(static_cast<bool>(fixture));
+    const auto out = DialAt(*fixture, "bob", {{BobAt(*fixture), AddressProof::Proved}});
+    ASSERT_GE(io->rewritten, 1u);
+    ASSERT_TRUE(out.failed.has_value());
+    ASSERT_TRUE(out.failed->proved_answer.has_value()) << "payload size " << c.payload.size();
+    const DialAnswer& answer = *out.failed->proved_answer;
+    EXPECT_EQ(answer.address, BobAt(*fixture));
+    EXPECT_EQ(answer.kind, DialAnswerKind::Close);
+    EXPECT_EQ(answer.peer_close_reason, c.reason);
+    EXPECT_EQ(answer.unknown_close_reason, c.unknown);
+    EXPECT_EQ(answer.reason, c.dropped);
+    EXPECT_EQ(out.failed->reason, c.dropped);
+    EXPECT_FALSE(answer.version_mismatch.has_value());
+  }
+}
+
+TEST(ProvedAnswerTest, ACloseNamingMshVersionsCarriesThemFromNoneToTheLargest) {
+  ASSERT_GE(sodium_init(), 0);
+  const std::vector<std::vector<uint8_t>> named = {{}, {0}, {255}, {0, 255}};
+  for (const auto& versions : named) {
+    std::vector<uint8_t> payload{static_cast<uint8_t>(adp::CloseReason::UnsupportedMshVersion),
+                                 static_cast<uint8_t>(versions.size())};
+    payload.insert(payload.end(), versions.begin(), versions.end());
+    std::shared_ptr<RewriteHandshakeIo> io;
+    auto fixture = BobClosesWith(payload, io);
+    ASSERT_TRUE(static_cast<bool>(fixture));
+    const auto out = DialAt(*fixture, "bob", {{BobAt(*fixture), AddressProof::Proved}});
+    ASSERT_TRUE(out.failed.has_value());
+    ASSERT_TRUE(out.failed->proved_answer.has_value());
+    const DialAnswer& answer = *out.failed->proved_answer;
+    EXPECT_EQ(answer.kind, DialAnswerKind::Close);
+    EXPECT_EQ(answer.peer_close_reason, adp::CloseReason::UnsupportedMshVersion);
+    EXPECT_EQ(answer.reason, LinkDropReason::VersionMismatch);
+    ASSERT_TRUE(answer.version_mismatch.has_value());
+    EXPECT_EQ(answer.version_mismatch->layer, VersionLayer::Msh);
+    EXPECT_EQ(answer.version_mismatch->theirs, versions);
+  }
+}
+
+TEST(ProvedAnswerTest, AVersionReplyCarriesItsVersionsAtZeroAndTheLargest) {
+  ASSERT_GE(sodium_init(), 0);
+  for (const std::vector<uint8_t>& versions :
+       {std::vector<uint8_t>{0}, std::vector<uint8_t>{255}, std::vector<uint8_t>{0, 255}}) {
+    auto fixture = PeerLinkFixture::Create(false, {}, {}, [&](std::shared_ptr<adp::DatagramIo> inner) {
+      return std::make_shared<WireVersionIo>(std::move(inner), versions);
+    });
+    ASSERT_TRUE(static_cast<bool>(fixture));
+    const auto out = DialAt(*fixture, "bob", {{BobAt(*fixture), AddressProof::Proved}});
+    ASSERT_TRUE(out.failed.has_value());
+    ASSERT_TRUE(out.failed->proved_answer.has_value());
+    const DialAnswer& answer = *out.failed->proved_answer;
+    EXPECT_EQ(answer.kind, DialAnswerKind::VersionReply);
+    EXPECT_EQ(answer.reason, LinkDropReason::VersionMismatch);
+    EXPECT_EQ(answer.peer_close_reason, adp::CloseReason::Unspecified);
+    ASSERT_TRUE(answer.version_mismatch.has_value());
+    EXPECT_EQ(answer.version_mismatch->layer, VersionLayer::Wire);
+    EXPECT_EQ(answer.version_mismatch->theirs, versions);
+  }
+  for (const uint8_t version : {uint8_t{0}, uint8_t{255}}) {
+    auto fixture = PeerLinkFixture::Create(false, {}, {}, [&](std::shared_ptr<adp::DatagramIo> inner) {
+      return std::make_shared<RewriteHandshakeIo>(std::move(inner),
+                                                  SetHelloVersion(MshMessageType::ServerHello, version));
+    });
+    ASSERT_TRUE(static_cast<bool>(fixture));
+    const auto out = DialAt(*fixture, "bob", {{BobAt(*fixture), AddressProof::Proved}});
+    ASSERT_TRUE(out.failed.has_value());
+    ASSERT_TRUE(out.failed->proved_answer.has_value());
+    const DialAnswer& answer = *out.failed->proved_answer;
+    EXPECT_EQ(answer.kind, DialAnswerKind::VersionReply);
+    ASSERT_TRUE(answer.version_mismatch.has_value());
+    EXPECT_EQ(answer.version_mismatch->layer, VersionLayer::Msh);
+    EXPECT_EQ(answer.version_mismatch->theirs, std::vector<uint8_t>{version});
+  }
+}
+
+TEST(ProvedAnswerTest, AFailedHandshakeMessageAndAnotherIdentityAreThePeersWord) {
+  ASSERT_GE(sodium_init(), 0);
+  {
+    // Bob's Finished altered on the way: it no longer matches the transcript.
+    auto fixture = PeerLinkFixture::Create(false, {}, {}, [](std::shared_ptr<adp::DatagramIo> inner) {
+      return std::make_shared<RewriteHandshakeIo>(std::move(inner), [](adp::WirePacket& packet) {
+        auto& p = packet.payload;
+        if (packet.type != adp::PacketType::PlainReliable || p.size() < 3 ||
+            p[1] != static_cast<uint8_t>(MshMessageType::Finished)) {
+          return false;
+        }
+        p.back() ^= 0x01;
+        return true;
+      });
+    });
+    ASSERT_TRUE(static_cast<bool>(fixture));
+    const auto out = DialAt(*fixture, "bob", {{BobAt(*fixture), AddressProof::Proved}});
+    ASSERT_TRUE(out.failed.has_value());
+    ASSERT_TRUE(out.failed->proved_answer.has_value());
+    EXPECT_EQ(out.failed->proved_answer->kind, DialAnswerKind::HandshakeMessage);
+    EXPECT_EQ(out.failed->proved_answer->reason, LinkDropReason::HandshakeFailed);
+  }
+  {
+    // The address answers as bob, dialed as carol.
+    auto fixture = PeerLinkFixture::Create(false);
+    ASSERT_TRUE(static_cast<bool>(fixture));
+    const std::string carol = *FormatAdpMultiaddr(fixture->addr_b, "QmCarol");
+    const auto out = DialAt(*fixture, "carol", {{carol, AddressProof::Proved}});
+    ASSERT_TRUE(out.failed.has_value());
+    ASSERT_TRUE(out.failed->proved_answer.has_value());
+    EXPECT_EQ(out.failed->proved_answer->kind, DialAnswerKind::OtherIdentity);
+    EXPECT_EQ(out.failed->proved_answer->reason, LinkDropReason::HandshakeFailed);
+    EXPECT_EQ(out.failed->proved_answer->address, carol);
+  }
+}
+
+TEST(ProvedAnswerTest, AnUnprovenAddressesAnswerIsNotOne) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(false);
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  fixture->mgr_b->SetInboundAdmission([] { return false; });
+  const auto out = DialAt(*fixture, "bob", {{BobAt(*fixture), AddressProof::Unproven}});
+  ASSERT_TRUE(out.failed.has_value());
+  EXPECT_EQ(out.failed->peer_close_reason, adp::CloseReason::Admission) << "bob did answer";
+  EXPECT_FALSE(out.failed->proved_answer.has_value());
+}
+
+TEST(ProvedAnswerTest, AProvedAnswerOutlivesASilentUnprovenCandidateAfterIt) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(false);
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  fixture->mgr_b->SetInboundAdmission([] { return false; });
+  // Bob (proved) is tried first and refuses; the silent unproven address is tried last.
+  const auto out =
+      DialAt(*fixture, "bob", {{SilentAt(1), AddressProof::Unproven}, {BobAt(*fixture), AddressProof::Proved}});
+  ASSERT_TRUE(out.failed.has_value());
+  EXPECT_EQ(out.failed->reason, LinkDropReason::HandshakeTimeout) << "the last attempt's";
+  EXPECT_EQ(out.failed->proved_addresses_tried, std::vector<std::string>{BobAt(*fixture)});
+  ASSERT_TRUE(out.failed->proved_answer.has_value());
+  EXPECT_EQ(out.failed->proved_answer->address, BobAt(*fixture));
+  EXPECT_EQ(out.failed->proved_answer->kind, DialAnswerKind::Close);
+  EXPECT_EQ(out.failed->proved_answer->peer_close_reason, adp::CloseReason::Admission);
+  EXPECT_EQ(out.failed->proved_answer->reason, LinkDropReason::TransportFailed);
+}
+
+TEST(ProvedAnswerTest, OfTwoProvedAnswersTheLastIsKept) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(false);
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  fixture->mgr_b->SetInboundAdmission([] { return false; });
+  // A second address of the peer's, proved, that answers every datagram with version negotiation.
+  const auto other = adp::IpEndpoint::V4(203, 0, 113, 8, 908);
+  auto at_other = std::make_shared<adp::MemoryDatagramIo>(fixture->hub, other);
+  const std::string other_address = *FormatAdpMultiaddr(other, "QmBob");
+  fixture->mgr_a->Book().Config().dial_attempt_timeout = std::chrono::milliseconds(200);
+  fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(3000);
+  std::optional<LinkEvent> failed;
+  fixture->mgr_a->AddLinkEventListener([&failed](const LinkEvent& event) {
+    if (event.kind == LinkEvent::Kind::DialFailed) {
+      failed = event;
+    }
+  });
+  // Bob is tried first and refuses (a Close); the other address is tried last and answers with its versions.
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", other_address, AddressProof::Proved)));
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", BobAt(*fixture), AddressProof::Proved)));
+  std::optional<bool> dial_ok;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { dial_ok = result.isOk(); });
+  fixture->PumpTimed(
+      [&] {
+        auto got = at_other->RecvFrom();
+        if (got && got->has_value()) {
+          static constexpr uint8_t kOther[] = {3};
+          (void)at_other->SendTo((*got)->first, adp::WireCodec::EncodeVersionNegotiation((*got)->second, kOther));
+        }
+        return dial_ok.has_value();
+      },
+      9000);
+  fixture->PumpTimed([] { return false; }, 50);
+  ASSERT_TRUE(dial_ok.has_value() && !*dial_ok);
+  ASSERT_TRUE(failed.has_value());
+  EXPECT_EQ(failed->proved_addresses_tried, (std::vector<std::string>{BobAt(*fixture), other_address}));
+  ASSERT_TRUE(failed->proved_answer.has_value());
+  EXPECT_EQ(failed->proved_answer->address, other_address) << "the last";
+  EXPECT_EQ(failed->proved_answer->kind, DialAnswerKind::VersionReply);
+}
+
+TEST(ProvedAnswerTest, AnUnprovenAnswerBeforeASilentProvedCandidateIsNotOne) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(false);
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  fixture->mgr_b->SetInboundAdmission([] { return false; });
+  // Bob (unproven) is tried first and refuses; the silent proved address is tried last.
+  const auto out =
+      DialAt(*fixture, "bob", {{SilentAt(1), AddressProof::Proved}, {BobAt(*fixture), AddressProof::Unproven}});
+  ASSERT_TRUE(out.failed.has_value());
+  EXPECT_EQ(out.failed->proved_addresses_tried, std::vector<std::string>{SilentAt(1)});
+  EXPECT_FALSE(out.failed->proved_answer.has_value());
+}
+
+TEST(ProvedAnswerTest, AnAddressProvedWhileItsAttemptRanDoesNotMakeItsAnswerOne) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(false);
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  const std::string bob = BobAt(*fixture);
+  bool proved_meanwhile = false;
+  fixture->mgr_b->SetInboundAdmission([&] {
+    // Bob's hello has arrived: A's attempt is under way. Its address is proved now, before bob's refusal reaches A.
+    proved_meanwhile = static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", bob, AddressProof::Proved));
+    return false;
+  });
+  const auto out = DialAt(*fixture, "bob", {{bob, AddressProof::Unproven}});
+  ASSERT_TRUE(proved_meanwhile);
+  ASSERT_TRUE(out.failed.has_value());
+  EXPECT_EQ(out.failed->peer_close_reason, adp::CloseReason::Admission);
+  EXPECT_FALSE(out.failed->proved_answer.has_value()) << "it was not proved when the attempt started";
+}
+
+TEST(ProvedAnswerTest, AFailureOnThisSideIsNotThePeersWord) {
+  ASSERT_GE(sodium_init(), 0);
+  {
+    // Before anything is sent: this side's identity is unusable.
+    auto fixture = PeerLinkFixture::Create(false);
+    ASSERT_TRUE(static_cast<bool>(fixture));
+    MshIdentity broken = fixture->alice;
+    broken.ml_dsa_public_key.pop_back();
+    ReplaceAlice(*fixture, std::move(broken));
+    const auto out = DialAt(*fixture, "bob", {{BobAt(*fixture), AddressProof::Proved}});
+    ASSERT_TRUE(out.failed.has_value());
+    EXPECT_EQ(out.failed->reason, LinkDropReason::HandshakeFailed);
+    EXPECT_FALSE(out.failed->proved_answer.has_value());
+  }
+  {
+    // Mid-handshake, after bob's hello came: this side's signer refuses.
+    auto fixture = PeerLinkFixture::Create(false);
+    ASSERT_TRUE(static_cast<bool>(fixture));
+    MshIdentity refusing = fixture->alice;
+    int signed_count = 0;
+    refusing.sign = [&signed_count](std::span<const uint8_t>) -> Roe<ByteVector> {
+      ++signed_count;
+      return Error("test: the signer refuses");
+    };
+    ReplaceAlice(*fixture, std::move(refusing));
+    const auto out = DialAt(*fixture, "bob", {{BobAt(*fixture), AddressProof::Proved}});
+    ASSERT_GE(signed_count, 1) << "bob's hello came and A went to sign its payload";
+    ASSERT_TRUE(out.failed.has_value());
+    EXPECT_EQ(out.failed->reason, LinkDropReason::HandshakeFailed);
+    EXPECT_FALSE(out.failed->proved_answer.has_value());
+  }
+}
+
+TEST(ProvedAnswerTest, AnAnswerFromAnotherAddressThanTheAttemptsIsNotOne) {
+  ASSERT_GE(sodium_init(), 0);
+  for (const bool version_reply : {false, true}) {
+    for (const bool from_elsewhere : {false, true}) {
+      auto fixture = PeerLinkFixture::Create(false);
+      ASSERT_TRUE(static_cast<bool>(fixture));
+      const auto dialed = adp::IpEndpoint::V4(203, 0, 113, 7, 907);
+      auto at_dialed = std::make_shared<adp::MemoryDatagramIo>(fixture->hub, dialed);
+      auto elsewhere = std::make_shared<adp::MemoryDatagramIo>(fixture->hub, adp::IpEndpoint::V4(10, 0, 0, 9, 909));
+      fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(3000);
+      std::optional<LinkEvent> failed;
+      fixture->mgr_a->AddLinkEventListener([&failed](const LinkEvent& event) {
+        if (event.kind == LinkEvent::Kind::DialFailed) {
+          failed = event;
+        }
+      });
+      const std::string address = *FormatAdpMultiaddr(dialed, "QmBob");
+      ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", address, AddressProof::Proved)));
+      std::optional<bool> dial_ok;
+      fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { dial_ok = result.isOk(); });
+      // The hello reaches the dialed address; an answer naming its association comes back.
+      std::vector<uint8_t> hello;
+      for (int i = 0; i < 50 && hello.empty(); ++i) {
+        fixture->PumpBoth();
+        auto got = at_dialed->RecvFrom();
+        ASSERT_TRUE(static_cast<bool>(got));
+        if (got->has_value()) {
+          hello = std::move((*got)->second);
+        }
+      }
+      ASSERT_FALSE(hello.empty());
+      std::vector<uint8_t> answer;
+      if (version_reply) {
+        static constexpr uint8_t kOther[] = {3};
+        answer = adp::WireCodec::EncodeVersionNegotiation(hello, kOther);
+      } else {
+        auto close = adp::WireCodec::Decode(hello);
+        ASSERT_TRUE(static_cast<bool>(close));
+        close->type = adp::PacketType::Close;
+        close->seq = 0;
+        close->payload = {static_cast<uint8_t>(adp::CloseReason::Admission)};
+        auto encoded = adp::WireCodec::Encode(*close);
+        ASSERT_TRUE(static_cast<bool>(encoded));
+        auto sealed = adp::HmacBinder(PreSessionPeerKey()).Seal(*encoded);
+        ASSERT_TRUE(static_cast<bool>(sealed));
+        answer = std::move(*sealed);
+      }
+      ASSERT_TRUE(static_cast<bool>((from_elsewhere ? elsewhere : at_dialed)->SendTo(fixture->addr_a, answer)));
+      fixture->PumpTimed([&] { return dial_ok.has_value(); }, 9000);
+      fixture->PumpTimed([] { return false; }, 50);
+      ASSERT_TRUE(dial_ok.has_value() && !*dial_ok);
+      ASSERT_TRUE(failed.has_value());
+      EXPECT_EQ(failed->reason, version_reply ? LinkDropReason::VersionMismatch : LinkDropReason::TransportFailed)
+          << "the answer ended the attempt";
+      EXPECT_EQ(failed->proved_answer.has_value(), !from_elsewhere)
+          << (version_reply ? "a version reply " : "a Close ")
+          << (from_elsewhere ? "from another address" : "from the dialed address");
+    }
+  }
+}
+
 } // namespace
 } // namespace pp::amp

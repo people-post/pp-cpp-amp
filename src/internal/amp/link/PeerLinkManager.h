@@ -618,14 +618,19 @@ private:
     std::optional<DialAttempt> attempt;
     std::vector<std::string> proved_tried;
     std::vector<adp::IpEndpoint::Family> families;
+    /** LinkEvent::proved_answer: the last failed attempt at a proved address that ended on the peer's word. */
+    std::optional<DialAnswer> proved_answer;
   };
   std::unordered_map<std::string, DialFacts> dial_facts_;
   /** `on_complete` waits for `peer_key`'s dial; the first waiter begins it, and its facts start then. */
   void JoinDialLocked(const std::string& peer_key, LinkCb on_complete);
   /** `peer_key`'s dial ends: its waiters, taken out, and its facts go. Every end of a dial comes here. */
   std::vector<LinkCb> EndDialLocked(const std::string& peer_key);
-  /** The attempt on `handle` failed: note its address in the dial's facts when it was proved as it started. */
-  void NoteDialAttemptFailed(const std::string& peer_key, LinkHandle handle);
+  /**
+   * The attempt on `handle` failed for `reason`: note its address in the dial's facts when it was proved as it started,
+   * and what the peer said when the failure was the peer's word (LinkEvent::proved_answer).
+   */
+  void NoteDialAttemptFailed(const std::string& peer_key, LinkHandle handle, LinkDropReason reason);
   /** LinkEvent::heard_outside for a dial with `facts` that ends at `now_ms`. */
   bool HeardOutsideDuring(const DialFacts& facts, int64_t now_ms) const;
   std::atomic<uint64_t> dials_refused_at_cap_{0};

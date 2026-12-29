@@ -385,7 +385,7 @@ void Endpoint::HandleForeignVersion(const IpEndpoint& from, std::span<const uint
     }
     // Our own dial's packets begin with our layout: the echo names the association, as PeekAssoc reads it.
     if (auto conn = Find(WireCodec::PeekAssoc(negotiation->echo))) {
-      conn->HandleVersionNegotiation(negotiation->versions);
+      conn->HandleVersionNegotiation(negotiation->versions, from);
     }
     return;
   }
