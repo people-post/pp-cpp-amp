@@ -75,7 +75,8 @@ lifetime, sync-callback reentrancy, or PeerId vs dial-alias confusion.
      marks the association `PeerUnreachable`; Tick drops the link at once (`TransportFailed`).
    - Snapshots and events carry `LinkPathKind` (Direct / Punched / Carrier — Punched when the
      link came up through `BurstDial`, either side); snapshots also carry the live `remote`
-     endpoint and `last_rx_age_ms`.
+     endpoint and `last_rx_age_ms`, and a Carrier link's `carrier_peer_id`: the PeerId of the link its
+     carrier channel is on, the relay between (v9.18; empty once that link is gone).
 11. **Reliable lane on nested links** (A024 follow-on). A relay
    splices the circuit carrier as best-effort bytes, so ADP's per-hop reliability ends at the relay
    and a nested link's Reliable-class mux frames (call control, chat, the call-media hello) had no

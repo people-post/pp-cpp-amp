@@ -1981,7 +1981,7 @@ TEST(PeerLinkTest, InboundLinkIsDroppedWhenItsHandshakeFails) {
   EXPECT_EQ(fixture->mgr_b->FindConnectedInboundLink(), nullptr);
 }
 
-// Snapshot fields: kind (Direct / Punched / Carrier), the live remote endpoint and RX age.
+// Snapshot fields: kind (Direct / Punched / Carrier), the live remote endpoint, RX age, and a carrier link's carrier.
 TEST(PeerLinkTest, SnapshotReportsPathKindRemoteAndRxAge) {
   ASSERT_GE(sodium_init(), 0);
   auto fixture = PeerLinkFixture::Create();
@@ -1996,9 +1996,12 @@ TEST(PeerLinkTest, SnapshotReportsPathKindRemoteAndRxAge) {
   EXPECT_EQ(*direct.remote, fixture->addr_b);
   EXPECT_GE(direct.last_rx_age_ms, 300);
 
+  EXPECT_TRUE(direct.carrier_peer_id.empty());
+
   const auto carrier = fixture->mgr_a->GetSnapshotByDialKey(nested->nested_key);
   EXPECT_EQ(carrier.path_kind, LinkPathKind::Carrier);
   EXPECT_FALSE(carrier.remote.has_value());
+  EXPECT_EQ(carrier.carrier_peer_id, "QmBob") << "the link its carrier channel is on";
 }
 
 // The OS reports no route to the peer — drop the link at

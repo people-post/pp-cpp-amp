@@ -2793,6 +2793,16 @@ LinkSnapshotEx PeerLinkManager::SnapshotOf(const PeerLink* link, const DialKey& 
       out.last_rx_age_ms = endpoint_.GetClock().NowMs() - conn->LastAuthRxMs();
     }
   }
+  // A carrier link: the link whose mux its carrier channel is on is the relay's.
+  if (const ChannelSession* carrier = link->IsCarrierBacked() ? link->Carrier() : nullptr) {
+    if (const ChannelMux* mux = ChannelSessionAccess::Mux(*carrier)) {
+      table_.ForEach([&](const PeerLink& other) {
+        if (out.carrier_peer_id.empty() && &other != link && other.Mux() == mux) {
+          out.carrier_peer_id = other.RemotePeerId();
+        }
+      });
+    }
+  }
   return out;
 }
 

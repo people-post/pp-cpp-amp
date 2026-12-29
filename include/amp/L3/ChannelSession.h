@@ -126,6 +126,8 @@ private:
    */
   void OrphanFromMux();
   ChannelMux* Mux() { return LiveMux(); }
+  /** LiveMux for a read: null once detached or destroyed, mux_ left as it is. */
+  const ChannelMux* Mux() const { return mux_ && !mux_life_.expired() ? mux_ : nullptr; }
   /** mux_ while it is attached; null (and mux_ dropped) once it was detached or destroyed (ChannelMux::Lifetime). */
   ChannelMux* LiveMux();
 

@@ -116,6 +116,7 @@ public:
   const ChannelMux* Mux() const { return mux_.get(); }
   Session* GetSession() { return session_.get(); }
   ChannelSession* Carrier() { return carrier_.get(); }
+  const ChannelSession* Carrier() const { return carrier_.get(); }
 
   const CapabilityPayload* RemoteCapability() const { return remote_capability_ ? &*remote_capability_ : nullptr; }
 

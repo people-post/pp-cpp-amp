@@ -20,6 +20,7 @@ struct ChannelSessionAccess {
   }
   /** The mux the session is bound to; null once it closed or its mux went. */
   static ChannelMux* Mux(ChannelSession& session) { return session.Mux(); }
+  static const ChannelMux* Mux(const ChannelSession& session) { return session.Mux(); }
   static void OrphanFromMux(ChannelSession& session) { session.OrphanFromMux(); }
 };
 

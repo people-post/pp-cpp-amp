@@ -60,6 +60,11 @@ struct LinkSnapshotEx {
   LinkPathKind path_kind = LinkPathKind::Direct;
   /** Current ADP remote endpoint (follows path migration); empty for carrier links / no link. */
   std::optional<adp::IpEndpoint> remote;
+  /**
+   * A carrier link's (path_kind Carrier): the PeerId of the link that carries it, the relay between (v9.18). Empty
+   * for other links, and once that link is gone.
+   */
+  std::string carrier_peer_id;
   /** Milliseconds since the last authenticated RX on the association; -1 when unknown. */
   int64_t last_rx_age_ms = -1;
   /**
