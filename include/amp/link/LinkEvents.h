@@ -204,6 +204,13 @@ struct LinkEvent {
    * none, gave no reason (a v6.0.0 peer), or this side closed it.
    */
   adp::CloseReason peer_close_reason = adp::CloseReason::Unspecified;
+  /**
+   * The link, or for DialFailed the dial, was yielding work's when this happened (LinkWork::Yielding, not claimed by
+   * the host's own work; docs/architecture/YIELDING.md). A yielding dial gives up an address that has not answered
+   * within dial_attempt_timeout, and a yielding link gives way to the host's own work, so such a failure or drop says
+   * less about the peer than the host's own does (v9.21).
+   */
+  bool yielding = false;
 };
 
 inline const char* LinkEventKindName(const LinkEvent::Kind kind) {

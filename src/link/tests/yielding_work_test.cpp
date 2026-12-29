@@ -516,6 +516,7 @@ TEST(YieldingWorkTest, AnInboundAssociationAtAFullTableTakesOnlyAnIdleYieldingLi
   size_t yielded = 0;
   for (const LinkEvent& e : dropped) {
     yielded += e.reason == LinkDropReason::Yielded ? 1 : 0;
+    EXPECT_EQ(e.yielding, e.reason == LinkDropReason::Yielded) << "the drop says whose link it was";
   }
   EXPECT_EQ(yielded, 1u);
 }
@@ -614,6 +615,51 @@ TEST(YieldingWorkTest, AYieldingDialGivesUpAnAddressThatDoesNotAnswerAtTheAttemp
   ASSERT_TRUE(claimed.code().has_value());
   EXPECT_EQ(claimed.code(), claim.code()) << "one dial, both told";
   EXPECT_GE(net->clock->NowMs() - start, full - 100) << "the host's own dials keep dial_timeout";
+}
+
+// A yielding dial's give-up never holds back the host's own dial: it arms a backoff only yielding dials see. A peer that
+// answers late (here: its first answers lost) makes a yielding dial give up at the attempt budget; a yielding dial to it
+// right after backs off, and the host's own dial goes ahead and connects. The failure is reported as yielding.
+TEST(YieldingWorkTest, AYieldingGiveUpDoesNotHoldBackTheHostsOwnDial) {
+  ASSERT_GE(sodium_init(), 0);
+  auto net = Net::Make(1);
+  std::vector<LinkEvent> failed;
+  net->host.links->AddLinkEventListener([&](const LinkEvent& e) {
+    if (e.kind == LinkEvent::Kind::DialFailed) {
+      failed.push_back(e);
+    }
+  });
+  const std::string key = net->Server(0);
+  const int64_t attempt = PeerLinkConfig{}.dial_attempt_timeout.count();
+  const int64_t full = PeerLinkConfig{}.dial_timeout.count();
+
+  net->servers[0].io->SetDropRate(1.0); // the peer is there, but its answers are late: lost until the give-up
+  const Dial yielding = Ensure(*net, key, LinkWork::Yielding);
+  const int64_t start = net->clock->NowMs();
+  while (!yielding.code() && net->clock->NowMs() - start < full) {
+    net->clock->Advance(50);
+    net->PumpAll();
+  }
+  ASSERT_TRUE(yielding.code().has_value());
+  EXPECT_EQ(*yielding.code(), LinkErr::DialTimeout);
+  EXPECT_LE(net->clock->NowMs() - start, attempt + 100) << "given up at the attempt budget";
+  net->PumpAll();
+  ASSERT_EQ(failed.size(), 1u);
+  EXPECT_TRUE(failed[0].yielding) << "the failure says it was yielding work";
+  net->servers[0].io->SetDropRate(0.0);
+
+  EXPECT_EQ(Connect(*net, key, LinkWork::Yielding), LinkErr::DialInBackoff)
+      << "yielding dials back off among themselves";
+  const Dial own = Ensure(*net, key, LinkWork::Own);
+  const int64_t own_start = net->clock->NowMs();
+  while (!own.code() && net->clock->NowMs() - own_start < full) {
+    net->clock->Advance(10);
+    net->PumpAll();
+  }
+  ASSERT_TRUE(own.code().has_value());
+  EXPECT_EQ(*own.code(), LinkErr::Ok) << "the host's own dial is not refused for a yielding give-up";
+  EXPECT_TRUE(Connected(*net, key));
+  EXPECT_FALSE(net->host.links->GetSnapshotByDialKey(key).yielding);
 }
 
 } // namespace

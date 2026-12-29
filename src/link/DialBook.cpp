@@ -144,8 +144,7 @@ Roe<void> DialBook::RegisterEndpoint(const DialKey& peer_key, const std::string&
 
 void DialBook::UnregisterEndpoint(const DialKey& peer_key) {
   endpoints_.erase(peer_key);
-  dial_failed_until_.erase(peer_key);
-  dial_failures_.erase(peer_key);
+  ClearBackoff(peer_key);
 }
 
 Roe<void> DialBook::RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs) {
@@ -240,8 +239,9 @@ void DialBook::PromoteDialWinner(const DialKey& peer_key, const std::string& mul
   SyncActiveFromIndex(*rec);
 }
 
-void DialBook::ArmBackoff(const DialKey& peer_key) {
-  const uint32_t failures = ++dial_failures_[peer_key];
+void DialBook::ArmBackoff(const DialKey& peer_key, const LinkWork work) {
+  Backoff& backoff_of = work == LinkWork::Yielding ? yielding_ : own_;
+  const uint32_t failures = ++backoff_of.failures[peer_key];
   const auto cap = config_.dial_failure_backoff;
   auto backoff = std::min(config_.dial_failure_backoff_initial, cap);
   for (uint32_t i = 1; i < failures && backoff < cap; ++i) {
@@ -249,29 +249,31 @@ void DialBook::ArmBackoff(const DialKey& peer_key) {
   }
   thread_local std::mt19937 rng{std::random_device{}()};
   const double jitter = std::uniform_real_distribution<double>(0.8, 1.2)(rng);
-  dial_failed_until_[peer_key] =
+  backoff_of.until[peer_key] =
       std::chrono::steady_clock::now() +
       std::chrono::milliseconds(static_cast<int64_t>(static_cast<double>(backoff.count()) * jitter));
 }
 
-bool DialBook::InBackoff(const DialKey& peer_key, std::chrono::steady_clock::time_point now) const {
-  auto it = dial_failed_until_.find(peer_key);
-  return it != dial_failed_until_.end() && it->second > now;
+bool DialBook::InBackoff(const DialKey& peer_key, std::chrono::steady_clock::time_point now,
+                         const LinkWork work) const {
+  return own_.Active(peer_key, now) || (work == LinkWork::Yielding && yielding_.Active(peer_key, now));
 }
 
 std::optional<std::chrono::milliseconds> DialBook::BackoffRemaining(const DialKey& peer_key,
                                                                     std::chrono::steady_clock::time_point now) const {
-  auto it = dial_failed_until_.find(peer_key);
-  if (it == dial_failed_until_.end() || it->second <= now) {
+  auto it = own_.until.find(peer_key);
+  if (it == own_.until.end() || it->second <= now) {
     return std::nullopt;
   }
   return std::chrono::duration_cast<std::chrono::milliseconds>(it->second - now);
 }
 
 void DialBook::EraseExpiredBackoff(const DialKey& peer_key, std::chrono::steady_clock::time_point now) {
-  auto it = dial_failed_until_.find(peer_key);
-  if (it != dial_failed_until_.end() && it->second <= now) {
-    dial_failed_until_.erase(it);
+  for (Backoff* backoff : {&own_, &yielding_}) {
+    auto it = backoff->until.find(peer_key);
+    if (it != backoff->until.end() && it->second <= now) {
+      backoff->until.erase(it);
+    }
   }
 }
 

@@ -67,22 +67,28 @@ public:
   void PromoteDialWinner(const DialKey& peer_key, const std::string& multiaddr);
 
   void ClearBackoff(const DialKey& peer_key) {
-    dial_failed_until_.erase(peer_key);
-    dial_failures_.erase(peer_key);
+    own_.Clear(peer_key);
+    yielding_.Clear(peer_key);
   }
   void ClearAllBackoff() {
-    dial_failed_until_.clear();
-    dial_failures_.clear();
+    own_ = {};
+    yielding_ = {};
   }
-  void ArmBackoff(const DialKey& peer_key);
-  bool InBackoff(const DialKey& peer_key, std::chrono::steady_clock::time_point now) const;
+  /**
+   * A dial of `work` to `peer_key` failed: back off. A yielding dial's failure arms a backoff only yielding dials see:
+   * the host's own dial to the key is never refused for it (docs/architecture/YIELDING.md).
+   */
+  void ArmBackoff(const DialKey& peer_key, LinkWork work = LinkWork::Own);
+  /** The host's own dials see their own backoff; yielding dials see it and their own too. */
+  bool InBackoff(const DialKey& peer_key, std::chrono::steady_clock::time_point now,
+                 LinkWork work = LinkWork::Own) const;
   std::optional<std::chrono::milliseconds> BackoffRemaining(const DialKey& peer_key,
                                                             std::chrono::steady_clock::time_point now) const;
-  /** When `peer_key`'s backoff ends; unset when it is not backing off at `now`. */
+  /** When `peer_key`'s backoff for the host's own dials ends; unset when it is not backing off at `now`. */
   std::optional<std::chrono::steady_clock::time_point> BackoffUntil(const DialKey& peer_key,
                                                                     std::chrono::steady_clock::time_point now) const {
-    const auto it = dial_failed_until_.find(peer_key);
-    if (it == dial_failed_until_.end() || it->second <= now) {
+    const auto it = own_.until.find(peer_key);
+    if (it == own_.until.end() || it->second <= now) {
       return std::nullopt;
     }
     return it->second;
@@ -122,9 +128,21 @@ private:
 
   PeerLinkConfig config_;
   std::unordered_map<DialKey, EndpointRecord> endpoints_;
-  std::unordered_map<DialKey, std::chrono::steady_clock::time_point> dial_failed_until_;
-  /** Failures in a row per key: the backoff doubles with each (ArmBackoff). */
-  std::unordered_map<DialKey, uint32_t> dial_failures_;
+  /** One backoff per kind of work: until when each key backs off, and its failures in a row (each doubles it). */
+  struct Backoff {
+    std::unordered_map<DialKey, std::chrono::steady_clock::time_point> until;
+    std::unordered_map<DialKey, uint32_t> failures;
+    void Clear(const DialKey& peer_key) {
+      until.erase(peer_key);
+      failures.erase(peer_key);
+    }
+    bool Active(const DialKey& peer_key, std::chrono::steady_clock::time_point now) const {
+      const auto it = until.find(peer_key);
+      return it != until.end() && it->second > now;
+    }
+  };
+  Backoff own_;
+  Backoff yielding_;
   size_t concurrent_dials_ = 0;
 };
 
