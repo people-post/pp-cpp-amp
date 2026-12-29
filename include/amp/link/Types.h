@@ -270,7 +270,8 @@ struct PeerLinkConfig {
   std::chrono::milliseconds dial_timeout{8000};
   /**
    * Per-candidate handshake budget when DialBook has further fallbacks, while the candidate
-   * has not answered; one that answers keeps dial_timeout.
+   * has not answered; one that answers keeps dial_timeout. A yielding dial (LinkWork::Yielding) has it at its last
+   * candidate too.
    */
   std::chrono::milliseconds dial_attempt_timeout{800};
   /**

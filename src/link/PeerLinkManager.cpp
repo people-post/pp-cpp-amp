@@ -2015,8 +2015,14 @@ int64_t PeerLinkManager::HandshakeBudgetMsLocked(const PeerLink& link) const {
   // A nested handshake is not one of the record's address candidates: it keeps the full budget even when the
   // peer's record has untried addresses (its key is the peer's id, so book_.Find hits). On two long legs through
   // a relay the short budget ran out before the first answer (a US <-> China call).
-  if (const auto* rec = book_.Find(link.PeerKey());
-      !link.IsCarrierBacked() && !heard && rec && rec->dial_index + 1 < rec->candidates.size() && dial_attempt_ms > 0) {
+  if (link.IsCarrierBacked() || heard || dial_attempt_ms <= 0) {
+    return budget;
+  }
+  // A yielding dial gives up an address that has not answered at the short budget even as its last candidate: an
+  // address that does not answer would hold its slot (and the work waiting on it) for the whole dial_timeout, while
+  // the host's own dials keep it. One that answers is heard and keeps dial_timeout, as above.
+  const auto* rec = book_.Find(link.PeerKey());
+  if (link.IsYielding() || (rec && rec->dial_index + 1 < rec->candidates.size())) {
     budget = std::min(budget, dial_attempt_ms);
   }
   return budget;
