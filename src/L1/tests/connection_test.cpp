@@ -1,5 +1,6 @@
 #include "amp/L1/Clock.h"
 #include "amp/L1/Endpoint.h"
+#include "amp/L1/HmacBinder.h"
 #include "amp/L1/MemoryDatagramIo.h"
 #include "amp/L1/Types.h"
 #include "amp/L1/ReplayWindow.h"
@@ -259,6 +260,111 @@ TEST_F(AdpConnTest, PathMigrate) {
   ASSERT_FALSE(paths.empty());
   EXPECT_EQ(paths.back(), addr_c);
   EXPECT_EQ((*cb)->PeerEndpoint(), addr_c);
+}
+
+/** A fresh plain packet on `conn`'s association from `from`, HMAC'd with `key`, delivered at the clock's now. */
+void DeliverPlain(pp::adp::Connection& conn, const pp::adp::VirtualClock& clock, const pp::adp::IpEndpoint& from,
+                  const pp::adp::PeerKey& key, const uint32_t seq) {
+  pp::adp::WirePacket pkt;
+  pkt.type = pp::adp::PacketType::PlainBestEffort;
+  pkt.assoc = conn.Id();
+  pkt.seq = seq;
+  pkt.timestamp_ms = static_cast<uint32_t>(static_cast<uint64_t>(clock.NowMs()) & 0xffffffffull);
+  pkt.payload = {1};
+  auto encoded = pp::adp::WireCodec::Encode(pkt);
+  ASSERT_TRUE(encoded);
+  auto sealed = pp::adp::HmacBinder(key).Seal(*encoded);
+  ASSERT_TRUE(sealed);
+  conn.HandleDatagram(from, *sealed, clock.NowMs());
+}
+
+/** How many datagrams wait at `io` (taken off it). */
+size_t Drain(pp::adp::MemoryDatagramIo& io) {
+  size_t n = 0;
+  for (auto got = io.RecvFrom(); got && got->has_value(); got = io.RecvFrom()) {
+    ++n;
+  }
+  return n;
+}
+
+// Before its binder key is upgraded an association's packets are HMAC'd with the public pre-session key: a fresh one
+// from another address is taken, and the association keeps sending where it was opened to. Once authenticated, a fresh
+// packet from a new address moves it there (a NAT rebinding, a handoff).
+TEST_F(AdpConnTest, APathMovesOnlyOnceTheAssociationIsAuthenticated) {
+  auto p = MakePair();
+  pp::adp::OpenParams op;
+  op.key = Key();
+  op.id = Aid();
+  op.mint_id = false;
+  op.peer = p.addr_b;
+  op.reduce_rtx_until_authenticated = true; // authenticated only once its binder is upgraded, as a host's are
+  auto ca = p.ep_a->Open(op);
+  ASSERT_TRUE(ca);
+  std::vector<pp::adp::IpEndpoint> paths;
+  (*ca)->OnPathChange([&](const pp::adp::IpEndpoint&, const pp::adp::IpEndpoint& to) { paths.push_back(to); });
+  const auto addr_c = pp::adp::IpEndpoint::V4(10, 0, 0, 9, 1009);
+  pp::adp::MemoryDatagramIo io_c(p.hub, addr_c);
+
+  DeliverPlain(**ca, *p.clock, addr_c, Key(), 1);
+  EXPECT_EQ((*ca)->LastAuthRxMs(), p.clock->NowMs()) << "taken";
+  EXPECT_EQ((*ca)->PeerEndpoint(), p.addr_b) << "not authenticated: the path stays";
+  EXPECT_TRUE(paths.empty());
+  ASSERT_TRUE((*ca)->Send(pp::adp::QosClass::BestEffort, std::vector<uint8_t>{7}));
+  EXPECT_EQ(Drain(*p.io_b), 1u) << "it still sends where it was opened to";
+  EXPECT_EQ(Drain(io_c), 0u);
+
+  const pp::adp::PeerKey session = Key(2);
+  ASSERT_TRUE((*ca)->UpgradeBinder(session.bytes));
+  p.clock->Advance(10);
+  DeliverPlain(**ca, *p.clock, addr_c, session, 2);
+  EXPECT_EQ((*ca)->PeerEndpoint(), addr_c) << "authenticated: a fresh packet from a new address moves it";
+  ASSERT_EQ(paths.size(), 1u);
+  EXPECT_EQ(paths[0], addr_c);
+  ASSERT_TRUE((*ca)->Send(pp::adp::QosClass::BestEffort, std::vector<uint8_t>{8}));
+  EXPECT_EQ(Drain(io_c), 1u);
+  EXPECT_EQ(Drain(*p.io_b), 0u);
+}
+
+// An accepted association sends where its first datagram came from; a fresh pre-session packet of the same association
+// from elsewhere does not move it before the association is authenticated.
+TEST_F(AdpConnTest, AnAcceptedAssociationKeepsItsFirstAddressUntilAuthenticated) {
+  auto p = MakePair();
+  p.ep_b->SetAcceptKey(Key());
+  p.ep_b->SetAcceptEnabled(true);
+  pp::adp::OpenParams op;
+  op.key = Key();
+  op.id = Aid();
+  op.mint_id = false;
+  op.peer = p.addr_b;
+  auto ca = p.ep_a->Open(op);
+  ASSERT_TRUE(ca);
+  ASSERT_TRUE((*ca)->Send(pp::adp::QosClass::BestEffort, std::vector<uint8_t>{1}));
+  p.ep_b->Pump();
+  auto cb = p.ep_b->Find(Aid());
+  ASSERT_NE(cb, nullptr);
+  ASSERT_EQ(cb->PeerEndpoint(), p.addr_a);
+
+  const auto addr_c = pp::adp::IpEndpoint::V4(10, 0, 0, 9, 1009);
+  p.clock->Advance(10);
+  DeliverPlain(*cb, *p.clock, addr_c, Key(), 2);
+  EXPECT_EQ(cb->LastAuthRxMs(), p.clock->NowMs()) << "taken";
+  EXPECT_EQ(cb->PeerEndpoint(), p.addr_a) << "not authenticated: the path stays";
+}
+
+// An association opened with no peer address (0.0.0.0) has nowhere to send: the first fresh packet's address is its
+// peer's, authenticated or not.
+TEST_F(AdpConnTest, AnAssociationWithNoPeerAddressTakesTheFirstPacketsAddress) {
+  auto p = MakePair();
+  pp::adp::OpenParams op;
+  op.key = Key();
+  op.id = Aid();
+  op.mint_id = false;
+  op.peer = pp::adp::IpEndpoint::V4(0, 0, 0, 0, 0);
+  op.reduce_rtx_until_authenticated = true;
+  auto ca = p.ep_a->Open(op);
+  ASSERT_TRUE(ca);
+  DeliverPlain(**ca, *p.clock, p.addr_b, Key(), 1);
+  EXPECT_EQ((*ca)->PeerEndpoint(), p.addr_b);
 }
 
 // The path followed any authenticated packet before the replay check —
