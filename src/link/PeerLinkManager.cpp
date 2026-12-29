@@ -642,17 +642,25 @@ bool PeerLinkManager::AdoptInboundOrDropDuplicate(PeerLink& candidate) {
   }
   const std::string remote = candidate.RemotePeerId();
 
-  // Find another Connected link to the same PeerId (same PeerId may already be present).
+  // The election is between the candidate and the other Connected link to the same PeerId of its own kind (carried or
+  // not), whatever order the table walks in. A link of the other kind never stands in for it: an ADP session and a
+  // nested carrier session to the same PeerId coexist ([A024]).
   PeerLink* existing = nullptr;
+  bool other_kind_connected = false;
   table_.ForEach([&](PeerLink& link) {
-    if (existing || &link == &candidate || link.Phase() != PeerLinkPhase::Connected) {
+    if (existing || &link == &candidate || link.Phase() != PeerLinkPhase::Connected || link.RemotePeerId() != remote) {
       return;
     }
-    if (link.RemotePeerId() == remote) {
+    if (link.IsCarrierBacked() == candidate.IsCarrierBacked()) {
       existing = &link;
+    } else {
+      other_kind_connected = true;
     }
   });
 
+  if (!existing && other_kind_connected) {
+    return true; // [A024]: beside a link of the other kind, with none of its own
+  }
   if (!existing) {
     if (!candidate.IsOutbound()) {
       for (const auto& [alias, rec] : book_.Endpoints()) {
@@ -667,12 +675,7 @@ bool PeerLinkManager::AdoptInboundOrDropDuplicate(PeerLink& candidate) {
     return true;
   }
 
-  // [A024] ADP Session and nested carrier Session to the same PeerId coexist.
-  if (existing->IsCarrierBacked() != candidate.IsCarrierBacked()) {
-    return true;
-  }
-
-  // Dual-dial ([A026]): elect one Session per PeerId — reject keep-both.
+  // Dual-dial ([A026]): elect one Session per PeerId and kind — reject keep-both.
   PeerLink* winner = ElectDualDialWinner(*existing, candidate);
   PeerLink* loser = (winner == existing) ? &candidate : existing;
 

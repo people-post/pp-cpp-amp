@@ -23,6 +23,7 @@
 #include <gtest/gtest.h>
 #include <sodium.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <functional>
@@ -1878,6 +1879,212 @@ TEST(PeerLinkTest, NestedLinkComesUpBesideAConnectedAdpLinkUnderTheSameKey) {
   ASSERT_NE(direct, nullptr) << "and the ADP link is still there";
   EXPECT_TRUE(carrier->IsCarrierBacked());
   EXPECT_FALSE(direct->IsCarrierBacked());
+}
+
+/** A peer of its own on the fixture's network: a relay, or alice again from another address. */
+struct NetworkParty {
+  adp::IpEndpoint addr;
+  std::shared_ptr<adp::MemoryDatagramIo> io;
+  std::unique_ptr<adp::Endpoint> ep;
+  std::unique_ptr<PeerLinkManager> mgr;
+  std::unique_ptr<EndpointPump> pump;
+
+  static std::unique_ptr<NetworkParty> Make(PeerLinkFixture& f, const uint8_t host, const MshIdentity& identity,
+                                            const std::string& peer_id,
+                                            std::function<std::string(const ByteVector&)> peer_id_of) {
+    auto party = std::make_unique<NetworkParty>();
+    party->addr = adp::IpEndpoint::V4(10, 0, 0, host, 4000);
+    party->io = std::make_shared<adp::MemoryDatagramIo>(f.hub, party->addr);
+    party->ep = std::make_unique<adp::Endpoint>(party->io, f.clock);
+    party->ep->SetAcceptEnabled(true);
+    PeerLinkConfig config;
+    config.peer_id_from_identity = std::move(peer_id_of);
+    party->mgr = std::make_unique<PeerLinkManager>(*party->ep, identity, peer_id, config);
+    party->pump = std::make_unique<EndpointPump>(*party->ep, *party->mgr);
+    return party;
+  }
+};
+
+/**
+ * Bob holds a direct link and a relayed (nested, through a relay) link to alice, made in the order `relayed_first`
+ * names; then alice dials bob again from another address (a new socket after a network change). Bob elects between
+ * his two direct links: one stays, the other goes with DualDialLost, and the relayed link stays.
+ * `carried_walked_first`: bob's link table walked the relayed link before the first direct one while the new link was
+ * in it.
+ */
+void ElectANewDirectLinkBesideARelayedOne(const bool relayed_first, bool& carried_walked_first) {
+  auto relay_keys = crypto::MlDsa::GenerateKeyPair();
+  ASSERT_TRUE(static_cast<bool>(relay_keys));
+  MshIdentity relay_identity;
+  relay_identity.ml_dsa_secret_key = std::move(relay_keys->secret_key);
+  relay_identity.ml_dsa_public_key = std::move(relay_keys->public_key);
+  const ByteVector relay_pub = relay_identity.ml_dsa_public_key;
+  auto fixture = PeerLinkFixture::Create(false, [relay_pub](PeerLinkConfig& c) {
+    c.peer_id_from_identity = [inner = c.peer_id_from_identity, relay_pub](const ByteVector& pk) -> std::string {
+      return pk == relay_pub ? std::string("QmRelay") : inner(pk);
+    };
+  });
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  PeerLinkFixture& f = *fixture;
+  f.ep_a->SetAcceptEnabled(true);
+  const auto names = [alice = f.alice.ml_dsa_public_key, bob = f.bob.ml_dsa_public_key,
+                      relay_pub](const ByteVector& pk) -> std::string {
+    if (pk == alice) {
+      return "QmAlice";
+    }
+    if (pk == bob) {
+      return "QmBob";
+    }
+    return pk == relay_pub ? std::string("QmRelay") : IdentityPublicKeyFingerprint(pk);
+  };
+  auto relay = NetworkParty::Make(f, 3, relay_identity, "QmRelay", names);
+  auto alice_again = NetworkParty::Make(f, 4, f.alice, "QmAlice", names);
+  const auto pump_all = [&](const std::function<bool()>& done, const int rounds = 2000) {
+    for (int i = 0; i < rounds && !done(); ++i) {
+      f.clock->Advance(10);
+      f.PumpBoth();
+      for (auto* party : {relay.get(), alice_again.get()}) {
+        party->pump->Pump();
+        party->pump->Tick();
+      }
+    }
+  };
+  const auto associate = [&](PeerLinkManager& from, const std::string& key, const adp::IpEndpoint& to,
+                             const std::string& peer_id) {
+    auto addr = FormatAdpMultiaddr(to, peer_id);
+    if (!addr || !from.RegisterEndpoint(key, *addr)) {
+      return false;
+    }
+    auto result = std::make_shared<std::optional<LinkRoe>>();
+    from.EnsureAssociation(key, [result](LinkRoe r) { *result = std::move(r); });
+    pump_all([&] { return result->has_value(); });
+    return result->has_value() && (*result)->isOk();
+  };
+  const auto open_carrier = [&](PeerLinkManager& from, const std::string& key) -> std::optional<uint32_t> {
+    auto id = std::make_shared<std::optional<uint32_t>>();
+    from.OpenChannel(key, kAmpCircuitCarrierProtocolId, CircuitCarrierChannelPolicy(), [id](const ChannelRoe& ch) {
+      if (ch.isOk()) {
+        *id = ch.value();
+      }
+    });
+    pump_all([&] {
+      auto* link = from.FindLink(key);
+      return id->has_value() && link && link->Mux() && link->Mux()->State(**id) == ChannelState::Open;
+    });
+    return *id;
+  };
+  // The relayed link: bob's carrier to the relay, which passes each message on to alice's and back.
+  const auto bring_up_relayed = [&] {
+    f.mgr_a->EnableNestedCarrierAccept(true);
+    if (!associate(*f.mgr_b, "relay", relay->addr, "QmRelay") ||
+        !associate(*relay->mgr, "alice", f.addr_a, "QmAlice")) {
+      return false;
+    }
+    const auto alice_channel = open_carrier(*relay->mgr, "alice");
+    if (!alice_channel) {
+      return false;
+    }
+    PeerLinkManager& r = *relay->mgr;
+    const LinkHandle alice_leg = r.FindLink("alice")->Handle();
+    r.SetProtocolHandler(kAmpCircuitCarrierProtocolId, [&r, alice_leg, to_alice = *alice_channel](
+                                                           const LinkHandle bob_leg, const std::string&,
+                                                           const uint32_t to_bob) {
+      const auto pass = [&r](const LinkHandle leg, const uint32_t channel) {
+        return [&r, leg, channel](uint32_t, std::vector<uint8_t> payload) {
+          r.WithLiveLink(leg, [&](PeerLink& link) { (void)link.Mux()->SendData(channel, std::move(payload)); });
+        };
+      };
+      r.WithLiveLink(bob_leg, [&](PeerLink& link) { link.Mux()->SetDataHandler(to_bob, pass(alice_leg, to_alice)); });
+      r.WithLiveLink(alice_leg, [&](PeerLink& link) { link.Mux()->SetDataHandler(to_alice, pass(bob_leg, to_bob)); });
+    });
+    const auto bob_channel = open_carrier(*f.mgr_b, "relay");
+    if (!bob_channel) {
+      return false;
+    }
+    auto carrier = std::make_shared<ChannelSession>();
+    ChannelSessionAccess::Bind(*carrier, *f.mgr_b->FindLink("relay")->Mux(), *bob_channel,
+                               CircuitCarrierChannelPolicy(), [](Roe<std::vector<uint8_t>>) { return true; });
+    auto nested = std::make_shared<std::optional<bool>>();
+    f.mgr_b->EstablishNestedOverCarrier("relay:alice", carrier, true,
+                                        [nested](LinkRoe result) { *nested = result.isOk(); });
+    pump_all([&] { return nested->has_value(); });
+    return nested->value_or(false);
+  };
+  const auto bring_up_direct = [&] { return associate(*f.mgr_b, "alice", f.addr_a, "QmAlice"); };
+  if (relayed_first) {
+    ASSERT_TRUE(bring_up_relayed());
+    ASSERT_TRUE(bring_up_direct());
+  } else {
+    ASSERT_TRUE(bring_up_direct());
+    ASSERT_TRUE(bring_up_relayed());
+  }
+
+  const auto links_to_alice = [&](const TransportClass transport) {
+    std::vector<LinkHandle> handles;
+    for (const auto& link : f.mgr_b->LinksOfPeer("QmAlice")) {
+      if (link.transport == transport) {
+        handles.push_back(link.handle);
+      }
+    }
+    return handles;
+  };
+  const auto relayed = links_to_alice(TransportClass::Carrier);
+  const auto direct = links_to_alice(TransportClass::Adp);
+  ASSERT_EQ(relayed.size(), 1u);
+  ASSERT_EQ(direct.size(), 1u);
+
+  auto dropped = std::make_shared<std::vector<LinkDropReason>>();
+  f.mgr_b->AddLinkEventListener([dropped](const LinkEvent& e) {
+    if (e.kind == LinkEvent::Kind::Dropped && e.peer_id == "QmAlice") {
+      dropped->push_back(e.reason);
+    }
+  });
+  // Alice dials bob from her new address. While her new link is in bob's table and not yet Connected, read the order
+  // his table walks his two links to her in: the order the new link's election search walks them in.
+  const size_t links_before = f.mgr_b->CountLinks();
+  std::vector<TransportClass> walk;
+  auto bob_addr = FormatAdpMultiaddr(f.addr_b, "QmBob");
+  ASSERT_TRUE(bob_addr && alice_again->mgr->RegisterEndpoint("bob", *bob_addr));
+  auto dialed = std::make_shared<std::optional<LinkRoe>>();
+  alice_again->mgr->EnsureAssociation("bob", [dialed](LinkRoe r) { *dialed = std::move(r); });
+  pump_all([&] {
+    const auto links = f.mgr_b->LinksOfPeer("QmAlice");
+    const auto is_one_of_the_two = [&](const LinkSnapshotEx& link) {
+      return link.handle == relayed.front() || link.handle == direct.front();
+    };
+    if (f.mgr_b->CountLinks() > links_before && links.size() == 2 &&
+        std::all_of(links.begin(), links.end(), is_one_of_the_two)) {
+      walk = {links[0].transport, links[1].transport};
+    }
+    return dialed->has_value();
+  });
+  ASSERT_TRUE(dialed->has_value()) << "alice's new dial reached bob";
+  ASSERT_EQ(walk.size(), 2u) << "the new link was in bob's table beside his two links to alice";
+  carried_walked_first = walk.front() == TransportClass::Carrier;
+
+  pump_all([&] { return links_to_alice(TransportClass::Adp).size() == 1 && !dropped->empty(); }, 300);
+  EXPECT_EQ(links_to_alice(TransportClass::Adp).size(), 1u)
+      << "one direct link to alice is left (the relayed link was walked " << (carried_walked_first ? "first" : "second")
+      << ")";
+  EXPECT_EQ(links_to_alice(TransportClass::Carrier), relayed) << "the relayed link stays";
+  EXPECT_EQ(*dropped, std::vector<LinkDropReason>{LinkDropReason::DualDialLost}) << "the loser goes as a dual dial";
+}
+
+// A026 with A024: a new direct link to a peer is elected against the peer's direct link, not passed by because a
+// relayed link to the peer is there too, whatever order the link table walks them in. Both creation orders run, and at
+// least one must have the table walk the relayed link before the direct one, so the case that matters is seen on every
+// standard library.
+TEST(PeerLinkTest, ANewDirectLinkIsElectedAgainstTheDirectOneBesideARelayedLink) {
+  ASSERT_GE(sodium_init(), 0);
+  bool carried_walked_first_once = false;
+  for (const bool relayed_first : {false, true}) {
+    SCOPED_TRACE(relayed_first ? "the relayed link made first" : "the direct link made first");
+    bool carried_walked_first = false;
+    ElectANewDirectLinkBesideARelayedOne(relayed_first, carried_walked_first);
+    ASSERT_FALSE(HasFatalFailure());
+    carried_walked_first_once = carried_walked_first_once || carried_walked_first;
+  }
+  EXPECT_TRUE(carried_walked_first_once) << "in one of the two orders the table walked the relayed link first";
 }
 
 // A Connected nested link whose carrier closes used to drop to Backoff
