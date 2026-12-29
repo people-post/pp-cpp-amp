@@ -234,7 +234,7 @@ or, accepted, where its first datagram came from. A dial whose peer answers from
 A path change during the handshake is taken once the association is authenticated. A rebinding of a live link moves
 it as before.
 
-**v9.24: a burst dial's addresses are proved only as they are for the peer.** `BurstDial` dials each address under a
+**v9.25: a burst dial's addresses are proved only as they are for the peer.** `BurstDial` dials each address under a
 key of its own; an address counts as proved for that dial (`proved_addresses_tried`, `proved_answer`) only when it is
 already proved under the peer's own key (its PeerId), in whichever form each is written: the same peer id and IP address
 and port, an IPv4-mapped address read as its IPv4 address, or the same hostname in any letter case, family and port.
