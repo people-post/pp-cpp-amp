@@ -294,6 +294,7 @@ jobs:
 
   # GCC 12, as Debian 12 has it: the oldest compiler Amp is built with. Its standard library differs from the newer
   # ones the other jobs use, so this job catches code that builds there and not here.
+  # Informational for now: not among the jobs `required` waits for, so a red run here does not gate a merge.
   gcc12:
     needs: changes
     if: needs.changes.outputs.code == 'true'
