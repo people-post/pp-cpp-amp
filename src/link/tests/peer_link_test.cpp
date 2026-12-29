@@ -277,6 +277,57 @@ TEST(PeerLinkTest, AnOpenHotChannelKeepsItsSilentLinkAliveAndTheTierGoesWithIt) 
   EXPECT_EQ(b->ConnectionOrNull()->PeerKeepaliveIntervalMs(), 0u) << "bob heard A stop";
 }
 
+// A link held warm sits quiet for longer than the cold window, as a request kept waiting for its answer does. The
+// holder lets go as it sends its last data (the answer, then the channel's close): the link is judged against the cold
+// window from that moment, not from the last packet it heard, so what it sent can still be answered. A peer that is
+// gone still goes, within one cold window of the let-go, and a hold taken and dropped again adds nothing.
+TEST(PeerLinkTest, ALinkLetGoAfterAQuietHoldGetsTheColdWindowFromTheLetGo) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(/*lossy=*/true);
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
+  ASSERT_TRUE(static_cast<bool>(bob_addr));
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
+  bool associated = false;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
+  fixture->PumpUntil([&] { return associated; });
+  ASSERT_TRUE(associated);
+  const LinkHandle handle = fixture->mgr_a->FindLink("bob")->Handle();
+  std::optional<LinkEvent> dropped;
+  int64_t dropped_at = 0;
+  fixture->mgr_a->AddLinkEventListener([&](const LinkEvent& event) {
+    if (event.kind == LinkEvent::Kind::Dropped && event.handle == handle) {
+      dropped = event;
+      dropped_at = fixture->clock->NowMs();
+    }
+  });
+  const auto last_rx = [&] {
+    int64_t rx = 0;
+    fixture->mgr_a->WithLiveLink(handle, [&](PeerLink& link) { rx = link.ConnectionOrNull()->LastAuthRxMs(); });
+    return rx;
+  };
+
+  fixture->mgr_a->MarkWarm("bob"); // its keepalive asks for an echo, and bob's is the last packet heard
+  fixture->PumpTimed([] { return false; }, 7000, 100);
+  ASSERT_FALSE(dropped.has_value()) << "held warm, the quiet link lives";
+  ASSERT_GT(fixture->clock->NowMs() - last_rx(), adp::kAliveTimeoutMs) << "quiet longer than the cold window";
+
+  fixture->lossy_b->SetDropRate(1.0); // bob is gone from here on, or its answer is still on the way
+  fixture->mgr_a->ClearWarm("bob");
+  const int64_t let_go = fixture->clock->NowMs();
+  fixture->PumpTimed([] { return false; }, 3000, 100);
+  ASSERT_FALSE(dropped.has_value()) << "let go after a quiet hold, the link still has the cold window";
+
+  fixture->mgr_a->MarkWarm("bob"); // taken again, and let go again: nothing heard between
+  fixture->PumpTimed([] { return false; }, 500, 100);
+  fixture->mgr_a->ClearWarm("bob");
+  fixture->PumpTimed([&] { return dropped.has_value(); }, 10000, 100);
+  ASSERT_TRUE(dropped.has_value()) << "a peer that is gone still goes";
+  EXPECT_EQ(dropped->reason, LinkDropReason::ConnectionDead);
+  EXPECT_LE(dropped_at - let_go, adp::kAliveTimeoutMs + 200) << "within one cold window of the first let-go";
+  EXPECT_GE(dropped_at - let_go, adp::kAliveTimeoutMs) << "not before it";
+}
+
 // A peer reached through a relay rides a nested link over the relay link, and a nested link
 // sends no keepalives. The tier wanted of it (chat's warm mark, a call's hot channel) keeps the relay link
 // below it up, so a quiet spell after a call does not take the carrier with it; once nothing wants it, the relay

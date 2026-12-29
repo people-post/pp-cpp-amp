@@ -1,6 +1,6 @@
 # ADP keepalive (NAT / association maintenance)
 
-**Status:** v2 (2026-09-24) — cadence-aware liveness + echo + dead-peer eviction
+**Status:** v2 (2026-09-24) — cadence-aware liveness + echo + dead-peer eviction; the let-go window (v9.20)
 
 ## Purpose
 
@@ -17,7 +17,8 @@ window = max(kAliveTimeoutMs (5 s), 5/2 × max(local cadence, peer cadence))
 - *local cadence* — the interval we announced in our last scheduled keepalive (0 after `StopKeepalive`);
 - *peer cadence* — the interval the peer announced in its last keepalive (0 = none / stopped).
 
-`LooksAlive(now)` = authenticated RX within `window`. The 5/2 factor tolerates ~2 lost keepalives.
+`LooksAlive(now)` = authenticated RX within `window`, or this side let go of its cadence less than the cold window ago
+(below, v9.20). The 5/2 factor tolerates ~2 lost keepalives.
 
 v1 used a fixed 5 s window on the receiver whatever the sender's tier, so a warm/hot sender (60 s / 20 s) was evicted by its cold peer after 5 s (dogfood 2026-09-24: relay reservations dropped).
 
@@ -55,6 +56,21 @@ A link keeps the **highest** of three sources (the first two since v3.5.0):
 - Warm/hot links are **not** exempt from eviction: with echoes, silence past the window means dead (reason `connection-dead` in `LinkEvent`). A closed Connection is evicted immediately.
 - `ClearWarm` — and the last channel asking for a tier closing — sends a stop notice (cadence 0, no echo) so both ends return to the cold window, unless the other source still keeps the link up.
 - `PeerLinkManager::Tick` sends due keepalives **before** eviction, so a freshly warmed link announces its cadence before it is judged against the cold window.
+- A link **let go** is judged against the cold window from the moment it was let go (v9.20): when this side's cadence
+  stops (`StopKeepalive`: `ClearWarm`, or the last channel asking for a tier closing or lowering it), the connection
+  keeps the let-go time, and `LooksAlive` holds until the later of its last authenticated RX plus its window and the
+  let-go plus the cold window (`Connection::AliveUntilMs`). Letting go never shortens a link's life. Before, the
+  window fell back at once and was measured from the last RX: a link quiet under its hold for longer than the cold
+  window (a request held for its answer) was evicted at the next sweep, with what it had just sent (the answer, as
+  the hold ended) still queued.
+  - *What bounds it:* only the first let-go since the last authenticated RX counts. A hold taken and dropped again
+    with nothing heard between adds nothing: while held, the hold's own window (from the last RX) applies, and once
+    let go again the first let-go's cold window does. So past its last RX a link lives at most the longer of its
+    hold's window and the first let-go's delay plus the cold window. A peer that is gone still goes, within one cold
+    window of being let go; a new hold's keepalive asks for an echo and starts the unanswered-send window too
+    (below).
+  - It reaches any holder that sends its last data as it lets go (the answer to a held request, a final message on a
+    channel that held its link). Test: `PeerLinkTest.ALinkLetGoAfterAQuietHoldGetsTheColdWindowFromTheLetGo`.
 
 Configure cadences via `PeerLinkConfig::keepalive_hot_interval` / `keepalive_warm_interval`; products choose tiers.
 

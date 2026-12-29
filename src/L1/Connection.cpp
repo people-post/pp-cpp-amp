@@ -142,7 +142,16 @@ bool Connection::LooksAlive(int64_t now_ms) const {
   if (closed_ || last_auth_rx_ms_ == 0) {
     return false;
   }
-  return (now_ms - last_auth_rx_ms_) <= LivenessWindowMs();
+  return now_ms <= AliveUntilMs();
+}
+
+int64_t Connection::AliveUntilMs() const {
+  if (last_auth_rx_ms_ == 0) {
+    return 0;
+  }
+  const int64_t heard = last_auth_rx_ms_ + LivenessWindowMs();
+  const int64_t let_go = let_go_ms_ > last_auth_rx_ms_ ? let_go_ms_ + params_.alive_timeout_ms : 0;
+  return std::max(heard, let_go);
 }
 
 int64_t Connection::LivenessWindowMs() const {
@@ -165,6 +174,9 @@ Connection::Roe<void> Connection::StopKeepalive(const int64_t now_ms) {
     return Roe<void>();
   }
   local_keepalive_interval_ms_ = 0;
+  if (let_go_ms_ <= last_auth_rx_ms_) {
+    let_go_ms_ = now_ms; // the first let-go since the last RX: judged against the cold window from now
+  }
   return SendKeepalivePacket(now_ms, 0, 0);
 }
 

@@ -2230,7 +2230,7 @@ int64_t PeerLinkManager::ComputeSweepDueLocked(const int64_t now) {
       note(now);
       return;
     }
-    note(conn->LastAuthRxMs() + conn->LivenessWindowMs() + 1); // LooksAlive ends
+    note(conn->AliveUntilMs() + 1); // LooksAlive ends
     if (UnansweredSendWindowMsLocked() > 0 && link.SuspectSinceMs() == 0 && conn->UnansweredSinceMs() != 0) {
       note(conn->UnansweredSinceMs() + UnansweredSendWindowMsLocked()); // its sends unanswered for the window
     }

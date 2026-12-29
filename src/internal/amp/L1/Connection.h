@@ -181,7 +181,16 @@ public:
   bool HasOutstanding() const { return !outstanding_.empty(); }
   void OnPathChange(PathChangeHandler handler) { on_path_change_ = std::move(handler); }
 
+  /** Heard from within its liveness window, or let go less than the cold window ago (AliveUntilMs). */
   bool LooksAlive(int64_t now_ms) const;
+  /**
+   * The last ms it looks alive at: its last authenticated RX plus LivenessWindowMs, or, when this side let go of its
+   * keepalive cadence since that RX (StopKeepalive), the moment it let go plus the cold window, whichever is later.
+   * Letting go never shortens a link's life: a link quiet under a long cadence gets the cold window from the moment
+   * it is let go, not from its last RX. Only the first let-go since an RX counts, so a cadence taken and dropped again
+   * on a peer that is gone adds one cold window, not one each time. 0 if nothing was heard yet.
+   */
+  int64_t AliveUntilMs() const;
   /** max(kAliveTimeoutMs, 5/2 × max(local, peer keepalive interval)). */
   int64_t LivenessWindowMs() const;
   /** Interval the peer announced in its last keepalive (0 = none / stopped). */
@@ -317,6 +326,8 @@ private:
   void MarkClosed();
   PathChangeHandler on_path_change_;
   int64_t last_auth_rx_ms_ = 0;
+  /** When this side last let go of its keepalive cadence (StopKeepalive) after an RX; 0 if not since. */
+  int64_t let_go_ms_ = 0;
   int64_t unanswered_since_ms_ = 0;
   uint64_t auth_rx_count_ = 0;
   /** Newest authenticated wire timestamp (serial order): seq-0 control packets are fresh only past it. */

@@ -322,3 +322,27 @@ so a relay-only probe was not an option; the choice was one window for both: ~7 
 outages), 15 s (rides through short outages, frees in ~17 s), or 50 s (the old hot window). 15 s, tunable
 (`PeerLinkConfig::unanswered_send_window`, carried by a host's limits).
 
+
+## A033 — A link let go is judged by the cold window from the let-go
+
+**Date:** 2026-12-29  
+**Status:** Accepted (Net, the owner), built in v9.20.0.  
+**Decision:** When this side's keepalive cadence stops (`StopKeepalive`: `ClearWarm`, or the last channel asking for
+a tier closing or lowering it), the connection keeps the moment it let go, and the link looks alive until the later of
+its last authenticated receive plus its liveness window and the let-go plus the cold window
+(`Connection::AliveUntilMs`; the link's walk is due then too). Only the first let-go since the last authenticated
+receive counts.  
+**Rationale:** A held link may sit quiet for most of its long window: a request held for its answer holds its link
+while it waits, and the peer echoes the first keepalive and then says nothing. The answer ends the hold, so the window
+fell at once to the cold window measured from the last receive, already past it, and the link was evicted at the next
+sweep with the answer still queued (a lab with a busy uplink: 7–16 answers a minute lost, `connection-dead`, cadence
+0). Warming already had its rule (a freshly warmed link announces its cadence before it is judged); letting go had
+none. Generic: any holder that sends its last data as it lets go.  
+**Bound:** letting go never shortens a link's life, and adds at most one cold window past the first let-go since the
+last receive. A hold taken and dropped again on a peer that is gone does not keep it: while held, the hold's window
+from the last receive applies; let go again, the first let-go's cold window does. A new hold's keepalive asks for an
+echo and starts the unanswered-send window (A032).  
+**Alternatives rejected:** keeping a held channel open until the peer closes it (each holder would work around the
+rule, and a final message on a channel that closes as it sends is ordinary); a grace after every let-go (a holder
+taking and dropping a hold on a dead peer would keep it for good); counting the stop notice as an answer (it is this
+side's own send).
