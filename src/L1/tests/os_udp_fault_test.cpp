@@ -15,6 +15,7 @@
 #include <unistd.h>
 #endif
 
+#include <atomic>
 #include <chrono>
 #include <optional>
 #include <span>
@@ -45,14 +46,7 @@ struct OsUdpDatagramIoTestPeer {
     return std::unique_ptr<OsUdpDatagramIo>(new OsUdpDatagramIo(opened->first, opened->second, {}, false));
   }
   /** Closes the socket behind the io's back, as a reopen's first step does, so a test can take its port between. */
-  static void LoseSocket(OsUdpDatagramIo& io) {
-#if defined(_WIN32)
-    ::closesocket(static_cast<SOCKET>(io.fd_));
-#else
-    ::close(io.fd_);
-#endif
-    io.fd_ = -1;
-  }
+  static void LoseSocket(OsUdpDatagramIo& io) { io.CloseSocket(); }
 };
 
 } // namespace pp::adp
@@ -445,6 +439,29 @@ TEST(OsUdpPortTest, AReopenGivesUpAPortTheSystemPickedThatIsNowHeld) {
   const uint16_t after = io.LocalEndpoint().port;
   EXPECT_NE(after, before);
   EXPECT_TRUE(HearsIpv4(io, after));
+}
+
+// LocalEndpoint() is read from any thread while a reopen on the socket's own thread may change it (a race a
+// thread sanitizer run names).
+TEST(OsUdpPortTest, TheLocalEndpointIsReadFromAnotherThreadWhileAReopenRuns) {
+  auto bound = pp::adp::OsUdpDatagramIo::Bind(DualStack(0));
+  if (!bound) {
+    GTEST_SKIP() << "no dual-stack UDP here";
+  }
+  pp::adp::OsUdpDatagramIo& io = **bound;
+  std::atomic<bool> done{false};
+  std::thread reader([&] {
+    while (!done.load()) {
+      EXPECT_NE(io.LocalEndpoint().port, 0);
+    }
+  });
+  for (int i = 0; i < 20; ++i) {
+    pp::adp::OsUdpDatagramIoTestPeer::LoseSocket(io);
+    auto holder = HoldIpv4(io.LocalEndpoint().port); // the port given up: each reopen writes a new endpoint
+    EXPECT_TRUE(static_cast<bool>(io.Reopen()));
+  }
+  done = true;
+  reader.join();
 }
 
 // A port the caller named stays its port: held on IPv4 by the time of a reopen, the reopen fails as Bind would.
