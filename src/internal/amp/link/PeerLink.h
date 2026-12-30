@@ -48,10 +48,11 @@ struct PeerLinkHostPorts {
   std::function<void(LinkHandle link)> schedule_drop;
   /** Request parent erase of a Connected link whose connection closed (deferred like schedule_drop). */
   std::function<void(LinkHandle link)> schedule_drop_closed;
-  /** Dual-dial: adopt dial alias onto surviving Connected link. */
-  std::function<void(std::string remote_peer_id, std::string dial_alias)> schedule_adopt_alias;
-  /** True if another Connected Session already exists for remote PeerId. */
-  std::function<bool(const std::string& remote_peer_id)> has_other_connected;
+  /** Dual-dial: adopt the loser's dial alias onto the surviving Connected link of its kind (`transport`). */
+  std::function<void(std::string remote_peer_id, std::string dial_alias, TransportClass transport)>
+      schedule_adopt_alias;
+  /** True if a Connected link of kind `transport` (direct or relayed) exists for remote PeerId. */
+  std::function<bool(const std::string& remote_peer_id, TransportClass transport)> has_other_connected;
 };
 
 /** One ADP association + AMP session + channel mux to a remote peer. Io-thread affine.

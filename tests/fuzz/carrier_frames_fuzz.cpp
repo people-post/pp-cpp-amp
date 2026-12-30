@@ -25,8 +25,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
   host.on_established = [](PeerLink&) { return true; };
   host.schedule_drop = [](LinkHandle) {};
   host.schedule_drop_closed = [](LinkHandle) {};
-  host.schedule_adopt_alias = [](std::string, std::string) {};
-  host.has_other_connected = [](const std::string&) { return false; };
+  host.schedule_adopt_alias = [](std::string, std::string, TransportClass) {};
+  host.has_other_connected = [](const std::string&, TransportClass) { return false; };
   auto carrier = std::make_shared<ChannelSession>();
   auto link = std::make_unique<PeerLink>("far-peer", "", false, carrier, fuzz::FuzzIdentity(1), std::move(host));
   link->StartInboundHandshake([](PeerLink::LinkRoe) {});
