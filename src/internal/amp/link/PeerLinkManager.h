@@ -471,7 +471,6 @@ private:
   LinkStateView::KeyState KeyStateLocked(const std::string& peer_key, std::chrono::steady_clock::time_point now) const;
   /** ResolveConnectedLink, else the key's own link (a dial in flight) — for channel waits / binds. */
   PeerLink* ResolveLinkLocked(const std::string& peer_key);
-  PeerLink* FindAnyConnectedLinkForRemotePeerId(const std::string& remote_peer_id);
   PeerLink* ElectDualDialWinner(PeerLink& existing, PeerLink& candidate) const;
   /** `max_links` reached, not counting links whose peer already closed (Tick evicts those). */
   bool AtLinkCapacityLocked() const;
@@ -509,7 +508,8 @@ private:
   void EmitLinkEvent(LinkEvent event);
   LinkEvent MakeLinkEvent(LinkEvent::Kind kind, PeerLink& link) const;
   void WatchPathChanges(PeerLink& link);
-  void ScheduleAdoptDialAlias(std::string remote_peer_id, std::string dial_alias);
+  /** At the next Tick, bind `dial_alias` to the Connected link to `remote_peer_id` of kind `transport`, if any. */
+  void ScheduleAdoptDialAlias(std::string remote_peer_id, std::string dial_alias, TransportClass transport);
   void MaybeSendKeepalives(int64_t now_ms);
   /** Each link's carried tier: the highest of the Connected nested links riding its mux. */
   void UpdateCarriedKeepaliveTiersLocked();
@@ -659,7 +659,13 @@ private:
   HostResolveFn host_resolver_;
   /** Dial keys whose active candidate's hostname is being resolved (waiters queue meanwhile). */
   std::unordered_set<std::string> resolving_;
-  std::vector<std::pair<std::string, std::string>> pending_alias_adopt_;
+  /** A dual dial's lost outbound link: its alias goes to the peer's Connected link of its kind (Tick). */
+  struct AliasAdopt {
+    std::string remote_peer_id;
+    std::string dial_alias;
+    TransportClass transport = TransportClass::Adp;
+  };
+  std::vector<AliasAdopt> pending_alias_adopt_;
   struct ChannelOpenWaiter {
     /** Resolved like ResolveConnectedLink (else the key's dial) — unless `link` is set. */
     DialKey key;

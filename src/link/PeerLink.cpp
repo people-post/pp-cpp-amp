@@ -867,17 +867,18 @@ void PeerLink::FinishEstablishment(MshAdpEstablished established) {
   handshake_.reset();
   phase_ = PeerLinkPhase::Connected;
   if (!host_.on_established || !host_.on_established(*this)) {
-    // Dual-dial loser ([A026]): tear down this link after stack unwinds. If another Connected
-    // Session to the same remote remains, association still succeeded for waiters.
+    // Dual-dial loser ([A026]): tear down this link after stack unwinds. If a Connected link of its own kind (direct
+    // or relayed) to the same remote remains, the association succeeded for its waiters, on that link.
     phase_ = PeerLinkPhase::Backoff;
     const std::string drop_key = peer_key_; // dial alias for the survivor
     const std::string remote = remote_peer_id_;
-    const bool assoc_ok = !remote.empty() && host_.has_other_connected && host_.has_other_connected(remote);
+    const bool assoc_ok =
+        !remote.empty() && host_.has_other_connected && host_.has_other_connected(remote, Transport());
     if (host_.schedule_drop) {
       host_.schedule_drop(Handle());
     }
     if (assoc_ok && outbound_ && host_.schedule_adopt_alias) {
-      host_.schedule_adopt_alias(remote, drop_key);
+      host_.schedule_adopt_alias(remote, drop_key, Transport());
     }
     if (establish_cb_) {
       if (assoc_ok) {

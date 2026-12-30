@@ -371,23 +371,6 @@ PeerLink* PeerLinkManager::FindConnectedLinkForPeerId(const std::string& peer_id
   return nullptr;
 }
 
-PeerLink* PeerLinkManager::FindAnyConnectedLinkForRemotePeerId(const std::string& remote_peer_id) {
-  std::lock_guard lock(strand_mu_);
-  if (remote_peer_id.empty()) {
-    return nullptr;
-  }
-  PeerLink* found = nullptr;
-  table_.ForEach([&](PeerLink& link) {
-    if (found) {
-      return;
-    }
-    if (link.Phase() == PeerLinkPhase::Connected && link.RemotePeerId() == remote_peer_id) {
-      found = &link;
-    }
-  });
-  return found;
-}
-
 PeerLink* PeerLinkManager::ElectDualDialWinner(PeerLink& existing, PeerLink& candidate) const {
   std::lock_guard lock(strand_mu_);
   return DualDialElector::Elect(existing, candidate, local_peer_id_, endpoint_.GetClock().NowMs());
@@ -403,12 +386,12 @@ void PeerLinkManager::DropLink(const std::string& peer_key, const LinkDropReason
 void PeerLinkManager::DropLinkNow(PeerLink& live, const LinkDropReason reason) {
   PeerLink* link = &live;
   // A dial under way on this link ends with it, now: its waiters told, its place among the dials given back, with no
-  // backoff and no next candidate. Dropped because another link to the same peer is connected (a dual dial's, or one
-  // taking its key), the dial succeeds on that link and proves nothing about its own address.
+  // backoff and no next candidate. Dropped because a direct link to the same peer is connected (a dual dial's, or one
+  // taking its key), the dial succeeds on that link and proves nothing about its own address. A relayed link never
+  // stands for a direct dial, as for EnsureAssociation's lookup by PeerId: with no direct link, the dial fails.
   if (link->IsOutbound() && !link->IsCarrierBacked() && link->DialUnderWay()) {
     const bool for_another = (reason == LinkDropReason::DualDialLost || reason == LinkDropReason::Displaced) &&
-                             !link->RemotePeerId().empty() &&
-                             FindAnyConnectedLinkForRemotePeerId(link->RemotePeerId()) != nullptr;
+                             FindConnectedLinkByPeerId(link->RemotePeerId(), TransportClass::Adp) != nullptr;
     if (for_another) {
       if (link->StopDialUntold()) {
         EndDialForAnotherLinkLocked(link->PeerKey());
@@ -539,12 +522,13 @@ void PeerLinkManager::DropLinkByHandle(const LinkHandle handle, const LinkDropRe
   }
 }
 
-void PeerLinkManager::ScheduleAdoptDialAlias(std::string remote_peer_id, std::string dial_alias) {
+void PeerLinkManager::ScheduleAdoptDialAlias(std::string remote_peer_id, std::string dial_alias,
+                                             const TransportClass transport) {
   std::lock_guard lock(strand_mu_);
   if (remote_peer_id.empty() || dial_alias.empty()) {
     return;
   }
-  pending_alias_adopt_.emplace_back(std::move(remote_peer_id), std::move(dial_alias));
+  pending_alias_adopt_.push_back({std::move(remote_peer_id), std::move(dial_alias), transport});
 }
 
 size_t PeerLinkManager::CountConnectedLinksForPeerId(const std::string& peer_id) const {
@@ -2111,10 +2095,13 @@ void PeerLinkManager::Tick(const bool sweep) {
   if (!pending_alias_adopt_.empty()) {
     auto pending = std::move(pending_alias_adopt_);
     pending_alias_adopt_.clear();
-    for (auto& [remote, alias] : pending) {
-      if (auto* winner = FindAnyConnectedLinkForRemotePeerId(remote)) {
-        if (winner->PeerKey() != alias) {
-          BindDialAlias(winner->Id(), alias);
+    // The lost link's alias goes to the winner of its election: the peer's Connected link of its own kind. With none,
+    // the alias stays free: a key no link holds resolves by its PeerId (ResolveConnectedLink), and a direct dial under
+    // it is not answered by a relayed link.
+    for (const auto& adopt : pending) {
+      if (auto* winner = FindConnectedLinkByPeerId(adopt.remote_peer_id, adopt.transport)) {
+        if (winner->PeerKey() != adopt.dial_alias) {
+          BindDialAlias(winner->Id(), adopt.dial_alias);
         }
       }
     }
@@ -2810,11 +2797,14 @@ PeerLinkHostPorts PeerLinkManager::MakeHostPorts() {
       // PeerLink only schedules its own drop when it loses dual-dial election.
       .schedule_drop = [this](LinkHandle link) { ScheduleDropLink(link, LinkDropReason::DualDialLost); },
       .schedule_drop_closed = [this](LinkHandle link) { ScheduleDropLink(link, LinkDropReason::ConnectionClosed); },
-      .schedule_adopt_alias = [this](
-                                  std::string remote,
-                                  std::string alias) { ScheduleAdoptDialAlias(std::move(remote), std::move(alias)); },
+      .schedule_adopt_alias =
+          [this](std::string remote, std::string alias, const TransportClass transport) {
+            ScheduleAdoptDialAlias(std::move(remote), std::move(alias), transport);
+          },
       .has_other_connected =
-          [this](const std::string& remote) { return FindAnyConnectedLinkForRemotePeerId(remote) != nullptr; },
+          [this](const std::string& remote, const TransportClass transport) {
+            return FindConnectedLinkByPeerId(remote, transport) != nullptr;
+          },
   };
 }
 
