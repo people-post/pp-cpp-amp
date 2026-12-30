@@ -633,6 +633,11 @@ private:
   /** `peer_key`'s dial ends: its waiters, taken out, and its facts go. Every end of a dial comes here. */
   std::vector<LinkCb> EndDialLocked(const std::string& peer_key);
   /**
+   * `peer_key`'s dial ended because another link to its peer is connected (its own link dropped mid-handshake): its
+   * waiters hear success, its place among the dials is given back; its address is neither promoted nor proved.
+   */
+  void EndDialForAnotherLinkLocked(const std::string& peer_key);
+  /**
    * The attempt on `handle` failed for `reason`: note its address in the dial's facts when it was proved as it started,
    * and what the peer said when the failure was the peer's word (LinkEvent::proved_answer).
    */

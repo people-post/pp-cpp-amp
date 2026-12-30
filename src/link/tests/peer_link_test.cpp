@@ -3939,6 +3939,79 @@ TEST(PeerLinkTest, ACandidateThatAnswersKeepsTheFullDialBudget) {
   EXPECT_EQ(fixture->mgr_a->Book().Find("bob")->multiaddr, *good) << "connected on the address that answered";
 }
 
+// A dial to bob at addresses that never answer is displaced by bob's own link to us, connected meanwhile: the
+// dial's waiter is told it succeeded, on that other link. The address it was trying proves nothing: it is not
+// proved, the candidate order is unchanged, and the dial gives back its place among the dials.
+TEST(PeerLinkTest, ADialDisplacedByAnotherLinkSucceedsAndProvesNothingAboutItsAddress) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  fixture->ep_a->SetAcceptEnabled(true);
+
+  const std::string dead1 = "/ip4/203.0.113.1/udp/59998/adp/2/p2p/QmBob";
+  const std::string dead2 = "/ip4/203.0.113.1/udp/59999/adp/2/p2p/QmBob";
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {dead1, dead2}, AddressProof::Unproven)));
+  fixture->mgr_a->Book().Config().dial_attempt_timeout = std::chrono::milliseconds(30);
+  fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(5000);
+  ASSERT_NE(fixture->mgr_a->Book().Find("bob"), nullptr);
+  const auto order_before = fixture->mgr_a->Book().Find("bob")->candidates;
+  ASSERT_EQ(order_before, (std::vector<std::string>{dead1, dead2}));
+
+  std::optional<bool> first_ok;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { first_ok = result.isOk(); });
+  ASSERT_EQ(fixture->mgr_a->Book().ConcurrentDials(), 1u);
+  // The first address times out; the dial moves on to the second.
+  for (int i = 0; i < 20 && fixture->mgr_a->Book().Find("bob")->multiaddr != dead2; ++i) {
+    fixture->clock->Advance(10);
+    fixture->mgr_a->Tick();
+  }
+  ASSERT_EQ(fixture->mgr_a->Book().Find("bob")->multiaddr, dead2);
+  const auto under_way = [&] {
+    const auto* link = fixture->mgr_a->FindLink("bob");
+    return link && link->DialUnderWay();
+  };
+  for (int i = 0; i < 5 && !under_way(); ++i) { // the retry starts at the next Tick
+    fixture->clock->Advance(1);
+    fixture->mgr_a->Tick();
+  }
+  ASSERT_TRUE(under_way());
+
+  // Bob dials us; the link stays apart from A's dial, which is still under way.
+  ASSERT_TRUE(
+      static_cast<bool>(fixture->mgr_b->RegisterEndpoint("alice", *FormatAdpMultiaddr(fixture->addr_a, "QmAlice"))));
+  std::optional<bool> bob_ok;
+  fixture->mgr_b->EnsureAssociation("alice", [&](LinkRoe result) { bob_ok = result.isOk(); });
+  for (int i = 0; i < 200 && fixture->mgr_a->FindConnectedInboundLink() == nullptr; ++i) {
+    fixture->pump_a->Pump(); // Pump only: keep A's dial under way
+    fixture->pump_b->Pump();
+  }
+  ASSERT_NE(fixture->mgr_a->FindConnectedInboundLink(), nullptr);
+  ASSERT_FALSE(first_ok.has_value()) << "A's dial must still be under way";
+  const auto* dialing = fixture->mgr_a->FindLink("bob");
+  ASSERT_NE(dialing, nullptr);
+  ASSERT_TRUE(dialing->IsOutbound()) << "the dial key names A's dial, not the inbound link";
+  ASSERT_TRUE(dialing->DialUnderWay());
+
+  // The next association prefers the connected link and displaces A's dial.
+  std::optional<bool> second_ok;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { second_ok = result.isOk(); });
+  for (int i = 0; i < 10 && (!first_ok || !second_ok); ++i) {
+    fixture->pump_a->Pump();
+    fixture->pump_b->Pump();
+  }
+  ASSERT_TRUE(first_ok.has_value()) << "the displaced dial's waiter is told";
+  EXPECT_TRUE(*first_ok) << "it succeeded, on the other link";
+  ASSERT_TRUE(second_ok.has_value());
+  EXPECT_TRUE(*second_ok);
+  EXPECT_TRUE(fixture->mgr_a->IsConnected("bob"));
+
+  EXPECT_FALSE(fixture->mgr_a->Book().IsProved("bob", dead2)) << "no handshake completed there";
+  EXPECT_FALSE(fixture->mgr_a->Book().IsProved("bob", dead1));
+  ASSERT_NE(fixture->mgr_a->Book().Find("bob"), nullptr);
+  EXPECT_EQ(fixture->mgr_a->Book().Find("bob")->candidates, order_before);
+  EXPECT_EQ(fixture->mgr_a->Book().ConcurrentDials(), 0u) << "the dial gave back its place";
+}
+
 // A yielding dial to a peer that answers keeps the full dial budget too, also at its only address: the short budget is
 // for an address that has not answered.
 TEST(PeerLinkTest, AYieldingDialThatIsAnsweredKeepsTheFullDialBudget) {
