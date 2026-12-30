@@ -69,6 +69,11 @@ struct SocketCheck {
    * that is now in use is given up for another), and the links probed.
    */
   bool reopened = false;
+  /**
+   * The reopen came back on another port (v9.31): the socket's LocalEndpoint() says it. What the host states of its
+   * addresses, its port mappings and its records follow it.
+   */
+  bool port_changed = false;
   /** Alive now: the first probe answered, or the one after the reopen did. */
   bool alive = false;
   /** Why it was dead, and why the reopen or the probe after it failed. */

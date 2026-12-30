@@ -614,6 +614,11 @@ Roe<std::unique_ptr<OsUdpDatagramIo>> OsUdpDatagramIo::Bind(const IpEndpoint& lo
   return std::unique_ptr<OsUdpDatagramIo>(new OsUdpDatagramIo(opened->first, opened->second, options, named));
 }
 
+IpEndpoint OsUdpDatagramIo::LocalEndpoint() const {
+  std::lock_guard lock(local_mu_);
+  return local_;
+}
+
 Roe<void> OsUdpDatagramIo::Reopen() {
   // A socket the poll called closed is not ours to close any more (its number may be another file's).
   if (socket_fault_.load(std::memory_order_relaxed) == SocketFault::Closed) {
@@ -626,14 +631,18 @@ Roe<void> OsUdpDatagramIo::Reopen() {
   poll_pause_ = std::chrono::milliseconds(0);
   socket_paused_until_ = {};
   // The port it had first; one the system picked may be given up for another.
+  const IpEndpoint kept_local = LocalEndpoint();
   auto opened = OpenOnOwnPort(
-      local_, options_, [kept = local_.port](const int attempt) { return attempt == 0 ? kept : uint16_t{0}; },
+      kept_local, options_, [kept = kept_local.port](const int attempt) { return attempt == 0 ? kept : uint16_t{0}; },
       port_named_ ? 1 : kPortTries);
   if (!opened) {
     return opened.error();
   }
   fd_ = opened->first;
-  local_ = opened->second;
+  {
+    std::lock_guard lock(local_mu_);
+    local_ = opened->second;
+  }
   gso_ok_ = UdpSegmentSupported(fd_);
   receive_drops_.store(-1, std::memory_order_relaxed);
   return {};

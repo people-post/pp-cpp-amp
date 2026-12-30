@@ -30,6 +30,8 @@ public:
   bool dead = false;
   bool fail_receives = false;
   bool reopen_fails = false;
+  /** The port a reopen comes back on (a port the system picked that was in use); 0: its own. */
+  uint16_t reopen_port = 0;
   int reopens = 0;
 
   pp::Roe<void> SendTo(const IpEndpoint& peer, std::span<const uint8_t> datagram) override {
@@ -47,11 +49,18 @@ public:
     }
     return inner_->RecvFrom();
   }
-  IpEndpoint LocalEndpoint() const override { return inner_->LocalEndpoint(); }
+  IpEndpoint LocalEndpoint() const override {
+    IpEndpoint local = inner_->LocalEndpoint();
+    if (moved_port_ != 0) {
+      local.port = moved_port_;
+    }
+    return local;
+  }
   pp::Roe<void> Reopen() override {
     if (reopen_fails) {
       return pp::Error("bind: Address already in use");
     }
+    moved_port_ = reopen_port;
     ++reopens;
     dead = false;
     fail_receives = false;
@@ -60,6 +69,7 @@ public:
 
 private:
   std::shared_ptr<pp::adp::MemoryDatagramIo> inner_;
+  uint16_t moved_port_ = 0;
 };
 
 struct Node {
@@ -123,6 +133,20 @@ TEST(SocketCheckTest, ADeadSocketIsReopenedOnItsPortAndThenAnswers) {
   EXPECT_TRUE(check.alive);
   EXPECT_NE(check.error.find("nothing received"), std::string::npos) << check.error;
   EXPECT_EQ(n.io->reopens, 1);
+  EXPECT_FALSE(check.port_changed);
+}
+
+// A reopen that came back on another port says so: the host's addresses and mappings follow the new one.
+TEST(SocketCheckTest, AReopenOnAnotherPortSaysSo) {
+  Node n;
+  n.io->dead = true;
+  n.io->reopen_port = 1001;
+  n.runtime->CheckSocket(SocketCheckReason::Requested);
+  n.Run(3000);
+  ASSERT_EQ(n.checks->size(), 1u);
+  EXPECT_TRUE((*n.checks)[0].reopened);
+  EXPECT_TRUE((*n.checks)[0].port_changed);
+  EXPECT_EQ(n.stack->LocalEndpoint().port, 1001);
 }
 
 TEST(SocketCheckTest, AReopenThatFailsSaysSo) {

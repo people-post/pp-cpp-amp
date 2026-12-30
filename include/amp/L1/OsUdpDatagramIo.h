@@ -61,7 +61,7 @@ public:
    */
   bool WaitReadable(std::chrono::milliseconds timeout) override;
   void WakeWaiter() override;
-  IpEndpoint LocalEndpoint() const override { return local_; }
+  IpEndpoint LocalEndpoint() const override;
   std::optional<DatagramIoStats> Stats() const override;
   /**
    * Binds `LocalEndpoint()` again with the same options, as Bind does: it keeps its port when it can. A port the
@@ -127,6 +127,8 @@ private:
   std::unique_ptr<RecvBatchBuffers> batch_;
 
   int fd_ = -1;
+  /** Written by Reopen (a port the system picked may change); read from any thread. */
+  mutable std::mutex local_mu_;
   IpEndpoint local_;
   UdpSocketOptions options_;
   /** Bind was asked for a port (non-zero): a reopen keeps it or fails. False: the system picked it. */
