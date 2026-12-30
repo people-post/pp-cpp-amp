@@ -3839,12 +3839,93 @@ TEST(DialBookTest, RegisterEndpointsKeepsOrderedCandidates) {
   ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {bad, good})));
   ASSERT_EQ(book.Find("k")->candidates.size(), 2u);
   EXPECT_EQ(book.Find("k")->multiaddr, bad);
-  EXPECT_TRUE(book.AdvanceDialCandidate("k"));
+  EXPECT_TRUE(book.AdvanceDialCandidate("k", bad));
   EXPECT_EQ(book.Find("k")->multiaddr, good);
-  EXPECT_FALSE(book.AdvanceDialCandidate("k"));
+  EXPECT_FALSE(book.AdvanceDialCandidate("k", good));
   book.PromoteDialWinner("k", good);
   EXPECT_EQ(book.Find("k")->multiaddr, good);
   EXPECT_EQ(book.Find("k")->candidates.front(), good);
+}
+
+// The candidates replaced while one was dialled: its failure makes the new list's first candidate the active one.
+TEST(DialBookTest, AFailureAfterAReplacedListGoesToItsFirstCandidate) {
+  DialBook book({});
+  const std::string peer = "QmCand";
+  const std::string old_address = "/ip4/10.0.0.99/udp/1/adp/2/p2p/" + peer;
+  const std::string first = "/ip4/10.0.0.1/udp/2/adp/2/p2p/" + peer;
+  const std::string second = "/ip4/10.0.0.2/udp/3/adp/2/p2p/" + peer;
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {old_address})));
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {first, second})));
+  EXPECT_TRUE(book.AdvanceDialCandidate("k", old_address));
+  EXPECT_EQ(book.Find("k")->multiaddr, first);
+  EXPECT_TRUE(book.AdvanceDialCandidate("k", first));
+  EXPECT_EQ(book.Find("k")->multiaddr, second);
+  EXPECT_FALSE(book.AdvanceDialCandidate("k", second));
+}
+
+// The replacing list names the failed address: the dial goes on after it, wherever it now stands.
+TEST(DialBookTest, AFailureGoesOnAfterTheFailedAddressInTheList) {
+  DialBook book({});
+  const std::string peer = "QmCand";
+  const std::string a = "/ip4/10.0.0.1/udp/1/adp/2/p2p/" + peer;
+  const std::string b = "/ip4/10.0.0.2/udp/2/adp/2/p2p/" + peer;
+  const std::string c = "/ip4/10.0.0.3/udp/3/adp/2/p2p/" + peer;
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {a, b, c})));
+  ASSERT_TRUE(book.AdvanceDialCandidate("k", a));
+  ASSERT_EQ(book.Find("k")->multiaddr, b);
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {a, b, c}))); // the same list again, while b is dialled
+  EXPECT_TRUE(book.AdvanceDialCandidate("k", b));
+  EXPECT_EQ(book.Find("k")->multiaddr, c) << "b is not dialled twice, a not again";
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {c, a}))); // the failed address last
+  EXPECT_FALSE(book.AdvanceDialCandidate("k", a));
+}
+
+// A failed address the list names in another form: the dial goes on after it.
+TEST(DialBookTest, AFailureGoesOnAfterItsAddressInAnotherForm) {
+  DialBook book({});
+  const std::string peer = "QmCand";
+  const std::string v4 = "/ip4/10.0.0.1/udp/1/adp/2/p2p/" + peer;
+  const std::string mapped = "/ip6/::ffff:10.0.0.1/udp/1/adp/2/p2p/" + peer;
+  const std::string other = "/ip4/10.0.0.2/udp/2/adp/2/p2p/" + peer;
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {mapped, other})));
+  EXPECT_TRUE(book.AdvanceDialCandidate("k", v4)) << "the list names v4 as its mapped form";
+  EXPECT_EQ(book.Find("k")->multiaddr, other);
+  EXPECT_FALSE(book.AdvanceDialCandidate("k", other));
+}
+
+// A list names each address once, in the first form given; a promoted form takes the place of the others.
+TEST(DialBookTest, AListNamesEachAddressOnce) {
+  DialBook book({});
+  const std::string peer = "QmCand";
+  const std::string v4 = "/ip4/10.0.0.1/udp/1/adp/2/p2p/" + peer;
+  const std::string mapped = "/ip6/::ffff:10.0.0.1/udp/1/adp/2/p2p/" + peer;
+  const std::string other = "/ip4/10.0.0.2/udp/2/adp/2/p2p/" + peer;
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {v4, other, mapped})));
+  EXPECT_EQ(book.Find("k")->candidates, (std::vector<std::string>{v4, other}));
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("k", mapped)));
+  EXPECT_EQ(book.Find("k")->candidates, (std::vector<std::string>{mapped, other}));
+  book.PromoteDialWinner("k", v4);
+  EXPECT_EQ(book.Find("k")->candidates, (std::vector<std::string>{v4, other}));
+}
+
+// A list that names one address twice, another between: failing each candidate as it is dialled ends the walk.
+TEST(DialBookTest, AWalkEndsWhenAListNamesOneAddressTwice) {
+  DialBook book({});
+  const std::string peer = "QmCand";
+  const std::string v4 = "/ip4/10.0.0.1/udp/1/adp/2/p2p/" + peer;
+  const std::string other = "/ip4/10.0.0.2/udp/2/adp/2/p2p/" + peer;
+  const std::string mapped = "/ip6/::ffff:10.0.0.1/udp/1/adp/2/p2p/" + peer;
+  const std::string host = "/dns4/relay.example/udp/3/adp/2/p2p/" + peer;
+  const std::string host_upper = "/dns4/RELAY.example/udp/3/adp/2/p2p/" + peer;
+  for (const auto& list :
+       {std::vector<std::string>{v4, other, mapped}, std::vector<std::string>{host, other, host_upper}}) {
+    ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", list)));
+    int steps = 0;
+    while (steps < 4 && book.AdvanceDialCandidate("k", book.Find("k")->multiaddr)) {
+      ++steps;
+    }
+    EXPECT_EQ(steps, 1) << list.front() << ": the walk goes on past the list";
+  }
 }
 
 TEST(DialBookTest, RegisterEndpointPromotesWithoutDroppingPrior) {
@@ -4094,6 +4175,44 @@ TEST(PeerLinkTest, EnsureAssociationFallsBackToSecondCandidate) {
   }
 
   EXPECT_TRUE(associated) << assoc_error;
+  EXPECT_TRUE(fixture->mgr_a->IsConnected("bob"));
+}
+
+// The peer's address is replaced while a dial to its old one is under way: when that dial fails, the same association
+// goes on to the new address instead of failing.
+TEST(PeerLinkTest, EnsureAssociationDialsTheAddressRegisteredDuringItsDial) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+
+  auto good = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
+  ASSERT_TRUE(static_cast<bool>(good));
+  const std::string blackhole = "/ip4/203.0.113.1/udp/59999/adp/2/p2p/QmBob";
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {blackhole})));
+  fixture->mgr_a->Book().Config().dial_attempt_timeout = std::chrono::milliseconds(30);
+  fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(300);
+
+  std::optional<bool> associated;
+  std::string assoc_error;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) {
+    associated = result.isOk();
+    if (!result) {
+      assoc_error = result.error().message;
+    }
+  });
+  for (int i = 0; i < 10; ++i) {
+    fixture->PumpBoth();
+    fixture->clock->Advance(5);
+  }
+  ASSERT_FALSE(associated.has_value()) << "the dial to the old address is still under way";
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {*good})));
+
+  for (size_t i = 0; i < 2000 && !associated; ++i) {
+    fixture->PumpBoth();
+    fixture->clock->Advance(5);
+  }
+  ASSERT_TRUE(associated.has_value());
+  EXPECT_TRUE(*associated) << assoc_error;
   EXPECT_TRUE(fixture->mgr_a->IsConnected("bob"));
 }
 

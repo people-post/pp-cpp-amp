@@ -54,7 +54,10 @@ public:
   static Roe<void> CheckEndpoints(const std::vector<std::string>& multiaddrs);
   Roe<void> RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr,
                              AddressProof proof = AddressProof::Proved);
-  /** Replace candidate list (best-first). Preferred = first parseable entry. */
+  /**
+   * Replace candidate list (best-first). Preferred = first parseable entry. The list names each address once: a later
+   * entry naming an address already listed, in whichever form (IsProvedAddress), is left out.
+   */
   Roe<void> RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs,
                               AddressProof proof = AddressProof::Proved);
   /** `multiaddr` is one of `peer_key`'s proved addresses. */
@@ -74,8 +77,12 @@ public:
   std::unordered_map<DialKey, EndpointRecord>& Endpoints() { return endpoints_; }
   const std::unordered_map<DialKey, EndpointRecord>& Endpoints() const { return endpoints_; }
 
-  /** Advance to the next candidate after a failed dial. Returns false if exhausted. */
-  bool AdvanceDialCandidate(const DialKey& peer_key);
+  /**
+   * A dial to `failed` did not complete: make the candidate after the one naming its address (in whichever form) the
+   * active one. When the candidates no longer name `failed` (they were replaced while it was dialled), their first one
+   * is the active one: nothing of the new list was tried. Returns false when no candidate is left.
+   */
+  bool AdvanceDialCandidate(const DialKey& peer_key, const std::string& failed);
   /** Reset dial_index to 0 and sync multiaddr/endpoint (after success or full miss). */
   void ResetDialIndex(const DialKey& peer_key);
   /** Promote the winning multiaddr to front after a successful dial; a dial completed there proves it. */

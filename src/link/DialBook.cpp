@@ -14,14 +14,6 @@ namespace {
 
 constexpr const char* kNoParseableMultiaddrs = "amp dial book: no parseable multiaddrs";
 
-void InsertCandidateFront(std::vector<std::string>& candidates, const std::string& ma) {
-  candidates.erase(std::remove(candidates.begin(), candidates.end(), ma), candidates.end());
-  candidates.insert(candidates.begin(), ma);
-  if (candidates.size() > DialBook::kMaxCandidatesPerKey) {
-    candidates.resize(DialBook::kMaxCandidatesPerKey);
-  }
-}
-
 /** `a` and `b` name the same address (DialBook::IsProvedAddress). */
 bool SameAddress(const std::string& a, const std::string& b) {
   if (a == b) {
@@ -39,6 +31,17 @@ bool SameAddress(const std::string& a, const std::string& b) {
   return pa->host_family == pb->host_family && pa->endpoint.port == pb->endpoint.port &&
          std::equal(pa->hostname.begin(), pa->hostname.end(), pb->hostname.begin(), pb->hostname.end(),
                     [&](const char x, const char y) { return lower(x) == lower(y); });
+}
+
+/** `ma` first; any candidate naming the same address in another form goes, so a list names each address once. */
+void InsertCandidateFront(std::vector<std::string>& candidates, const std::string& ma) {
+  candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
+                                  [&](const std::string& candidate) { return SameAddress(candidate, ma); }),
+                   candidates.end());
+  candidates.insert(candidates.begin(), ma);
+  if (candidates.size() > DialBook::kMaxCandidatesPerKey) {
+    candidates.resize(DialBook::kMaxCandidatesPerKey);
+  }
 }
 
 } // namespace
@@ -216,8 +219,9 @@ Roe<void> DialBook::RegisterEndpoints(const DialKey& peer_key, const std::vector
     if (!parsed) {
       continue;
     }
-    if (std::find(rec.candidates.begin(), rec.candidates.end(), ma) != rec.candidates.end()) {
-      continue;
+    if (std::any_of(rec.candidates.begin(), rec.candidates.end(),
+                    [&](const std::string& candidate) { return SameAddress(candidate, ma); })) {
+      continue; // the list names each address once, in the first form given
     }
     if (rec.peer_id == peer_key && !parsed->peer_id.empty()) {
       rec.peer_id = parsed->peer_id;
@@ -266,15 +270,24 @@ DialBook::EndpointRecord* DialBook::Find(const DialKey& peer_key) {
   return it == endpoints_.end() ? nullptr : &it->second;
 }
 
-bool DialBook::AdvanceDialCandidate(const DialKey& peer_key) {
+bool DialBook::AdvanceDialCandidate(const DialKey& peer_key, const std::string& failed) {
   auto* rec = Find(peer_key);
-  if (!rec || rec->candidates.size() < 2) {
+  if (!rec || rec->candidates.empty()) {
     return false;
   }
-  if (rec->dial_index + 1 >= rec->candidates.size()) {
+  const auto& candidates = rec->candidates;
+  const auto same = [&](const std::string& candidate) { return SameAddress(candidate, failed); };
+  const auto at = std::find_if(candidates.begin(), candidates.end(), same);
+  if (at == candidates.end()) {
+    rec->dial_index = 0; // a list registered during the dial: none of it was tried
+    SyncActiveFromIndex(*rec);
+    return true;
+  }
+  const auto next = std::next(at); // the list names each address once: the walk only rises while it stands
+  if (next == candidates.end()) {
     return false;
   }
-  ++rec->dial_index;
+  rec->dial_index = static_cast<size_t>(next - candidates.begin());
   SyncActiveFromIndex(*rec);
   return true;
 }

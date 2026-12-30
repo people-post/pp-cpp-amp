@@ -642,6 +642,11 @@ private:
    * and what the peer said when the failure was the peer's word (LinkEvent::proved_answer).
    */
   void NoteDialAttemptFailed(const std::string& peer_key, LinkHandle handle, LinkDropReason reason);
+  /**
+   * The address the attempt on `handle` went to (its DialAttempt), or else the active candidate: a registration during
+   * the attempt may have replaced the candidates.
+   */
+  std::string DialledAddressLocked(const std::string& peer_key, LinkHandle handle) const;
   /** LinkEvent::heard_outside for a dial with `facts` that ends at `now_ms`. */
   bool HeardOutsideDuring(const DialFacts& facts, int64_t now_ms) const;
   std::atomic<uint64_t> dials_refused_at_cap_{0};
