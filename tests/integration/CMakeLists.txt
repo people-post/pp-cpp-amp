@@ -6,6 +6,7 @@ set(_PP_AMP_TEST_SUPPORT
 add_executable(pp_amp_integration_test
   amp_integration_test.cpp
   accept_from_handshake_test.cpp
+  dropped_dial_test.cpp
   ${_PP_AMP_TEST_SUPPORT})
 
 target_include_directories(pp_amp_integration_test PRIVATE

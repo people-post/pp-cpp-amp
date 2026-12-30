@@ -255,6 +255,18 @@ public:
   int64_t HandshakeStartedMs() const { return handshake_started_ms_; }
   void FailHandshakeTimeout();
   /**
+   * Its link is dropped while its handshake is under way: its dial ends with it, now, failing and naming `why`. Nothing
+   * when the dial has already ended.
+   */
+  void EndDialWithDrop(const char* why);
+  /**
+   * Its link is dropped because another link to the same peer is connected: its handshake stops and its result is
+   * never told (the dial it served is told by the manager, as ended for that other link). False when it had ended.
+   */
+  bool StopDialUntold();
+  /** Its handshake's result is still to be told (the dial or accept that started it waits for it). */
+  bool DialUnderWay() const { return establish_cb_ != nullptr; }
+  /**
    * The peer closed the association during our handshake: it refused us, for the reason its Close gives. No
    * reason (a v6.0.0 peer) reads as before: refused, its link table most likely full (TransportFailed).
    */
