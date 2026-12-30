@@ -266,15 +266,24 @@ DialBook::EndpointRecord* DialBook::Find(const DialKey& peer_key) {
   return it == endpoints_.end() ? nullptr : &it->second;
 }
 
-bool DialBook::AdvanceDialCandidate(const DialKey& peer_key) {
+bool DialBook::AdvanceDialCandidate(const DialKey& peer_key, const std::string& failed) {
   auto* rec = Find(peer_key);
-  if (!rec || rec->candidates.size() < 2) {
+  if (!rec || rec->candidates.empty()) {
     return false;
   }
-  if (rec->dial_index + 1 >= rec->candidates.size()) {
+  const auto& candidates = rec->candidates;
+  const auto same = [&](const std::string& candidate) { return SameAddress(candidate, failed); };
+  const auto at = std::find_if(candidates.begin(), candidates.end(), same);
+  if (at == candidates.end()) {
+    rec->dial_index = 0; // a list registered during the dial: none of it was tried
+    SyncActiveFromIndex(*rec);
+    return true;
+  }
+  const auto next = std::find_if_not(at, candidates.end(), same);
+  if (next == candidates.end()) {
     return false;
   }
-  ++rec->dial_index;
+  rec->dial_index = static_cast<size_t>(next - candidates.begin());
   SyncActiveFromIndex(*rec);
   return true;
 }

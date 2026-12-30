@@ -1088,7 +1088,8 @@ void PeerLinkManager::OnHostResolved(const std::string& peer_key, const std::str
 
 void PeerLinkManager::FailCandidateLocked(const std::string& peer_key, const std::string& message) {
   last_error_[peer_key] = LinkFailure::Of(LinkErr::TransportFailed, message);
-  if (book_.AdvanceDialCandidate(peer_key)) {
+  const auto* rec = book_.Find(peer_key);
+  if (rec && book_.AdvanceDialCandidate(peer_key, rec->multiaddr)) { // the active candidate is the one that failed
     BeginOutboundDialLocked(peer_key);
     return;
   }
@@ -1256,6 +1257,15 @@ std::vector<LinkCb> PeerLinkManager::EndDialLocked(const std::string& peer_key) 
   return waiters;
 }
 
+std::string PeerLinkManager::DialledAddressLocked(const std::string& peer_key, const LinkHandle handle) const {
+  if (const auto facts = dial_facts_.find(peer_key);
+      facts != dial_facts_.end() && facts->second.attempt && facts->second.attempt->handle == handle) {
+    return facts->second.attempt->address;
+  }
+  const auto* rec = book_.Find(peer_key);
+  return rec ? rec->multiaddr : std::string{};
+}
+
 void PeerLinkManager::NoteDialAttemptFailed(const std::string& peer_key, const LinkHandle handle,
                                             const LinkDropReason reason) {
   const auto facts = dial_facts_.find(peer_key);
@@ -1319,11 +1329,12 @@ void PeerLinkManager::FinishDial(const std::string& peer_key, const LinkHandle h
     if (!result) {
       last_error_[peer_key] = result.error();
       const LinkDropReason reason = suppress_backoff ? LinkDropReason::DialAborted : DropReasonFor(result.error());
+      const std::string failed = DialledAddressLocked(peer_key, handle);
       NoteDialAttemptFailed(peer_key, handle, reason);
       book_.ForgetResolution(peer_key); // a hostname's address may be stale: resolve it again
       // Try the next DialBook candidate before arming long backoff / failing waiters.
       // Defer DropLink + redial to Tick — destroying the PeerLink inside its handshake cb segfaults.
-      if (!suppress_backoff && book_.AdvanceDialCandidate(peer_key)) {
+      if (!suppress_backoff && book_.AdvanceDialCandidate(peer_key, failed)) {
         ScheduleDropLink(handle, reason);
         pending_candidate_retry_.push_back(peer_key);
       } else {
