@@ -259,7 +259,7 @@ dual-dial election against that link, whatever order the link table holds them i
 is dropped with `DualDialLost`. A connected link of the other kind beside them is never a reason to skip it, and it
 stays, as before.
 
-**v9.2x: a direct dial succeeds only on a direct link.** A direct dial whose link goes because another link to the
+**v9.29: a direct dial succeeds only on a direct link.** A direct dial whose link goes because another link to the
 same peer is connected (a dual dial's lost link, or one displaced for its key) succeeds only when a direct link to that
 peer is connected; beside a relayed link alone it ends as any dropped dial does: its waiters hear the failure, with no
 backoff and no `DialFailed`. A relayed link to the peer never takes the dial's key. The key of a dial that lost the
