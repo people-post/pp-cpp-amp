@@ -3880,8 +3880,8 @@ TEST(DialBookTest, AFailureGoesOnAfterTheFailedAddressInTheList) {
   EXPECT_FALSE(book.AdvanceDialCandidate("k", a));
 }
 
-// A candidate right after the failed one that names the same address in another form is passed over.
-TEST(DialBookTest, AFailurePassesOverTheSameAddressInAnotherForm) {
+// A failed address the list names in another form: the dial goes on after it.
+TEST(DialBookTest, AFailureGoesOnAfterItsAddressInAnotherForm) {
   DialBook book({});
   const std::string peer = "QmCand";
   const std::string v4 = "/ip4/10.0.0.1/udp/1/adp/2/p2p/" + peer;
@@ -3890,9 +3890,42 @@ TEST(DialBookTest, AFailurePassesOverTheSameAddressInAnotherForm) {
   ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {mapped, other})));
   EXPECT_TRUE(book.AdvanceDialCandidate("k", v4)) << "the list names v4 as its mapped form";
   EXPECT_EQ(book.Find("k")->multiaddr, other);
-  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {v4, mapped, other})));
-  EXPECT_TRUE(book.AdvanceDialCandidate("k", v4));
-  EXPECT_EQ(book.Find("k")->multiaddr, other);
+  EXPECT_FALSE(book.AdvanceDialCandidate("k", other));
+}
+
+// A list names each address once, in the first form given; a promoted form takes the place of the others.
+TEST(DialBookTest, AListNamesEachAddressOnce) {
+  DialBook book({});
+  const std::string peer = "QmCand";
+  const std::string v4 = "/ip4/10.0.0.1/udp/1/adp/2/p2p/" + peer;
+  const std::string mapped = "/ip6/::ffff:10.0.0.1/udp/1/adp/2/p2p/" + peer;
+  const std::string other = "/ip4/10.0.0.2/udp/2/adp/2/p2p/" + peer;
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {v4, other, mapped})));
+  EXPECT_EQ(book.Find("k")->candidates, (std::vector<std::string>{v4, other}));
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("k", mapped)));
+  EXPECT_EQ(book.Find("k")->candidates, (std::vector<std::string>{mapped, other}));
+  book.PromoteDialWinner("k", v4);
+  EXPECT_EQ(book.Find("k")->candidates, (std::vector<std::string>{v4, other}));
+}
+
+// A list that names one address twice, another between: failing each candidate as it is dialled ends the walk.
+TEST(DialBookTest, AWalkEndsWhenAListNamesOneAddressTwice) {
+  DialBook book({});
+  const std::string peer = "QmCand";
+  const std::string v4 = "/ip4/10.0.0.1/udp/1/adp/2/p2p/" + peer;
+  const std::string other = "/ip4/10.0.0.2/udp/2/adp/2/p2p/" + peer;
+  const std::string mapped = "/ip6/::ffff:10.0.0.1/udp/1/adp/2/p2p/" + peer;
+  const std::string host = "/dns4/relay.example/udp/3/adp/2/p2p/" + peer;
+  const std::string host_upper = "/dns4/RELAY.example/udp/3/adp/2/p2p/" + peer;
+  for (const auto& list :
+       {std::vector<std::string>{v4, other, mapped}, std::vector<std::string>{host, other, host_upper}}) {
+    ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", list)));
+    int steps = 0;
+    while (steps < 4 && book.AdvanceDialCandidate("k", book.Find("k")->multiaddr)) {
+      ++steps;
+    }
+    EXPECT_EQ(steps, 1) << list.front() << ": the walk goes on past the list";
+  }
 }
 
 TEST(DialBookTest, RegisterEndpointPromotesWithoutDroppingPrior) {
