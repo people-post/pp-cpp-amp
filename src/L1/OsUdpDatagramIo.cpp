@@ -172,8 +172,8 @@ bool UdpSegmentSupported(const int fd) {
 #endif
 }
 
-OsUdpDatagramIo::OsUdpDatagramIo(int fd, IpEndpoint local, UdpSocketOptions options)
-    : fd_(fd), local_(local), options_(options), gso_ok_(UdpSegmentSupported(fd)) {
+OsUdpDatagramIo::OsUdpDatagramIo(int fd, IpEndpoint local, UdpSocketOptions options, const bool port_named)
+    : fd_(fd), local_(local), options_(options), port_named_(port_named), gso_ok_(UdpSegmentSupported(fd)) {
   std::lock_guard lock(wake_mu_);
   OpenWakeHandleLocked();
 }
@@ -448,8 +448,94 @@ static size_t GetBuffer(int fd, int option) {
   return value > 0 ? static_cast<size_t>(value) : 0;
 }
 
-static Roe<std::pair<int, IpEndpoint>> OpenSocket(const IpEndpoint& local, const UdpSocketOptions& options) {
+/** Whether the last call failed because the address is another socket's (errno / WSAGetLastError now). */
+static bool AddressInUse() {
+#if defined(_WIN32)
+  const int err = WSAGetLastError();
+  return err == WSAEADDRINUSE || err == WSAEACCES; // WSAEACCES: another socket holds the port exclusively
+#else
+  return errno == EADDRINUSE;
+#endif
+}
+
+/** The error of a bind refused because the port is another socket's. */
+static Error PortInUse(const uint16_t port, const char* side) {
+#if defined(_WIN32)
+  const int err = WSAGetLastError();
+#else
+  const int err = errno;
+#endif
+  return Error(std::string("adp udp: port ") + std::to_string(port) + " is in use" + side +
+               " errno=" + std::to_string(err));
+}
+
+/** The IPv6 wildcard (::): the dual-stack socket, which has its port on IPv4 as well. */
+static bool DualStackWildcard(const IpEndpoint& local) {
+  return local.family == IpEndpoint::Family::V6 &&
+         std::all_of(local.addr.begin(), local.addr.end(), [](const uint8_t b) { return b == 0; });
+}
+
+#if defined(__APPLE__)
+/**
+ * macOS and iOS: the IPv4 side of a dual-stack socket's port is taken first, by an IPv4 wildcard socket of its own
+ * with no reuse option, so that the port is one whose IPv4 side is nobody else's (on `port`, or one the system picks
+ * when 0). The dual-stack socket is then bound on that port and this one closed (OpenSocket). It is closed before
+ * the dual-stack socket is handed out, and nothing reads it. At Bind no datagram it could take is one anybody was
+ * told to send yet; at a reopen, one that comes in that moment is lost as one that comes while the old socket is
+ * closed is. -1 and `in_use` when the port's IPv4 side is another socket's.
+ */
+static int TakeIpv4Side(const uint16_t port, uint16_t& taken, Error& error, bool& in_use) {
+  const int fd = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (fd < 0) {
+    error = IoErr("socket (IPv4 side)");
+    return -1;
+  }
+  sockaddr_in v4{};
+  v4.sin_len = sizeof(v4);
+  v4.sin_family = AF_INET;
+  v4.sin_port = htons(port);
+  v4.sin_addr.s_addr = htonl(INADDR_ANY);
+  if (::bind(fd, reinterpret_cast<sockaddr*>(&v4), sizeof(v4)) != 0) {
+    in_use = AddressInUse();
+    error = in_use ? PortInUse(port, " on IPv4") : IoErr("bind (IPv4 side)");
+    CloseFd(fd);
+    return -1;
+  }
+  sockaddr_in bound{};
+  socklen_t len = sizeof(bound);
+  if (::getsockname(fd, reinterpret_cast<sockaddr*>(&bound), &len) != 0) {
+    error = IoErr("getsockname (IPv4 side)");
+    CloseFd(fd);
+    return -1;
+  }
+  taken = ntohs(bound.sin_port);
+  return fd;
+}
+#endif
+
+/** One socket bound on `local` exactly; `in_use` when it failed because the port is another socket's. */
+static Roe<std::pair<int, IpEndpoint>> OpenSocket(IpEndpoint local, const UdpSocketOptions& options, bool& in_use) {
+  in_use = false;
   EnsureWinsock();
+#if defined(__APPLE__)
+  int ipv4_side = -1;
+  if (DualStackWildcard(local)) {
+    Error error("");
+    ipv4_side = TakeIpv4Side(local.port, local.port, error, in_use);
+    if (ipv4_side < 0) {
+      return error;
+    }
+  }
+  // Closed once the dual-stack socket is bound, or failed to be: on every return below.
+  struct CloseIpv4Side {
+    int fd;
+    ~CloseIpv4Side() {
+      if (fd >= 0) {
+        CloseFd(fd);
+      }
+    }
+  } close_ipv4_side{ipv4_side};
+#endif
   const int family = local.family == IpEndpoint::Family::V4 ? AF_INET : AF_INET6;
   const int fd = static_cast<int>(::socket(family, SOCK_DGRAM, IPPROTO_UDP));
   if (fd < 0) {
@@ -489,8 +575,10 @@ static Roe<std::pair<int, IpEndpoint>> OpenSocket(const IpEndpoint& local, const
   socklen_t len = 0;
   ToSockAddr(local, ss, len);
   if (::bind(fd, reinterpret_cast<sockaddr*>(&ss), len) != 0) {
+    in_use = AddressInUse() && local.port != 0;
+    Error error = in_use ? PortInUse(local.port, "") : IoErr("bind");
     CloseFd(fd);
-    return IoErr("bind");
+    return error;
   }
   sockaddr_storage bound{};
   socklen_t blen = sizeof(bound);
@@ -501,12 +589,29 @@ static Roe<std::pair<int, IpEndpoint>> OpenSocket(const IpEndpoint& local, const
   return std::pair<int, IpEndpoint>{fd, FromSockAddr(bound)};
 }
 
+Roe<std::pair<int, IpEndpoint>> OsUdpDatagramIo::OpenOnOwnPort(const IpEndpoint& local, const UdpSocketOptions& options,
+                                                               const PortForTry& port_for, const int tries) {
+  Error last("adp udp: no port tried");
+  for (int attempt = 0; attempt < tries; ++attempt) {
+    IpEndpoint at = local;
+    at.port = port_for(attempt);
+    bool in_use = false;
+    auto opened = OpenSocket(at, options, in_use);
+    if (opened || !in_use) {
+      return opened;
+    }
+    last = opened.error();
+  }
+  return last;
+}
+
 Roe<std::unique_ptr<OsUdpDatagramIo>> OsUdpDatagramIo::Bind(const IpEndpoint& local, const UdpSocketOptions& options) {
-  auto opened = OpenSocket(local, options);
+  const bool named = local.port != 0;
+  auto opened = OpenOnOwnPort(local, options, [port = local.port](int) { return port; }, named ? 1 : kPortTries);
   if (!opened) {
     return opened.error();
   }
-  return std::unique_ptr<OsUdpDatagramIo>(new OsUdpDatagramIo(opened->first, opened->second, options));
+  return std::unique_ptr<OsUdpDatagramIo>(new OsUdpDatagramIo(opened->first, opened->second, options, named));
 }
 
 Roe<void> OsUdpDatagramIo::Reopen() {
@@ -520,11 +625,15 @@ Roe<void> OsUdpDatagramIo::Reopen() {
   ready_misses_ = 0;
   poll_pause_ = std::chrono::milliseconds(0);
   socket_paused_until_ = {};
-  auto opened = OpenSocket(local_, options_);
+  // The port it had first; one the system picked may be given up for another.
+  auto opened = OpenOnOwnPort(
+      local_, options_, [kept = local_.port](const int attempt) { return attempt == 0 ? kept : uint16_t{0}; },
+      port_named_ ? 1 : kPortTries);
   if (!opened) {
     return opened.error();
   }
   fd_ = opened->first;
+  local_ = opened->second;
   gso_ok_ = UdpSegmentSupported(fd_);
   receive_drops_.store(-1, std::memory_order_relaxed);
   return {};

@@ -127,7 +127,8 @@ public:
 
   /**
    * Close the socket and open a new one on the same address and port — for a socket the OS left
-   * dead (iOS after a suspend or a path change: sends fail or nothing is received). Same thread as
+   * dead (iOS after a suspend or a path change: sends fail or nothing is received). An IO may give up
+   * a port the system picked that is now in use for another: LocalEndpoint() says it. Same thread as
    * SendTo / RecvFrom. After a failure the IO has no socket until a later Reopen succeeds.
    * Not every IO can (default: refused).
    */

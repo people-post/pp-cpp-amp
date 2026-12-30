@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 
@@ -31,7 +32,15 @@ bool UdpSegmentSupported(int fd);
 
 class OsUdpDatagramIo final : public DatagramIo {
 public:
+  /**
+   * A socket bound on `local`. A dual-stack one (the IPv6 wildcard, ::) has its port on IPv4 as well as on IPv6; on
+   * macOS and iOS the transport makes sure the IPv4 side of the port is its own. A port the caller named (non-zero)
+   * that it cannot have, on either side, is refused: the open fails, saying the port is in use. A port left to the
+   * system (0) that it cannot have is given up for another, up to kPortTries in all.
+   */
   static Roe<std::unique_ptr<OsUdpDatagramIo>> Bind(const IpEndpoint& local, const UdpSocketOptions& options = {});
+  /** Ports tried, one after another, for a port left to the system (Bind, Reopen). */
+  static constexpr int kPortTries = 8;
 
   ~OsUdpDatagramIo() override;
 
@@ -54,7 +63,11 @@ public:
   void WakeWaiter() override;
   IpEndpoint LocalEndpoint() const override { return local_; }
   std::optional<DatagramIoStats> Stats() const override;
-  /** Binds `LocalEndpoint()` again (its actual port, not the one asked for) with the same options. */
+  /**
+   * Binds `LocalEndpoint()` again with the same options, as Bind does: it keeps its port when it can. A port the
+   * caller named that it cannot have now fails the reopen, as at Bind. A port the system picked that it cannot have
+   * now is given up for another, as at Bind: LocalEndpoint() then says the new one.
+   */
   Roe<void> Reopen() override;
 
   OsUdpDatagramIo(const OsUdpDatagramIo&) = delete;
@@ -63,7 +76,15 @@ public:
 private:
   friend struct OsUdpDatagramIoTestPeer;
 
-  OsUdpDatagramIo(int fd, IpEndpoint local, UdpSocketOptions options);
+  OsUdpDatagramIo(int fd, IpEndpoint local, UdpSocketOptions options, bool port_named);
+  /** The port to bind on each try (0: the system picks); the tests hand their own in. */
+  using PortForTry = std::function<uint16_t(int attempt)>;
+  /**
+   * The one door Bind and Reopen go through: `local` bound on the port `port_for` names for each try in turn, up to
+   * `tries`, while the port is in use; any other failure, or the last try's, ends it.
+   */
+  static Roe<std::pair<int, IpEndpoint>> OpenOnOwnPort(const IpEndpoint& local, const UdpSocketOptions& options,
+                                                       const PortForTry& port_for, int tries);
   void CloseSocket();
   /** The wake handle WaitReadable polls beside the socket (a pipe; Windows: a loopback UDP socket). wake_mu_ held. */
   void OpenWakeHandleLocked();
@@ -108,6 +129,8 @@ private:
   int fd_ = -1;
   IpEndpoint local_;
   UdpSocketOptions options_;
+  /** Bind was asked for a port (non-zero): a reopen keeps it or fails. False: the system picked it. */
+  bool port_named_ = false;
   std::vector<uint8_t> recv_scratch_;
   /** The kernel segments UDP (UdpSegmentSupported at open) and has not refused a run since; false: SendSegments
    *  loops SendTo. */

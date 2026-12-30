@@ -34,6 +34,25 @@ struct OsUdpDatagramIoTestPeer {
   static uint64_t SocketPollPauses(const OsUdpDatagramIo& io) {
     return io.socket_poll_pauses_.load(std::memory_order_relaxed);
   }
+  /** Bind with the ports to try handed in: a port the system picks, as far as the socket knows. */
+  static Roe<std::unique_ptr<OsUdpDatagramIo>> BindTrying(const IpEndpoint& local,
+                                                          const OsUdpDatagramIo::PortForTry& port_for,
+                                                          const int tries) {
+    auto opened = OsUdpDatagramIo::OpenOnOwnPort(local, {}, port_for, tries);
+    if (!opened) {
+      return opened.error();
+    }
+    return std::unique_ptr<OsUdpDatagramIo>(new OsUdpDatagramIo(opened->first, opened->second, {}, false));
+  }
+  /** Closes the socket behind the io's back, as a reopen's first step does, so a test can take its port between. */
+  static void LoseSocket(OsUdpDatagramIo& io) {
+#if defined(_WIN32)
+    ::closesocket(static_cast<SOCKET>(io.fd_));
+#else
+    ::close(io.fd_);
+#endif
+    io.fd_ = -1;
+  }
 };
 
 } // namespace pp::adp
@@ -308,6 +327,148 @@ TEST(AdpOsUdpReopenTest, AReopenedSocketKeepsItsPortAndWorks) {
   EXPECT_EQ(RecvWithin(io, 200), ping) << "the new socket receives on the old port";
   ASSERT_TRUE(static_cast<bool>(io.SendTo((*peer)->LocalEndpoint(), ping)));
   EXPECT_EQ(RecvWithin(**peer, 200), ping) << "and sends from it";
+}
+
+// --- A dual-stack socket's port is its own on IPv4 too ---
+
+/** A wildcard IPv4 socket holding `port` (0: one the system picks), as another program's would. */
+std::unique_ptr<pp::adp::OsUdpDatagramIo> HoldIpv4(const uint16_t port = 0) {
+  auto held = pp::adp::OsUdpDatagramIo::Bind(pp::adp::IpEndpoint::V4(0, 0, 0, 0, port));
+  return held ? std::move(*held) : nullptr;
+}
+
+/** The dual-stack wildcard ([::]) on `port`. */
+pp::adp::IpEndpoint DualStack(const uint16_t port) {
+  return pp::adp::IpEndpoint::V6({}, port);
+}
+
+/** A port nobody holds just now: one the system picked, given back. */
+uint16_t FreePort() {
+  auto held = HoldIpv4();
+  return held ? held->LocalEndpoint().port : 0;
+}
+
+/** Whether `io` hears a datagram sent to `port` over IPv4 loopback, from a socket of the test's own. */
+bool HearsIpv4(pp::adp::DatagramIo& io, const uint16_t port) {
+  auto sender = pp::adp::OsUdpDatagramIo::Bind(pp::adp::IpEndpoint::V4(127, 0, 0, 1, 0));
+  const std::vector<uint8_t> token{0x49, 0x50, 0x76, 0x34, static_cast<uint8_t>(port), static_cast<uint8_t>(port >> 8)};
+  if (!sender || !(*sender)->SendTo(pp::adp::IpEndpoint::V4(127, 0, 0, 1, port), token)) {
+    return false;
+  }
+  return RecvWithin(io, 200) == token;
+}
+
+std::string PortInUse(const uint16_t port) {
+  return "port " + std::to_string(port) + " is in use";
+}
+
+// Another socket holds a port's IPv4 side (on every system): a dual-stack open of that port named is refused, saying
+// the port is in use, or, where a system lets it through, hears IPv4 on its port. Never open and deaf on IPv4.
+TEST(OsUdpPortTest, ANamedPortWhoseIpv4SideIsHeldIsRefusedNeverOpenedDeaf) {
+  auto holder = HoldIpv4();
+  if (!holder || !pp::adp::OsUdpDatagramIo::Bind(DualStack(0))) {
+    GTEST_SKIP() << "no IPv4 or dual-stack UDP here";
+  }
+  const uint16_t port = holder->LocalEndpoint().port;
+  auto opened = pp::adp::OsUdpDatagramIo::Bind(DualStack(port));
+  if (opened) {
+    EXPECT_TRUE(HearsIpv4(**opened, port)) << "opened on a port whose IPv4 side it does not have";
+  } else {
+    EXPECT_NE(opened.error().message.find(PortInUse(port)), std::string::npos) << opened.error().message;
+  }
+#if !defined(_WIN32)
+  EXPECT_FALSE(opened) << "Linux, macOS and iOS refuse it";
+#endif
+}
+
+// The IPv4 side is taken for the bind and given back: a named port nobody holds opens and hears IPv4 on it.
+TEST(OsUdpPortTest, ANamedPortNobodyHoldsOpensAndHearsIpv4OnIt) {
+  const uint16_t port = FreePort();
+  auto opened = pp::adp::OsUdpDatagramIo::Bind(DualStack(port));
+  if (port == 0 || !opened) {
+    GTEST_SKIP() << "no IPv4 or dual-stack UDP here";
+  }
+  EXPECT_EQ((*opened)->LocalEndpoint().port, port);
+  EXPECT_TRUE(HearsIpv4(**opened, port));
+}
+
+TEST(OsUdpPortTest, APortTheSystemPicksHearsIpv4OnIt) {
+  auto opened = pp::adp::OsUdpDatagramIo::Bind(DualStack(0));
+  if (!opened || !HoldIpv4()) {
+    GTEST_SKIP() << "no IPv4 or dual-stack UDP here";
+  }
+  const uint16_t port = (*opened)->LocalEndpoint().port;
+  EXPECT_NE(port, 0);
+  EXPECT_TRUE(HearsIpv4(**opened, port));
+}
+
+// A port left to the system that turns out held on IPv4 is given up for another, which hears IPv4; with one try
+// it is refused. The tests hand in the held port as the first try: the system's own pick cannot be made to clash.
+TEST(OsUdpPortTest, APortForTheSystemWhoseIpv4SideIsHeldIsGivenUpForAnother) {
+  auto holder = HoldIpv4();
+  if (!holder || !pp::adp::OsUdpDatagramIo::Bind(DualStack(0))) {
+    GTEST_SKIP() << "no IPv4 or dual-stack UDP here";
+  }
+  const uint16_t held = holder->LocalEndpoint().port;
+  const auto held_first = [held](const int attempt) { return attempt == 0 ? held : uint16_t{0}; };
+  using Peer = pp::adp::OsUdpDatagramIoTestPeer;
+  auto opened = Peer::BindTrying(DualStack(0), held_first, pp::adp::OsUdpDatagramIo::kPortTries);
+  ASSERT_TRUE(opened) << opened.error().message;
+  const uint16_t port = (*opened)->LocalEndpoint().port;
+  EXPECT_NE(port, held);
+  EXPECT_TRUE(HearsIpv4(**opened, port));
+  EXPECT_FALSE(RecvWithin(*holder, 20)) << "the holder's port was not written to";
+
+  auto once = Peer::BindTrying(DualStack(0), held_first, 1);
+  if (once) {
+    EXPECT_TRUE(HearsIpv4(**once, held)) << "opened on a port whose IPv4 side it does not have";
+  }
+#if !defined(_WIN32)
+  EXPECT_FALSE(once) << "one try, on the held port";
+#endif
+}
+
+// A reopen keeps a port the system picked when it can (AReopenedSocketKeepsItsPortAndWorks); one now held on IPv4 is
+// given up for another, which LocalEndpoint says and which hears IPv4.
+TEST(OsUdpPortTest, AReopenGivesUpAPortTheSystemPickedThatIsNowHeld) {
+  auto bound = pp::adp::OsUdpDatagramIo::Bind(DualStack(0));
+  if (!bound || !HoldIpv4()) {
+    GTEST_SKIP() << "no IPv4 or dual-stack UDP here";
+  }
+  pp::adp::OsUdpDatagramIo& io = **bound;
+  const uint16_t before = io.LocalEndpoint().port;
+  pp::adp::OsUdpDatagramIoTestPeer::LoseSocket(io);
+  auto holder = HoldIpv4(before);
+  ASSERT_NE(holder, nullptr) << "its port, free while its socket is closed";
+
+  ASSERT_TRUE(static_cast<bool>(io.Reopen()));
+  const uint16_t after = io.LocalEndpoint().port;
+  EXPECT_NE(after, before);
+  EXPECT_TRUE(HearsIpv4(io, after));
+}
+
+// A port the caller named stays its port: held on IPv4 by the time of a reopen, the reopen fails as Bind would.
+TEST(OsUdpPortTest, AReopenOfANamedPortNowHeldFailsNeverOpensDeaf) {
+  const uint16_t port = FreePort();
+  auto bound = pp::adp::OsUdpDatagramIo::Bind(DualStack(port));
+  if (port == 0 || !bound) {
+    GTEST_SKIP() << "no IPv4 or dual-stack UDP here";
+  }
+  pp::adp::OsUdpDatagramIo& io = **bound;
+  pp::adp::OsUdpDatagramIoTestPeer::LoseSocket(io);
+  auto holder = HoldIpv4(port);
+  ASSERT_NE(holder, nullptr) << "its port, free while its socket is closed";
+
+  auto reopened = io.Reopen();
+  EXPECT_EQ(io.LocalEndpoint().port, port) << "a named port is never swapped";
+  if (reopened) {
+    EXPECT_TRUE(HearsIpv4(io, port)) << "reopened on a port whose IPv4 side it does not have";
+  } else {
+    EXPECT_NE(reopened.error().message.find(PortInUse(port)), std::string::npos) << reopened.error().message;
+  }
+#if !defined(_WIN32)
+  EXPECT_FALSE(reopened) << "Linux, macOS and iOS refuse it";
+#endif
 }
 
 // A batch read hands every ready datagram over in order, each from its sender with its own bytes, and stops at the
