@@ -253,7 +253,7 @@ When the link goes because another link to the same peer is connected (a dual di
 dial succeeds on that link: its waiters hear success, and the address it was trying is neither proved nor moved first,
 as no handshake completed there. `Stop` discards what its drops post, the waiters' results with it.
 
-**v9.2x: a new link is elected against the peer's link of its own kind.** A link to a peer that comes up while the
+**v9.28: a new link is elected against the peer's link of its own kind.** A link to a peer that comes up while the
 peer already has a connected link of the same kind (direct with direct, relayed with relayed) goes through the
 dual-dial election against that link, whatever order the link table holds them in: one of the two stays, and the other
 is dropped with `DualDialLost`. A connected link of the other kind beside them is never a reason to skip it, and it
