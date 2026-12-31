@@ -204,6 +204,10 @@ struct PeerLinkCapStats {
    * by peers dialing in, directly or over a carrier.
    */
   uint64_t yielding_links_taken = 0;
+  /** Dial keys a full book let go for a new key (max_dial_keys). */
+  uint64_t dial_keys_let_go = 0;
+  /** Registrations of a new key refused at a full book that had to keep every key ("amp link: dial book full"). */
+  uint64_t dial_keys_refused = 0;
 };
 
 /** Why a dial, an association or a channel's open failed (the code of LinkRoe / ChannelRoe). */
@@ -277,6 +281,17 @@ struct PeerLinkConfig {
    * name is in flight from the moment its name is asked for.
    */
   size_t max_concurrent_dials = 6;
+  /**
+   * Keys in the dial book at once (RegisterEndpoint, RegisterEndpoints). A new key past it takes the place of the key
+   * used least recently (registered, or connected by a dial of this host's) that the book need not keep, one with no
+   * proved address before one with: the book keeps a key with a Connected link under it, a dial in flight, or its name
+   * being asked for. A key that leaves takes its addresses, backoff and last error with it: a dial to it is refused
+   * EndpointNotRegistered until it is registered again. When the book must keep every key, the new one is refused
+   * ("amp link: dial book full"). Must be more than max_links + 2 x max_concurrent_dials, so the book always has room
+   * for a key past the ones it keeps. A host that books more idle keys than this (every contact or relay it might
+   * dial) sees the ones it used least go, and registers a key again before it dials it.
+   */
+  size_t max_dial_keys = 1024;
   /**
    * A dial's handshake budget. A host name's resolution has the same: a name not resolved in it fails its candidate,
    * and the answer, when it comes, is kept for the next dial.

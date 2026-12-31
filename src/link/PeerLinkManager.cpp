@@ -211,8 +211,42 @@ void PeerLinkManager::InstallAcceptHandler() {
 Roe<void> PeerLinkManager::RegisterEndpoint(const std::string& peer_key, const std::string& multiaddr,
                                             const AddressProof proof) {
   std::lock_guard lock(strand_mu_);
+  if (auto checked = DialBook::CheckEndpoint(multiaddr); !checked) {
+    return checked;
+  }
+  if (auto room = MakeRoomForKeyLocked(peer_key); !room) {
+    return room;
+  }
   link_state_changed_ = true;
   return book_.RegisterEndpoint(peer_key, multiaddr, proof);
+}
+
+bool PeerLinkManager::HoldsKeyLocked(const DialKey& peer_key) const {
+  if (inflight_associations_.contains(peer_key) || resolving_.contains(peer_key)) {
+    return true; // a dial in flight, or its name being asked for
+  }
+  const auto* occupant = table_.FindByDialKey(peer_key);
+  return occupant && occupant->Phase() == PeerLinkPhase::Connected;
+}
+
+Roe<void> PeerLinkManager::MakeRoomForKeyLocked(const DialKey& peer_key) {
+  if (book_.Contains(peer_key) || book_.Size() < book_.Config().max_dial_keys) {
+    return {};
+  }
+  const auto oldest = book_.LeastRecentlyUsed([this](const DialKey& key) { return HoldsKeyLocked(key); });
+  if (!oldest) {
+    dial_keys_refused_.fetch_add(1, std::memory_order_relaxed);
+    return Error("amp link: dial book full");
+  }
+  ForgetKeyLocked(*oldest);
+  dial_keys_let_go_.fetch_add(1, std::memory_order_relaxed);
+  return {};
+}
+
+void PeerLinkManager::ForgetKeyLocked(const DialKey& peer_key) {
+  link_state_changed_ = true;
+  book_.UnregisterEndpoint(peer_key); // its record, backoff and resolved address
+  EraseLastErrorLocked(peer_key);
 }
 
 Roe<void> PeerLinkManager::RegisterEndpointProvedAsFor(const std::string& key, const std::string& multiaddr,
@@ -221,20 +255,31 @@ Roe<void> PeerLinkManager::RegisterEndpointProvedAsFor(const std::string& key, c
   link_state_changed_ = true;
   const AddressProof proof =
       !peer_key.empty() && book_.IsProvedAddress(peer_key, multiaddr) ? AddressProof::Proved : AddressProof::Unproven;
+  if (auto checked = DialBook::CheckEndpoint(multiaddr); !checked) {
+    return checked;
+  }
+  if (auto room = MakeRoomForKeyLocked(key); !room) {
+    return room;
+  }
   return book_.RegisterEndpoint(key, multiaddr, proof);
 }
 
 Roe<void> PeerLinkManager::RegisterEndpoints(const std::string& peer_key, const std::vector<std::string>& multiaddrs,
                                              const AddressProof proof) {
   std::lock_guard lock(strand_mu_);
+  if (auto checked = DialBook::CheckEndpoints(multiaddrs); !checked) {
+    return checked;
+  }
+  if (auto room = MakeRoomForKeyLocked(peer_key); !room) {
+    return room;
+  }
   link_state_changed_ = true;
   return book_.RegisterEndpoints(peer_key, multiaddrs, proof);
 }
 
 void PeerLinkManager::UnregisterEndpoint(const std::string& peer_key) {
   std::lock_guard lock(strand_mu_);
-  link_state_changed_ = true;
-  book_.UnregisterEndpoint(peer_key);
+  ForgetKeyLocked(peer_key);
 }
 
 PeerLink* PeerLinkManager::FindLink(const std::string& peer_key) {
@@ -490,6 +535,7 @@ void PeerLinkManager::EndDialForAnotherLinkLocked(const std::string& peer_key) {
   yielding_counted_.erase(peer_key);
   yielding_keys_.erase(peer_key); // the dial is over; the connected link says whose it is
   EraseLastErrorLocked(peer_key);
+  book_.MarkUsed(peer_key);
   book_.ResetDialIndex(peer_key); // the next dial starts at the first candidate, in the order they were
   std::vector<LinkCb> waiters = EndDialLocked(peer_key);
   if (!waiters.empty()) {
@@ -552,6 +598,8 @@ PeerLinkCapStats PeerLinkManager::CapStats() const {
   stats.inbound_refused_table_full = inbound_refused_table_full_.load(std::memory_order_relaxed);
   stats.yielding_dials_refused = yielding_dials_refused_.load(std::memory_order_relaxed);
   stats.yielding_links_taken = yielding_links_taken_.load(std::memory_order_relaxed);
+  stats.dial_keys_let_go = dial_keys_let_go_.load(std::memory_order_relaxed);
+  stats.dial_keys_refused = dial_keys_refused_.load(std::memory_order_relaxed);
   return stats;
 }
 
@@ -1444,6 +1492,7 @@ void PeerLinkManager::FinishDial(const std::string& peer_key, const LinkHandle h
       EraseLastErrorLocked(peer_key);
       yielding_keys_.erase(peer_key); // the dial is over; its link says whose it is
       book_.ClearBackoff(peer_key);   // the failures in a row end: the next backoff starts small again
+      book_.MarkUsed(peer_key);
       if (auto* rec = book_.Find(peer_key)) {
         book_.PromoteDialWinner(peer_key, rec->multiaddr);
       } else {

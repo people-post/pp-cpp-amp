@@ -209,6 +209,7 @@ Roe<void> DialBook::RegisterEndpoint(const DialKey& peer_key, const std::string&
 }
 
 void DialBook::UnregisterEndpoint(const DialKey& peer_key) {
+  ForgetResolution(peer_key);
   if (endpoints_.erase(peer_key) > 0) {
     ++generation_;
   }
@@ -267,10 +268,40 @@ Roe<void> DialBook::RegisterEndpoints(const DialKey& peer_key, const std::vector
 }
 
 void DialBook::NoteRegistered(const bool existed, const std::string& prev_multiaddr, const std::string& prev_peer_id,
-                              const EndpointRecord& rec) {
+                              EndpointRecord& rec) {
+  rec.used = ++last_used_;
   if (!existed || rec.multiaddr != prev_multiaddr || rec.peer_id != prev_peer_id) {
     ++generation_;
   }
+}
+
+void DialBook::MarkUsed(const DialKey& peer_key) {
+  if (auto* rec = FindMutable(peer_key)) {
+    rec->used = ++last_used_;
+  }
+}
+
+std::optional<DialKey> DialBook::LeastRecentlyUsed(const std::function<bool(const DialKey&)>& held) const {
+  const DialKey* unproved = nullptr;
+  uint64_t unproved_used = 0;
+  const DialKey* proved = nullptr;
+  uint64_t proved_used = 0;
+  for (const auto& [key, rec] : endpoints_) {
+    const bool is_proved = !rec.proved.empty();
+    const DialKey*& best = is_proved ? proved : unproved;
+    uint64_t& best_used = is_proved ? proved_used : unproved_used;
+    if ((!best || rec.used < best_used) && !held(key)) {
+      best = &key;
+      best_used = rec.used;
+    }
+  }
+  if (unproved) {
+    return *unproved;
+  }
+  if (proved) {
+    return *proved;
+  }
+  return std::nullopt;
 }
 
 std::optional<std::string> DialBook::PreferredMultiaddr(const std::string& peer_id) const {
@@ -338,6 +369,9 @@ void DialBook::PromoteDialWinner(const DialKey& peer_key, const std::string& mul
 }
 
 void DialBook::ArmBackoff(const DialKey& peer_key, const LinkWork work) {
+  if (!Contains(peer_key)) {
+    return; // no record: a registration clears a key's backoff, so nothing would read it
+  }
   Backoff& backoff_of = work == LinkWork::Yielding ? yielding_ : own_;
   const uint32_t failures = ++backoff_of.failures[peer_key];
   const auto cap = config_.dial_failure_backoff;

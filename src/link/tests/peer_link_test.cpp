@@ -27,6 +27,7 @@
 #include <array>
 #include <chrono>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <set>
@@ -645,6 +646,203 @@ TEST(PeerLinkTest, AYieldingDialWaitingOnItsNameLeavesTheHostsOwnDialsTheirPlace
   EXPECT_EQ(own[3]->error().GetCode(), LinkErr::TooManyConcurrentDials);
 }
 
+/** An address of its own for booked key `i`, where nobody answers. */
+std::string BookedAddress(const size_t i) {
+  auto ma =
+      FormatAdpMultiaddr(adp::IpEndpoint::V4(10, 9, static_cast<uint8_t>(i / 256), static_cast<uint8_t>(i % 256), 2000),
+                         "QmK" + std::to_string(i));
+  return ma ? *ma : std::string{};
+}
+
+void BookKey(PeerLinkFixture& f, const std::string& key, const size_t i, const AddressProof proof) {
+  ASSERT_TRUE(static_cast<bool>(f.mgr_a->RegisterEndpoint(key, BookedAddress(i), proof))) << key;
+}
+
+// A full dial book takes a new key in place of the key used least recently; the key that left is not known.
+TEST(PeerLinkTest, AFullDialBookLetsTheKeyUsedLeastRecentlyGo) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) {
+    c.max_links = 2;
+    c.max_concurrent_dials = 1;
+    c.max_dial_keys = 6;
+  });
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  for (size_t i = 0; i < 6; ++i) {
+    BookKey(*fixture, "k" + std::to_string(i), i, AddressProof::Unproven);
+  }
+  BookKey(*fixture, "k0", 0, AddressProof::Unproven); // registered again: k1 is the least recently used
+  BookKey(*fixture, "k6", 6, AddressProof::Unproven);
+  const DialBook& book = fixture->mgr_a->Book();
+  EXPECT_EQ(book.Size(), 6u);
+  EXPECT_FALSE(book.Contains("k1")) << "the key used least recently went";
+  for (const char* kept : {"k0", "k2", "k3", "k4", "k5", "k6"}) {
+    EXPECT_TRUE(book.Contains(kept)) << kept;
+  }
+  EXPECT_EQ(fixture->mgr_a->CapStats().dial_keys_let_go, 1u);
+  EXPECT_FALSE(fixture->mgr_a->GetLinkSnapshot("k1").has_endpoint);
+  std::optional<LinkRoe> dial;
+  fixture->mgr_a->EnsureAssociation("k1", [&](LinkRoe r) { dial = std::move(r); });
+  ASSERT_TRUE(dial.has_value());
+  ASSERT_FALSE(dial->isOk());
+  EXPECT_EQ(dial->error().GetCode(), LinkErr::EndpointNotRegistered);
+
+  ASSERT_FALSE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("k7", "not a multiaddr")));
+  ASSERT_FALSE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("k7", {"not a multiaddr"})));
+  EXPECT_EQ(book.Size(), 6u);
+  EXPECT_TRUE(book.Contains("k2")) << "a refused registration lets no key go";
+
+  // Every way a key is booked makes room the same way.
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("k7", {BookedAddress(7)}, AddressProof::Unproven)));
+  EXPECT_FALSE(book.Contains("k2"));
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpointProvedAsFor("k8", BookedAddress(8), "k8")));
+  EXPECT_FALSE(book.Contains("k3"));
+  EXPECT_EQ(book.Size(), 6u);
+  EXPECT_EQ(fixture->mgr_a->CapStats().dial_keys_let_go, 3u);
+}
+
+// A key with no proved address goes before one with: of each kind, the one used least recently.
+TEST(PeerLinkTest, AFullDialBookLetsAKeyWithNoProvedAddressGoFirst) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) {
+    c.max_links = 2;
+    c.max_concurrent_dials = 1;
+    c.max_dial_keys = 6;
+  });
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  const DialBook& book = fixture->mgr_a->Book();
+  BookKey(*fixture, "p0", 0, AddressProof::Proved);
+  for (size_t i = 1; i < 6; ++i) {
+    BookKey(*fixture, "u" + std::to_string(i), i, AddressProof::Unproven);
+  }
+  for (size_t i = 1; i < 6; ++i) { // each new key takes the oldest unproved one's place, never p0's
+    BookKey(*fixture, "q" + std::to_string(i), 10 + i, AddressProof::Proved);
+    EXPECT_TRUE(book.Contains("p0")) << "after q" << i;
+    EXPECT_FALSE(book.Contains("u" + std::to_string(i))) << "after q" << i;
+    if (i < 5) {
+      EXPECT_TRUE(book.Contains("u" + std::to_string(i + 1))) << "after q" << i;
+    }
+  }
+  BookKey(*fixture, "q6", 16, AddressProof::Proved); // every key proved: the least recently used goes
+  EXPECT_FALSE(book.Contains("p0"));
+  EXPECT_TRUE(book.Contains("q1"));
+  EXPECT_EQ(book.Size(), 6u);
+}
+
+// A key a dial of this host's connected is used then: it outlasts keys registered after it was.
+TEST(PeerLinkTest, AKeyIsUsedWhenADialConnectsIt) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) {
+    c.max_links = 2;
+    c.max_concurrent_dials = 1;
+    c.max_dial_keys = 6;
+  });
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  const DialBook& book = fixture->mgr_a->Book();
+  auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr, AddressProof::Unproven)));
+  for (size_t i = 1; i < 5; ++i) { // proved, as bob's address is once a dial connects it: only use tells them apart
+    BookKey(*fixture, "k" + std::to_string(i), i, AddressProof::Proved);
+  }
+  std::optional<LinkRoe> associated;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { associated = std::move(r); });
+  fixture->PumpUntil([&] { return associated.has_value(); });
+  ASSERT_TRUE(associated.has_value() && associated->isOk());
+  ASSERT_GT(fixture->mgr_a->RequestDropLink("bob"), 0u);
+  fixture->PumpUntil([&] { return !fixture->mgr_a->IsConnected("bob"); });
+  ASSERT_FALSE(fixture->mgr_a->IsConnected("bob"));
+  BookKey(*fixture, "k5", 5, AddressProof::Proved);
+  BookKey(*fixture, "k6", 6, AddressProof::Proved);
+  EXPECT_TRUE(book.Contains("bob")) << "connected after k1 was registered";
+  EXPECT_FALSE(book.Contains("k1"));
+}
+
+// The book keeps a key with a Connected link, a dial in flight or its name being asked for; when it must keep every
+// key, a new one is refused and the book stays as it was.
+TEST(PeerLinkTest, AFullDialBookKeepsTheKeysInUseAndRefusesANewOneWhenItMustKeepThemAll) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) {
+    c.max_links = 2;
+    c.max_concurrent_dials = 2;
+    c.max_dial_keys = 3; // below what the config check asks for, so that every key can be in use
+  });
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  const DialBook& book = fixture->mgr_a->Book();
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr, AddressProof::Unproven)));
+  std::optional<LinkRoe> associated;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { associated = std::move(r); });
+  fixture->PumpUntil([&] { return associated.has_value(); });
+  ASSERT_TRUE(associated.has_value() && associated->isOk());
+  ASSERT_TRUE(static_cast<bool>(
+      fixture->mgr_a->RegisterEndpoint("name", "/dns4/n.test/udp/2000/adp/2/p2p/QmN", AddressProof::Unproven)));
+  fixture->mgr_a->EnsureAssociation("name", [](LinkRoe) {});
+  ASSERT_EQ(resolver.requests.size(), 1u);
+  BookKey(*fixture, "dial", 1, AddressProof::Unproven);
+  fixture->mgr_a->EnsureAssociation("dial", [](LinkRoe) {});
+  fixture->PumpBoth(); // the clock stands still: the dial stays in flight
+
+  const auto refused = fixture->mgr_a->RegisterEndpoint("new", BookedAddress(2), AddressProof::Unproven);
+  ASSERT_FALSE(static_cast<bool>(refused));
+  EXPECT_EQ(refused.error().message, "amp link: dial book full");
+  EXPECT_EQ(fixture->mgr_a->CapStats().dial_keys_refused, 1u);
+  EXPECT_EQ(fixture->mgr_a->CapStats().dial_keys_let_go, 0u);
+  for (const char* kept : {"bob", "name", "dial"}) {
+    EXPECT_TRUE(book.Contains(kept)) << kept;
+  }
+  EXPECT_FALSE(book.Contains("new"));
+  fixture->mgr_a->AbortInflightDial("name"); // no waiters now; the name is still asked for
+  EXPECT_FALSE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("new", BookedAddress(2), AddressProof::Unproven)))
+      << "a key whose name is being asked for stays";
+  EXPECT_TRUE(book.Contains("name"));
+  EXPECT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr))) << "a booked key needs no room";
+
+  ASSERT_GT(fixture->mgr_a->RequestDropLink("bob"), 0u);
+  fixture->PumpUntil([&] { return !fixture->mgr_a->IsConnected("bob"); });
+  ASSERT_FALSE(fixture->mgr_a->IsConnected("bob"));
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("new", BookedAddress(2), AddressProof::Unproven)));
+  EXPECT_FALSE(book.Contains("bob")) << "its link gone, the key in use least recently went";
+  EXPECT_TRUE(book.Contains("name"));
+  EXPECT_TRUE(book.Contains("dial"));
+}
+
+// A key that leaves takes its backoff and last error with it: registered again, it dials at once.
+TEST(PeerLinkTest, AKeyThatLeavesTheBookTakesItsBackoffAndLastErrorWithIt) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", "/dns4/gone.test/udp/2000/adp/2/p2p/QmBob")));
+  std::optional<LinkRoe> failed;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { failed = std::move(r); });
+  resolver.answer(Error("amp addr: cannot resolve the host name"));
+  fixture->PumpUntil([&] { return failed.has_value(); });
+  ASSERT_TRUE(failed.has_value() && !failed->isOk());
+  ASSERT_EQ(fixture->mgr_a->GetLinkSnapshot("bob").phase, PeerLinkPhase::Backoff);
+  ASSERT_FALSE(fixture->mgr_a->GetLinkSnapshot("bob").detail.empty());
+
+  fixture->mgr_a->UnregisterEndpoint("bob");
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", "/dns4/gone.test/udp/2000/adp/2/p2p/QmBob")));
+  const auto snap = fixture->mgr_a->GetLinkSnapshot("bob");
+  EXPECT_EQ(snap.phase, PeerLinkPhase::Idle) << "no backoff came back";
+  EXPECT_TRUE(snap.detail.empty()) << "no last error came back: " << snap.detail;
+
+  // Its name's address goes too: registered again, the name is asked for again.
+  std::optional<LinkRoe> connected;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { connected = std::move(r); });
+  resolver.answer(fixture->addr_b);
+  fixture->PumpUntil([&] { return connected.has_value(); });
+  ASSERT_TRUE(connected.has_value() && connected->isOk());
+  ASSERT_GT(fixture->mgr_a->RequestDropLink("bob"), 0u);
+  fixture->PumpUntil([&] { return !fixture->mgr_a->IsConnected("bob"); });
+  fixture->mgr_a->UnregisterEndpoint("bob");
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", "/dns4/gone.test/udp/2000/adp/2/p2p/QmBob")));
+  fixture->mgr_a->EnsureAssociation("bob", [](LinkRoe) {});
+  EXPECT_EQ(resolver.requests.size(), 1u) << "asked for again";
+}
+
 // A dial to a resolved name that fails drops the address: the host may have moved, so the next
 // dial asks the resolver again rather than reusing it until the TTL ends.
 TEST(PeerLinkTest, AFailedDialResolvesTheHostnameAgain) {
@@ -681,6 +879,7 @@ TEST(DialBookTest, TheBackoffGrowsWithFailuresInARowAndJitters) {
   config.dial_failure_backoff_initial = std::chrono::milliseconds(1000);
   config.dial_failure_backoff = std::chrono::milliseconds(8000);
   DialBook book(config);
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("k", "/ip4/10.0.0.1/udp/2000/adp/2/p2p/QmK")));
   auto remaining = [&]() {
     return book.BackoffRemaining("k", std::chrono::steady_clock::now()).value_or(std::chrono::milliseconds(0)).count();
   };
@@ -698,6 +897,7 @@ TEST(DialBookTest, TheBackoffGrowsWithFailuresInARowAndJitters) {
   std::set<int64_t> spread;
   for (int i = 0; i < 20; ++i) {
     DialBook fresh(config);
+    ASSERT_TRUE(static_cast<bool>(fresh.RegisterEndpoint("k", "/ip4/10.0.0.1/udp/2000/adp/2/p2p/QmK")));
     fresh.ArmBackoff("k");
     spread.insert(fresh.BackoffRemaining("k", std::chrono::steady_clock::now()).value().count() / 10);
   }
@@ -753,6 +953,9 @@ TEST(DialBookTest, TheGenerationRisesWithEachChangeAViewShows) {
   EXPECT_TRUE(rose()) << "the key gone";
   book.UnregisterEndpoint("k");
   EXPECT_FALSE(rose()) << "nothing to forget";
+  book.ArmBackoff("k");
+  EXPECT_FALSE(rose()) << "a key not booked: no backoff to show";
+  EXPECT_FALSE(book.BackoffUntil("k", std::chrono::steady_clock::now()).has_value()) << "nor one kept";
 }
 
 // A node whose link table is full (nothing idle to evict) refuses at once, and the dialer
@@ -4822,6 +5025,31 @@ TEST(PeerLinkConfigTest, RejectsCombinationsThatCannotWork) {
     c.budgets.opens = {.per_window = 32};
     c.budgets.min_rekey_interval = std::chrono::seconds(10);
   }));
+}
+
+// The dial book has room for a key past every key it must keep: more than max_links + 2 x max_concurrent_dials, with
+// no sum that can wrap.
+TEST(PeerLinkConfigTest, TheDialBookHasRoomPastTheKeysItKeeps) {
+  const auto valid = [](const size_t keys, const size_t links, const size_t dials) {
+    PeerLinkConfig c;
+    c.max_dial_keys = keys;
+    c.max_links = links;
+    c.max_concurrent_dials = dials;
+    return static_cast<bool>(ValidatePeerLinkConfig(c));
+  };
+  const PeerLinkConfig defaults;
+  EXPECT_EQ(defaults.max_dial_keys, 1024u);
+  EXPECT_TRUE(valid(defaults.max_links + 2 * defaults.max_concurrent_dials + 1, defaults.max_links,
+                    defaults.max_concurrent_dials));
+  EXPECT_FALSE(
+      valid(defaults.max_links + 2 * defaults.max_concurrent_dials, defaults.max_links, defaults.max_concurrent_dials));
+  EXPECT_FALSE(valid(0, defaults.max_links, defaults.max_concurrent_dials));
+  constexpr size_t kMax = std::numeric_limits<size_t>::max();
+  EXPECT_TRUE(valid(kMax, 0, kMax / 2)) << "2 x dials is kMax - 1";
+  EXPECT_FALSE(valid(kMax, 0, kMax / 2 + 1)) << "2 x dials wraps to 0";
+  EXPECT_FALSE(valid(kMax, 0, kMax));
+  EXPECT_FALSE(valid(kMax, kMax, 0));
+  EXPECT_FALSE(valid(10, kMax, 0)) << "links past the book";
 }
 
 // v8: a node's budgets are on by default, at a desktop's preset (docs/ops/TUNING.md); Off() is v7.x's.

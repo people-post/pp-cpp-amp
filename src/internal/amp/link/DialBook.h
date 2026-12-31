@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -40,6 +41,9 @@ public:
      * when the candidates are replaced (it is a fact about the address); the oldest goes past kMaxCandidatesPerKey.
      */
     std::vector<std::string> proved;
+    /** When the key was last registered or connected by a dial of this host's (the book's own count): the oldest
+     * key a full book lets go is the one with the lowest. */
+    uint64_t used = 0;
   };
 
   explicit DialBook(PeerLinkConfig config) : config_(std::move(config)) {}
@@ -50,6 +54,7 @@ public:
   /**
    * What RegisterEndpoint / RegisterEndpoints refuse, checked without the book: `multiaddr` does not parse; none of
    * `multiaddrs` parses. Any thread (it reads nothing), so a caller off the lane can answer at once and post the change.
+   * Not a full book's refusal (PeerLinkConfig::max_dial_keys): only the registration itself, on the lane, can say that.
    */
   static Roe<void> CheckEndpoint(const std::string& multiaddr);
   static Roe<void> CheckEndpoints(const std::vector<std::string>& multiaddrs);
@@ -69,8 +74,17 @@ public:
    * (in any letter case), family and port.
    */
   bool IsProvedAddress(const DialKey& peer_key, const std::string& multiaddr) const;
-  /** Forget `peer_key`'s endpoints and backoff (see PeerLinkManager::UnregisterEndpoint). */
+  /** Forget `peer_key`'s endpoints, backoff and resolved address (see PeerLinkManager::UnregisterEndpoint). */
   void UnregisterEndpoint(const DialKey& peer_key);
+  /** Booked keys. */
+  size_t Size() const { return endpoints_.size(); }
+  /** A dial of this host's connected `peer_key`: it is used now (EndpointRecord::used). */
+  void MarkUsed(const DialKey& peer_key);
+  /**
+   * The key a full book lets go for a new one: the least recently used of those `held` does not keep and with no
+   * proved address, else the least recently used proved one; none when `held` keeps every key.
+   */
+  std::optional<DialKey> LeastRecentlyUsed(const std::function<bool(const DialKey&)>& held) const;
   std::optional<std::string> PreferredMultiaddr(const std::string& peer_id) const;
   /** Read only: every change goes through a method of the book's own, so its generation sees it. */
   const EndpointRecord* Find(const DialKey& peer_key) const;
@@ -152,9 +166,12 @@ private:
   static void MarkProved(EndpointRecord& rec, const std::string& multiaddr);
   bool ApplyParsed(EndpointRecord& rec, const std::string& multiaddr, const DialKey& peer_key);
   void SyncActiveFromIndex(EndpointRecord& rec);
-  /** After a registration: the generation rises when the key is new or its active address or peer id moved. */
+  /**
+   * After a registration: `rec` is used now, and the generation rises when the key is new or its active address or peer
+   * id moved.
+   */
   void NoteRegistered(bool existed, const std::string& prev_multiaddr, const std::string& prev_peer_id,
-                      const EndpointRecord& rec);
+                      EndpointRecord& rec);
   /** SyncActiveFromIndex, the generation rising when the active address moved. */
   void SyncActiveNotingChange(EndpointRecord& rec);
   /** Point `rec` at `parsed` (its active candidate): the address, or a hostname's cached one. */
@@ -186,6 +203,7 @@ private:
   Backoff own_;
   Backoff yielding_;
   uint64_t generation_ = 0;
+  uint64_t last_used_ = 0;
   size_t concurrent_dials_ = 0;
 };
 
