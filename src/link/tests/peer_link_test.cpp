@@ -610,8 +610,42 @@ TEST(PeerLinkTest, AYieldingDialJoiningANameAfterAnUnregisterOpensAYieldingLink)
   EXPECT_TRUE(link->IsYielding()) << "only yielding work asked for it";
 }
 
-// That dial is under the dial caps as a fresh one is: past them it is refused at once.
+// That dial is under the dial caps as a fresh one is: past them it is refused at once. It takes the place its name's
+// resolution holds: a yielding one gives way, so the host's own dials at the cap refuse the host's own joiner.
 TEST(PeerLinkTest, ADialJoiningANameAfterItsDialEndedIsRefusedAtTheDialCap) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) { c.max_concurrent_dials = 3; });
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  const std::string named = "/dns4/bob.test/udp/2000/adp/2/p2p/QmBob";
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", named)));
+  std::optional<LinkRoe> first;
+  fixture->mgr_a->EnsureAssociation("bob", LinkWork::Yielding, [&](LinkRoe r) { first = std::move(r); });
+  ASSERT_FALSE(first.has_value()) << "a yielding dial starts with every place free";
+  fixture->mgr_a->UnregisterEndpoint("bob");
+  fixture->PumpUntil([&] { return first.has_value(); }, 50);
+  ASSERT_TRUE(first.has_value());
+
+  for (size_t i = 0; i < 3; ++i) { // the host's own dials, at the cap: a yielding resolution is not one of them
+    const std::string key = "nobody" + std::to_string(i);
+    auto nobody = FormatAdpMultiaddr(adp::IpEndpoint::V4(10, 0, 0, static_cast<uint8_t>(9 + i), 2000), "QmNobody");
+    ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint(key, *nobody)));
+    std::optional<LinkRoe> started;
+    fixture->mgr_a->EnsureAssociation(key, [&](LinkRoe r) { started = std::move(r); });
+    ASSERT_FALSE(started.has_value()) << key;
+  }
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", named)));
+  std::optional<LinkRoe> second;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { second = std::move(r); });
+  ASSERT_TRUE(second.has_value()) << "refused at once, not when the name is answered";
+  ASSERT_FALSE(second->isOk());
+  EXPECT_EQ(second->error().GetCode(), LinkErr::TooManyConcurrentDials);
+}
+
+// The host's own joiner takes the place its name's own resolution holds: at a cap of one, that resolution's place is
+// the joiner's, and the dial goes on.
+TEST(PeerLinkTest, ADialJoiningANameAfterItsDialEndedTakesThePlaceItsNameHolds) {
   ASSERT_GE(sodium_init(), 0);
   auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) { c.max_concurrent_dials = 1; });
   ASSERT_TRUE(static_cast<bool>(fixture));
@@ -625,18 +659,22 @@ TEST(PeerLinkTest, ADialJoiningANameAfterItsDialEndedIsRefusedAtTheDialCap) {
   fixture->PumpUntil([&] { return first.has_value(); }, 50);
   ASSERT_TRUE(first.has_value());
 
-  auto nobody = FormatAdpMultiaddr(adp::IpEndpoint::V4(10, 0, 0, 9, 2000), "QmNobody");
-  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("nobody", *nobody)));
-  fixture->mgr_a->EnsureAssociation("nobody", [](LinkRoe) {}); // the one dial the cap allows, in flight
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", named)));
   std::optional<LinkRoe> second;
   fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { second = std::move(r); });
-  ASSERT_TRUE(second.has_value()) << "refused at once, not when the name is answered";
-  ASSERT_FALSE(second->isOk());
-  EXPECT_EQ(second->error().GetCode(), LinkErr::TooManyConcurrentDials);
+  EXPECT_FALSE(second.has_value()) << "not refused: the place its name holds is its own";
+  resolver.answer(fixture->addr_b);
+  fixture->PumpUntil([&] { return second.has_value(); });
+  ASSERT_TRUE(second.has_value());
+  EXPECT_TRUE(second->isOk()) << second->error().message;
+
+  auto nobody = FormatAdpMultiaddr(adp::IpEndpoint::V4(10, 0, 0, 9, 2000), "QmNobody");
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("nobody", *nobody)));
+  std::optional<LinkRoe> after;
+  fixture->mgr_a->EnsureAssociation("nobody", [&](LinkRoe r) { after = std::move(r); });
+  EXPECT_FALSE(after.has_value()) << "the place went back with the dial: one place, counted once";
 }
 
-// A dial that joins a name still asked for while its dial goes on joins that dial as it is: the host's own dial stays
 // the host's own.
 TEST(PeerLinkTest, AYieldingDialJoiningANameWhoseOwnDialGoesOnLeavesItTheHostsOwn) {
   ASSERT_GE(sodium_init(), 0);
@@ -667,10 +705,7 @@ TEST(PeerLinkTest, ADialJoiningANameWhoseDialGoesOnIsNotRefusedAtTheDialCap) {
   ManualResolver resolver;
   fixture->mgr_a->SetHostResolver(resolver.fn());
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", "/dns4/bob.test/udp/2000/adp/2/p2p/QmBob")));
-  fixture->mgr_a->EnsureAssociation("bob", [](LinkRoe) {});
-  auto nobody = FormatAdpMultiaddr(adp::IpEndpoint::V4(10, 0, 0, 9, 2000), "QmNobody");
-  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("nobody", *nobody)));
-  fixture->mgr_a->EnsureAssociation("nobody", [](LinkRoe) {}); // the one dial the cap allows, in flight
+  fixture->mgr_a->EnsureAssociation("bob", [](LinkRoe) {}); // its name's resolution: the one place the cap allows
   std::optional<LinkRoe> joined;
   fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { joined = std::move(r); });
   EXPECT_FALSE(joined.has_value()) << "joined, not refused at the cap";
