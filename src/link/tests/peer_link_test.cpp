@@ -1055,6 +1055,36 @@ TEST(PeerLinkTest, AFullDialBookKeepsTheKeysInUseAndRefusesANewOneWhenItMustKeep
   EXPECT_TRUE(book.Contains("dial"));
 }
 
+// A link under a key that is not Connected, with no dial in flight under the key (a dual dial's loser waiting for the
+// next Tick), does not keep it: a full book lets the key go.
+TEST(PeerLinkTest, AFullDialBookLetsAKeyGoWhoseLinkIsNotConnected) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) {
+    c.max_links = 2;
+    c.max_concurrent_dials = 1;
+    c.max_dial_keys = 2;
+  });
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  const DialBook& book = fixture->mgr_a->Book();
+  auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
+  std::optional<LinkRoe> associated;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { associated = std::move(r); });
+  fixture->PumpUntil([&] { return associated.has_value(); });
+  ASSERT_TRUE(associated.has_value() && associated->isOk());
+  BookKey(*fixture, "k1", 1, AddressProof::Proved); // used after bob's dial connected
+  PeerLink* link = fixture->mgr_a->FindLink("bob");
+  ASSERT_NE(link, nullptr);
+  link->DemoteForScheduledDrop(); // as a dual dial's loss leaves it until the next Tick
+  ASSERT_NE(link->Phase(), PeerLinkPhase::Connected);
+  ASSERT_EQ(fixture->mgr_a->FindLink("bob"), link) << "still under its key";
+
+  BookKey(*fixture, "new", 2, AddressProof::Proved);
+  EXPECT_FALSE(book.Contains("bob")) << "a link not Connected keeps no key";
+  EXPECT_TRUE(book.Contains("k1"));
+  EXPECT_TRUE(book.Contains("new"));
+}
+
 // A key that leaves takes its backoff and last error with it: registered again, it dials at once.
 TEST(PeerLinkTest, AKeyThatLeavesTheBookTakesItsBackoffAndLastErrorWithIt) {
   ASSERT_GE(sodium_init(), 0);
