@@ -152,6 +152,9 @@ private:
   static void MarkProved(EndpointRecord& rec, const std::string& multiaddr);
   bool ApplyParsed(EndpointRecord& rec, const std::string& multiaddr, const DialKey& peer_key);
   void SyncActiveFromIndex(EndpointRecord& rec);
+  /** After a registration: the generation rises when the key is new or its active address or peer id moved. */
+  void NoteRegistered(bool existed, const std::string& prev_multiaddr, const std::string& prev_peer_id,
+                      const EndpointRecord& rec);
   /** SyncActiveFromIndex, the generation rising when the active address moved. */
   void SyncActiveNotingChange(EndpointRecord& rec);
   /** Point `rec` at `parsed` (its active candidate): the address, or a hostname's cached one. */

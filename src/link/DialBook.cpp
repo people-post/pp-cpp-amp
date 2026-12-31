@@ -176,7 +176,9 @@ Roe<void> DialBook::RegisterEndpoint(const DialKey& peer_key, const std::string&
   }
   auto parsed = ParseAdpMultiaddr(multiaddr);
   EndpointRecord* existing = FindMutable(peer_key);
+  const bool existed = existing != nullptr;
   const std::string prev_preferred = existing ? existing->multiaddr : std::string{};
+  const std::string prev_peer_id = existing ? existing->peer_id : std::string{};
   if (!existing) {
     EndpointRecord rec;
     rec.peer_id = parsed->peer_id.empty() ? peer_key : parsed->peer_id;
@@ -202,7 +204,7 @@ Roe<void> DialBook::RegisterEndpoint(const DialKey& peer_key, const std::string&
   if (prev_preferred != multiaddr) {
     ClearBackoff(peer_key);
   }
-  ++generation_;
+  NoteRegistered(existed, prev_preferred, prev_peer_id, endpoints_.at(peer_key));
   return {};
 }
 
@@ -218,8 +220,11 @@ Roe<void> DialBook::RegisterEndpoints(const DialKey& peer_key, const std::vector
   EndpointRecord rec;
   rec.peer_id = peer_key;
   std::string prev_preferred;
-  if (const auto* existing = Find(peer_key)) {
+  std::string prev_peer_id;
+  const auto* existing = Find(peer_key);
+  if (existing) {
     prev_preferred = existing->multiaddr;
+    prev_peer_id = existing->peer_id;
     rec.proved = existing->proved; // a fact about each address, whatever the list now
     if (!existing->peer_id.empty()) {
       rec.peer_id = existing->peer_id;
@@ -252,12 +257,20 @@ Roe<void> DialBook::RegisterEndpoints(const DialKey& peer_key, const std::vector
   }
   rec.dial_index = 0;
   SyncActiveFromIndex(rec);
+  const bool existed = existing != nullptr;
   endpoints_[peer_key] = std::move(rec);
   if (prev_preferred != endpoints_[peer_key].multiaddr) {
     ClearBackoff(peer_key);
   }
-  ++generation_;
+  NoteRegistered(existed, prev_preferred, prev_peer_id, endpoints_.at(peer_key));
   return {};
+}
+
+void DialBook::NoteRegistered(const bool existed, const std::string& prev_multiaddr, const std::string& prev_peer_id,
+                              const EndpointRecord& rec) {
+  if (!existed || rec.multiaddr != prev_multiaddr || rec.peer_id != prev_peer_id) {
+    ++generation_;
+  }
 }
 
 std::optional<std::string> DialBook::PreferredMultiaddr(const std::string& peer_id) const {

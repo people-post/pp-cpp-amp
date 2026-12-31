@@ -238,6 +238,112 @@ TEST(LinkStateViewTest, ALinkIsPublishedConnectedInTheTurnItConnects) {
   EXPECT_TRUE(rt.LinkState()->IsConnectedToPeerId(h->peer_id_b));
 }
 
+// The book's part of the view is built again only when the book or a key's last error changed: a publish for a link
+// event shares the part the one before it had.
+TEST(LinkStateViewTest, ALinkEventSharesTheBookPartOfTheViewBefore) {
+  auto h = Harness();
+  auto& rt = *h->runtime_a;
+  rt.PublishLinkState();
+  ASSERT_TRUE(static_cast<bool>(rt.RegisterEndpoint("b", h->ma_b)));
+  ASSERT_TRUE(static_cast<bool>(rt.RegisterEndpoint("c", h->ma_a)));
+  Walks(*h);
+  const auto booked = rt.LinkState();
+  ASSERT_TRUE(Associate(*h)); // registers "b" again at the same address: the book stands
+  Walks(*h);
+  const auto linked = rt.LinkState();
+  EXPECT_GT(linked->generation, booked->generation);
+  EXPECT_TRUE(linked->IsConnected("b"));
+  EXPECT_EQ(linked->book, booked->book) << "the link changed no booked key";
+  ExpectSameAnswers(rt, *linked, {"b", "c", h->peer_id_b}, {h->peer_id_b});
+
+  ASSERT_GT(rt.RequestDropLink("b"), 0u);
+  Walks(*h);
+  const auto dropped = rt.LinkState();
+  ASSERT_FALSE(dropped->IsConnected("b"));
+  EXPECT_EQ(dropped->book, booked->book);
+  ExpectSameAnswers(rt, *dropped, {"b", "c", h->peer_id_b}, {h->peer_id_b});
+}
+
+TEST(LinkStateViewTest, EachChangeToTheBookBuildsItsPartAgain) {
+  auto h = Harness();
+  auto& rt = *h->runtime_a;
+  rt.PublishLinkState();
+  Walks(*h);
+  const std::vector<std::string> keys = {"b", "c", h->peer_id_b, h->peer_id_a};
+  const std::vector<std::string> peers = {h->peer_id_b};
+  auto book = rt.LinkState()->book;
+  // After `change` and a walk: a new book part or the same, and the view answers as the runtime does either way.
+  const auto after = [&](const char* change, const bool rebuilt) {
+    Walks(*h);
+    const auto view = rt.LinkState();
+    if (rebuilt) {
+      EXPECT_NE(view->book, book) << change << ": the book part was not built again";
+    } else {
+      EXPECT_EQ(view->book, book) << change << ": nothing the view shows changed";
+    }
+    ExpectSameAnswers(rt, *view, keys, peers);
+    book = view->book;
+  };
+  ASSERT_TRUE(static_cast<bool>(rt.RegisterEndpoint("c", h->ma_a)));
+  after("a key booked", true);
+  ASSERT_TRUE(static_cast<bool>(rt.RegisterEndpoint("c", h->ma_a)));
+  after("the same address again", false);
+  ASSERT_TRUE(static_cast<bool>(rt.RegisterEndpoint("c", h->ma_b)));
+  after("a new address", true);
+  EXPECT_EQ(rt.LinkState()->PreferredMultiaddr("c"), h->ma_b);
+
+  h->runtime_b->SetInboundAdmission([] { return false; });
+  ASSERT_TRUE(static_cast<bool>(rt.RegisterEndpoint("b", h->ma_b)));
+  after("b booked", true);
+  bool failed = false;
+  rt.EnsureAssociation("b", [&](pp::amp::LinkRoe r) { failed = !r; });
+  for (int i = 0; i < 500 && !failed; ++i) {
+    rt.Drive();
+    h->runtime_b->Drive();
+    h->clock->Advance(10);
+  }
+  ASSERT_TRUE(failed);
+  after("a failed dial: a backoff and a last error", true);
+  const auto backing_off = rt.LinkState()->GetLinkSnapshot("b");
+  EXPECT_EQ(backing_off.phase, PeerLinkPhase::Backoff);
+  EXPECT_FALSE(backing_off.detail.empty());
+
+  rt.ClearDialBackoff("b");
+  after("the backoff cleared", true);
+  EXPECT_EQ(rt.LinkState()->GetLinkSnapshot("b").phase, PeerLinkPhase::Idle);
+  EXPECT_FALSE(rt.LinkState()->GetLinkSnapshot("b").detail.empty()) << "the last error stays";
+
+  h->runtime_b->SetInboundAdmission({});
+  ASSERT_TRUE(Associate(*h)); // the dial that connects clears the last error, and only it
+  after("the last error cleared", true);
+  ASSERT_GT(rt.RequestDropLink("b"), 0u);
+  for (int i = 0; i < 500 && rt.IsConnected("b"); ++i) {
+    rt.Drive();
+  }
+  ASSERT_FALSE(rt.IsConnected("b"));
+  after("the link dropped", false);
+  EXPECT_TRUE(rt.LinkState()->GetLinkSnapshot("b").detail.empty()) << "the booked key reads from the book part again";
+
+  rt.UnregisterEndpoint("c");
+  after("a key gone", true);
+  EXPECT_FALSE(rt.LinkState()->GetLinkSnapshot("c").has_endpoint);
+}
+
+// A booked key whose record names a peer that another key's link reaches answers Connected, as the runtime does.
+TEST(LinkStateViewTest, ABookedKeyAnswersConnectedThroughItsPeersLinkUnderAnotherKey) {
+  auto h = Harness();
+  auto& rt = *h->runtime_a;
+  rt.PublishLinkState();
+  ASSERT_TRUE(static_cast<bool>(rt.RegisterEndpoint("other", h->ma_b))); // the same peer id, never dialed
+  ASSERT_TRUE(Associate(*h));
+  Walks(*h);
+  const auto view = rt.LinkState();
+  ASSERT_TRUE(rt.IsConnected("other"));
+  EXPECT_TRUE(view->IsConnected("other"));
+  EXPECT_TRUE(view->ConnectedLinkFor("other").has_value());
+  ExpectSameAnswers(rt, *view, {"b", "other", h->peer_id_b}, {h->peer_id_b});
+}
+
 TEST(LinkStateViewTest, TheEndpointChecksRefuseWhatRegistrationRefuses) {
   auto h = Harness();
   auto& rt = *h->runtime_a;
