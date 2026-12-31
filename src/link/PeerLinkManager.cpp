@@ -1094,20 +1094,52 @@ void PeerLinkManager::StartResolutionLocked(const std::string& peer_key) {
     FailCandidateLocked(peer_key, "amp link: no host resolver for " + rec->hostname);
     return;
   }
-  resolving_.insert(peer_key);
+  // A dial in flight from here: it counts against the caps as the link it becomes will (FinishDial gives it back).
+  const uint64_t token = ++last_resolution_token_;
+  resolving_[peer_key] =
+      Resolving{token, endpoint_.GetClock().NowMs() + static_cast<int64_t>(book_.Config().dial_timeout.count())};
+  book_.IncConcurrentDials();
+  if (yielding_keys_.contains(peer_key)) {
+    yielding_counted_.insert(peer_key);
+  }
   host_resolver_(rec->hostname, rec->host_family, rec->endpoint.port,
-                 [this, peer_key, multiaddr = rec->multiaddr](Roe<adp::IpEndpoint> result) {
-                   OnHostResolved(peer_key, multiaddr, std::move(result));
+                 [this, peer_key, multiaddr = rec->multiaddr, token](Roe<adp::IpEndpoint> result) {
+                   OnHostResolved(peer_key, multiaddr, token, std::move(result));
                  });
 }
 
-void PeerLinkManager::OnHostResolved(const std::string& peer_key, const std::string& multiaddr,
+void PeerLinkManager::EndResolutionLocked(const std::string& peer_key) {
+  resolving_.erase(peer_key);
+  book_.DecConcurrentDials();
+  yielding_counted_.erase(peer_key);
+}
+
+void PeerLinkManager::TimeOutResolutionsLocked(const int64_t now) {
+  std::vector<std::string> late;
+  for (const auto& [key, resolving] : resolving_) {
+    if (now >= resolving.deadline_ms) {
+      late.push_back(key);
+    }
+  }
+  for (const auto& key : late) {
+    EndResolutionLocked(key);
+    if (const auto waiting = inflight_associations_.find(key);
+        waiting != inflight_associations_.end() && !waiting->second.empty()) {
+      FailCandidateLocked(key, "amp link: host name not resolved in time");
+    }
+  }
+}
+
+void PeerLinkManager::OnHostResolved(const std::string& peer_key, const std::string& multiaddr, const uint64_t token,
                                      Roe<adp::IpEndpoint> result) {
   std::lock_guard lock(strand_mu_);
-  resolving_.erase(peer_key);
   if (result) {
     book_.SetResolution(multiaddr, *result); // other keys dialing the same name take it too
   }
+  if (const auto it = resolving_.find(peer_key); it == resolving_.end() || it->second.token != token) {
+    return; // it ran out of time: its dial went on without it, and a later one takes the address
+  }
+  EndResolutionLocked(peer_key);
   const auto* rec = book_.Find(peer_key);
   const auto waiting = inflight_associations_.find(peer_key);
   if (!rec || waiting == inflight_associations_.end() || waiting->second.empty()) {
@@ -2158,6 +2190,7 @@ void PeerLinkManager::Tick(const bool sweep) {
 
   const int64_t now = endpoint_.GetClock().NowMs();
   if (sweep) {
+    TimeOutResolutionsLocked(now);
     SweepLinksLocked(now);
     UpdateUplinkEstimateLocked(now);
   }

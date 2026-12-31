@@ -532,6 +532,119 @@ TEST(PeerLinkTest, AHostnameThatDoesNotResolveFailsLikeADial) {
   EXPECT_TRUE(resolver.requests.empty()) << "a backed-off key does not resolve again";
 }
 
+// A dial waiting on its name's address is a dial in flight: it holds a place under max_concurrent_dials until the
+// answer, as the link it becomes does.
+TEST(PeerLinkTest, ADialWaitingOnItsNameHoldsAPlaceAmongTheDials) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) { c.max_concurrent_dials = 2; });
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  std::vector<std::optional<LinkRoe>> named(2);
+  for (size_t i = 0; i < named.size(); ++i) {
+    const std::string key = "named" + std::to_string(i);
+    ASSERT_TRUE(static_cast<bool>(
+        fixture->mgr_a->RegisterEndpoint(key, "/dns4/n" + std::to_string(i) + ".test/udp/2000/adp/2/p2p/QmN")));
+    fixture->mgr_a->EnsureAssociation(key, [&named, i](LinkRoe r) { named[i] = std::move(r); });
+  }
+  ASSERT_EQ(resolver.requests.size(), 2u);
+  auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
+  std::optional<LinkRoe> refused;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { refused = std::move(r); });
+  ASSERT_TRUE(refused.has_value()) << "refused at once";
+  ASSERT_FALSE(refused->isOk());
+  EXPECT_EQ(refused->error().GetCode(), LinkErr::TooManyConcurrentDials) << refused->error().message;
+
+  resolver.answer(Error("amp addr: cannot resolve the host name")); // the first gives its place back
+  fixture->PumpUntil([&] { return named[0].has_value(); });
+  ASSERT_TRUE(named[0].has_value());
+  std::optional<LinkRoe> associated;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { associated = std::move(r); });
+  fixture->PumpUntil([&] { return associated.has_value(); });
+  ASSERT_TRUE(associated.has_value());
+  EXPECT_TRUE(associated->isOk()) << associated->error().message;
+}
+
+// A name not resolved within dial_timeout fails its candidate as a dial that timed out does, and gives back its
+// place; the late answer only keeps the address, for the next dial.
+TEST(PeerLinkTest, ANameNotResolvedInTimeFailsItsCandidateAndItsLateAnswerOnlyKeepsTheAddress) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) {
+    c.max_concurrent_dials = 1;
+    c.dial_timeout = std::chrono::milliseconds(2000);
+  });
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", "/dns4/bob.test/udp/2000/adp/2/p2p/QmBob")));
+  std::optional<LinkRoe> first;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { first = std::move(r); });
+  ASSERT_EQ(resolver.requests.size(), 1u);
+  for (int i = 0; i < 15 && !first.has_value(); ++i) {
+    fixture->clock->Advance(100);
+    fixture->PumpBoth();
+  }
+  EXPECT_FALSE(first.has_value()) << "within dial_timeout the dial waits";
+  for (int i = 0; i < 100 && !first.has_value(); ++i) {
+    fixture->clock->Advance(100);
+    fixture->PumpBoth();
+  }
+  ASSERT_TRUE(first.has_value()) << "the resolution never ran out of time";
+  ASSERT_FALSE(first->isOk());
+  EXPECT_EQ(first->error().GetCode(), LinkErr::TransportFailed);
+  EXPECT_NE(first->error().message.find("not resolved in time"), std::string::npos) << first->error().message;
+
+  fixture->mgr_a->ClearDialBackoff("bob");
+  std::optional<LinkRoe> second;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { second = std::move(r); });
+  EXPECT_FALSE(second.has_value()) << "the place came back: a dial starts under a cap of one";
+  ASSERT_EQ(resolver.requests.size(), 2u) << "the name asked again";
+
+  resolver.answer(fixture->addr_b); // the first ask's late answer: the dial waits on its own ask
+  fixture->PumpBoth();
+  EXPECT_FALSE(second.has_value()) << "the late answer started nothing";
+  EXPECT_FALSE(fixture->mgr_a->IsConnected("bob"));
+  resolver.answer(Error("amp addr: cannot resolve the host name"));
+  fixture->PumpUntil([&] { return second.has_value(); });
+  ASSERT_TRUE(second.has_value());
+  EXPECT_FALSE(second->isOk()) << "its own ask's answer ends the dial";
+
+  fixture->mgr_a->ClearDialBackoff("bob");
+  std::optional<LinkRoe> third;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { third = std::move(r); });
+  EXPECT_TRUE(resolver.requests.empty()) << "the late answer's address is dialed: no new ask";
+  fixture->PumpUntil([&] { return third.has_value(); });
+  ASSERT_TRUE(third.has_value());
+  EXPECT_TRUE(third->isOk()) << third->error().message;
+}
+
+// A yielding dial waiting on its name counts as yielding work: the host's own dials still have every place.
+TEST(PeerLinkTest, AYieldingDialWaitingOnItsNameLeavesTheHostsOwnDialsTheirPlaces) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) { c.max_concurrent_dials = 3; });
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("y", "/dns4/y.test/udp/2000/adp/2/p2p/QmY")));
+  std::optional<LinkRoe> yielding;
+  fixture->mgr_a->EnsureAssociation("y", LinkWork::Yielding, [&](LinkRoe r) { yielding = std::move(r); });
+  ASSERT_FALSE(yielding.has_value()) << "a yielding dial starts with every place free";
+  ASSERT_EQ(resolver.requests.size(), 1u);
+  std::vector<std::optional<LinkRoe>> own(4);
+  for (size_t i = 0; i < own.size(); ++i) {
+    const std::string key = "own" + std::to_string(i);
+    ASSERT_TRUE(static_cast<bool>(
+        fixture->mgr_a->RegisterEndpoint(key, "/dns4/o" + std::to_string(i) + ".test/udp/2000/adp/2/p2p/QmO")));
+    fixture->mgr_a->EnsureAssociation(key, [&own, i](LinkRoe r) { own[i] = std::move(r); });
+  }
+  for (size_t i = 0; i < 3; ++i) {
+    EXPECT_FALSE(own[i].has_value()) << "own dial " << i << " started";
+  }
+  ASSERT_TRUE(own[3].has_value()) << "the fourth is past the cap";
+  EXPECT_EQ(own[3]->error().GetCode(), LinkErr::TooManyConcurrentDials);
+}
+
 // A dial to a resolved name that fails drops the address: the host may have moved, so the next
 // dial asks the resolver again rather than reusing it until the TTL ends.
 TEST(PeerLinkTest, AFailedDialResolvesTheHostnameAgain) {

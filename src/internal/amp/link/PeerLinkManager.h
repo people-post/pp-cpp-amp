@@ -435,10 +435,21 @@ private:
   void FinishDial(const std::string& peer_key, LinkHandle handle, LinkRoe result);
   /** Start outbound dial for `peer_key`; waiters must already be queued. Strand-locked. */
   void BeginOutboundDialLocked(const std::string& peer_key);
-  /** The active candidate is a hostname without a fresh address: resolve it, then dial. Locked. */
+  /**
+   * The active candidate is a hostname without a fresh address: resolve it, then dial. The resolution holds a place
+   * among the dials in flight (max_concurrent_dials) until it is answered or runs past dial_timeout. Locked.
+   */
   void StartResolutionLocked(const std::string& peer_key);
-  /** io lane: `multiaddr` of `peer_key` resolved (or not); dial it, or try the next candidate. */
-  void OnHostResolved(const std::string& peer_key, const std::string& multiaddr, Roe<adp::IpEndpoint> result);
+  /**
+   * io lane: `multiaddr` of `peer_key` resolved (or not); dial it, or try the next candidate. An answer to a resolution
+   * that ran out of time (`token` no longer `peer_key`'s) only keeps the address.
+   */
+  void OnHostResolved(const std::string& peer_key, const std::string& multiaddr, uint64_t token,
+                      Roe<adp::IpEndpoint> result);
+  /** `peer_key`'s resolution is over: it leaves resolving_ and gives back its place among the dials. Locked. */
+  void EndResolutionLocked(const std::string& peer_key);
+  /** Each resolution past dial_timeout ends, its dial failing that candidate as a dial that timed out would. */
+  void TimeOutResolutionsLocked(int64_t now);
   /** A candidate failed before any link (its hostname did not resolve): next one, or fail waiters. Locked. */
   void FailCandidateLocked(const std::string& peer_key, const std::string& message);
   /** Runs inside the nested link's establish_cb_ — `provisional_key` by value (caller's capture dies with the link). */
@@ -679,8 +690,14 @@ private:
   /** After a failed dial, try next DialBook candidate once the link is dropped (Tick). */
   std::vector<std::string> pending_candidate_retry_;
   HostResolveFn host_resolver_;
+  /** A hostname being resolved for a dial: which ask it is, and when it runs out of time (Amp clock). */
+  struct Resolving {
+    uint64_t token = 0;
+    int64_t deadline_ms = 0;
+  };
   /** Dial keys whose active candidate's hostname is being resolved (waiters queue meanwhile). */
-  std::unordered_set<std::string> resolving_;
+  std::unordered_map<std::string, Resolving> resolving_;
+  uint64_t last_resolution_token_ = 0;
   /** A dual dial's lost outbound link: its alias goes to the peer's Connected link of its kind (Tick). */
   struct AliasAdopt {
     std::string remote_peer_id;

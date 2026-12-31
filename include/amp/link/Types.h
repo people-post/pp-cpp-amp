@@ -273,9 +273,14 @@ struct PeerLinkConfig {
   /**
    * The host's own dials in flight at once; past it a dial fails TooManyConcurrentDials. Yielding dials
    * (LinkWork::Yielding) are not counted against it: they start only below it less kYieldingDialHeadroom, all dials
-   * counted, so the dials in flight together stay under twice it less that headroom.
+   * counted, so the dials in flight together stay under twice it less that headroom. A dial whose candidate is a host
+   * name is in flight from the moment its name is asked for.
    */
   size_t max_concurrent_dials = 6;
+  /**
+   * A dial's handshake budget. A host name's resolution has the same: a name not resolved in it fails its candidate,
+   * and the answer, when it comes, is kept for the next dial.
+   */
   std::chrono::milliseconds dial_timeout{8000};
   /**
    * Per-candidate handshake budget when DialBook has further fallbacks, while the candidate
