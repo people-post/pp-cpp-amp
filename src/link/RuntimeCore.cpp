@@ -1389,12 +1389,14 @@ void RuntimeCore::CheckSocket(const SocketCheckReason reason) {
       }
       check.error = std::move(error);
       // On the lane: no send or receive runs beside the reopen.
+      const uint16_t port_before = endpoint_.Io().LocalEndpoint().port;
       if (auto reopened = endpoint_.Io().Reopen(); !reopened) {
         check.error += "; reopen failed: " + reopened.error().message;
         ReportSocketCheck(std::move(check));
         return;
       }
       check.reopened = true;
+      check.port_changed = endpoint_.Io().LocalEndpoint().port != port_before;
       NotifyNetworkChanged(); // what a network change does: probe every link, the silent ones go fast
       ProbeSocket(false, [this, check = std::move(check)](const bool alive, std::string after) mutable {
         check.alive = alive;

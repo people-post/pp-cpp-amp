@@ -64,8 +64,16 @@ struct SocketCheck {
   SocketCheckReason reason = SocketCheckReason::Requested;
   /** The socket answered the first probe: nothing done. */
   bool was_alive = false;
-  /** It did not: it was closed and bound again on its port (DatagramIo::Reopen), and the links probed. */
+  /**
+   * It did not: it was closed and bound again (DatagramIo::Reopen: on its port when it can; a port the system picked
+   * that is now in use is given up for another), and the links probed.
+   */
   bool reopened = false;
+  /**
+   * The reopen came back on another port (v9.31): the socket's LocalEndpoint() says it. What the host states of its
+   * addresses, its port mappings and its records follow it.
+   */
+  bool port_changed = false;
   /** Alive now: the first probe answered, or the one after the reopen did. */
   bool alive = false;
   /** Why it was dead, and why the reopen or the probe after it failed. */
@@ -599,8 +607,9 @@ public:
    * Is the UDP socket alive (v7.4; was the host's job, through the endpoint)? iOS can leave an app's
    * socket dead across a suspend or a path change: sends fail, or nothing ever arrives. The check sends a short
    * datagram from the socket to its own port (dropped unread) and waits for any datagram to arrive
-   * (kSocketProbeFirstWait, then once more kSocketProbeSecondWait). A dead socket is reopened on its port — peers and
-   * relays reach us where they did — the links are probed as after a network change, and the socket probed again.
+   * (kSocketProbeFirstWait, then once more kSocketProbeSecondWait). A dead socket is reopened on its port when it can
+   * — peers and relays reach us where they did; one the system picked that is now in use is given up for another —
+   * the links are probed as after a network change, and the socket probed again.
    * One check at a time: a request while one runs is covered by its outcome. A receive error starts one by itself, at
    * most every kReceiveErrorCheckGap. Every outcome goes to the socket check observer. Any thread.
    */
