@@ -903,6 +903,23 @@ void PeerLinkManager::EnsureAssociation(const std::string& peer_key, const LinkW
 
   // A hostname being resolved for this key: its dial follows (OnHostResolved).
   if (resolving_.contains(peer_key)) {
+    const auto waiting = inflight_associations_.find(peer_key);
+    if (waiting == inflight_associations_.end() || waiting->second.empty()) {
+      // Its dial ended while the name is still asked for (an unregister, an abort): this one starts the dial again, for
+      // its own work and under the dial caps, as a fresh dial does.
+      if (own) {
+        yielding_keys_.erase(peer_key);
+      } else {
+        yielding_keys_.insert(peer_key);
+      }
+      if (auto refused = DialRefusalLocked(peer_key)) {
+        yielding_keys_.erase(peer_key);
+        if (on_complete) {
+          on_complete(LinkRoe::error(std::move(*refused)));
+        }
+        return;
+      }
+    }
     if (own) {
       ClaimLocked(peer_key, nullptr);
     }
