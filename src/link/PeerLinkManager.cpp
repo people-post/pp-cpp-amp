@@ -992,8 +992,8 @@ void PeerLinkManager::EnsureAssociation(const std::string& peer_key, const LinkW
     const auto waiting = inflight_associations_.find(peer_key);
     if (waiting == inflight_associations_.end() || waiting->second.empty()) {
       // Its dial ended while the name is still asked for (an unregister, an abort): this one starts the dial again, for
-      // its own work and under the dial caps, as a fresh dial does. The name's resolution holds a place among the dials,
-      // and the dial takes that place: it is checked with the place free, and the place is counted for its work.
+      // its own work and under the dial caps, as a fresh dial does. The name's resolution holds a place among the
+      // dials, and the dial takes that place: it is checked with the place free, and the place is counted for its work.
       const bool counted_yielding = yielding_counted_.erase(peer_key) > 0;
       book_.DecConcurrentDials();
       const bool admitted = AdmitDialLocked(peer_key, own, on_complete);
