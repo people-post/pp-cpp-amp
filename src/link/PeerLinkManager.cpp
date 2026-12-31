@@ -235,6 +235,20 @@ void PeerLinkManager::UnregisterEndpoint(const std::string& peer_key) {
   std::lock_guard lock(strand_mu_);
   link_state_changed_ = true;
   book_.UnregisterEndpoint(peer_key);
+  // A dial waiting on its name's address ends now: no link answers it, and the answer finds no record. The key stays
+  // resolving, so a dial after a new registration joins that answer rather than asking again.
+  if (resolving_.contains(peer_key)) {
+    yielding_keys_.erase(peer_key);
+    auto waiters = EndDialLocked(peer_key);
+    PostCompletion([waiters = std::move(waiters)]() mutable {
+      for (auto& waiter : waiters) {
+        if (waiter) {
+          waiter(LinkRoe::error(
+              LinkFailure::Of(LinkErr::EndpointNotRegistered, "amp link: peer endpoint not registered")));
+        }
+      }
+    });
+  }
 }
 
 PeerLink* PeerLinkManager::FindLink(const std::string& peer_key) {

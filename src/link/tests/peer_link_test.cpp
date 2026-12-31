@@ -507,6 +507,55 @@ TEST(PeerLinkTest, AHostnameCandidateIsResolvedThenDialed) {
   EXPECT_TRUE(resolver.requests.empty());
 }
 
+// A key unregistered while its name resolves ends its dial then: the waiters hear "not registered", and the answer
+// that comes later dials nothing.
+TEST(PeerLinkTest, AKeyUnregisteredWhileItsNameResolvesEndsItsDial) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", "/dns4/bob.test/udp/2000/adp/2/p2p/QmBob")));
+  std::optional<LinkRoe> outcome;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { outcome = std::move(r); });
+  ASSERT_EQ(resolver.requests.size(), 1u);
+
+  fixture->mgr_a->UnregisterEndpoint("bob");
+  fixture->PumpUntil([&] { return outcome.has_value(); }, 50);
+  resolver.answer(fixture->addr_b);
+  fixture->PumpUntil([&] { return outcome.has_value(); }, 50);
+  ASSERT_TRUE(outcome.has_value()) << "the dial's waiter was never answered";
+  ASSERT_FALSE(outcome->isOk());
+  EXPECT_EQ(outcome->error().GetCode(), LinkErr::EndpointNotRegistered) << outcome->error().message;
+  EXPECT_FALSE(fixture->mgr_a->IsConnected("bob"));
+}
+
+// After that, a dial to the key registered again joins the answer still to come, rather than asking again.
+TEST(PeerLinkTest, ADialAfterAnUnregisterJoinsTheNameStillResolving) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  const std::string named = "/dns4/bob.test/udp/2000/adp/2/p2p/QmBob";
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", named)));
+  std::optional<LinkRoe> first;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { first = std::move(r); });
+  fixture->mgr_a->UnregisterEndpoint("bob");
+  fixture->PumpUntil([&] { return first.has_value(); }, 50);
+  ASSERT_TRUE(first.has_value());
+
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", named)));
+  std::optional<LinkRoe> second;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { second = std::move(r); });
+  EXPECT_EQ(resolver.requests.size(), 1u) << "the name is asked once";
+  resolver.answer(fixture->addr_b);
+  fixture->PumpUntil([&] { return second.has_value(); });
+  ASSERT_TRUE(second.has_value());
+  EXPECT_TRUE(second->isOk()) << second->error().message;
+  EXPECT_TRUE(fixture->mgr_a->IsConnected("bob"));
+}
+
 // A name that does not resolve fails the candidate like a failed dial: the next candidate, or the
 // waiters fail and the key backs off.
 TEST(PeerLinkTest, AHostnameThatDoesNotResolveFailsLikeADial) {
