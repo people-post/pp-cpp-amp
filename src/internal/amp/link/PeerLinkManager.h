@@ -433,6 +433,11 @@ private:
   static void CloseWithReason(adp::Connection& conn, const PeerLink& link, LinkDropReason reason);
   /** Once per link, on an open channel 0 (the mux queues only one message while it opens). */
   void FinishDial(const std::string& peer_key, LinkHandle handle, LinkRoe result);
+  /**
+   * A dial starts for `peer_key`: it is marked for its work (yielding unless `own`) and must pass DialRefusalLocked.
+   * Refused: the mark goes, `on_complete` hears the refusal, and false. Locked.
+   */
+  bool AdmitDialLocked(const std::string& peer_key, bool own, LinkCb& on_complete);
   /** Start outbound dial for `peer_key`; waiters must already be queued. Strand-locked. */
   void BeginOutboundDialLocked(const std::string& peer_key);
   /** The active candidate is a hostname without a fresh address: resolve it, then dial. Locked. */

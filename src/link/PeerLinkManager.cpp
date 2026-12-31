@@ -907,16 +907,7 @@ void PeerLinkManager::EnsureAssociation(const std::string& peer_key, const LinkW
     if (waiting == inflight_associations_.end() || waiting->second.empty()) {
       // Its dial ended while the name is still asked for (an unregister, an abort): this one starts the dial again, for
       // its own work and under the dial caps, as a fresh dial does.
-      if (own) {
-        yielding_keys_.erase(peer_key);
-      } else {
-        yielding_keys_.insert(peer_key);
-      }
-      if (auto refused = DialRefusalLocked(peer_key)) {
-        yielding_keys_.erase(peer_key);
-        if (on_complete) {
-          on_complete(LinkRoe::error(std::move(*refused)));
-        }
+      if (!AdmitDialLocked(peer_key, own, on_complete)) {
         return;
       }
     }
@@ -959,6 +950,16 @@ void PeerLinkManager::EnsureAssociation(const std::string& peer_key, const LinkW
   }
   book_.EraseExpiredBackoff(peer_key, now);
 
+  if (!AdmitDialLocked(peer_key, own, on_complete)) {
+    return;
+  }
+
+  book_.ResetDialIndex(peer_key);
+  JoinDialLocked(peer_key, std::move(on_complete));
+  BeginOutboundDialLocked(peer_key);
+}
+
+bool PeerLinkManager::AdmitDialLocked(const std::string& peer_key, const bool own, LinkCb& on_complete) {
   if (own) {
     yielding_keys_.erase(peer_key);
   } else {
@@ -969,12 +970,9 @@ void PeerLinkManager::EnsureAssociation(const std::string& peer_key, const LinkW
     if (on_complete) {
       on_complete(LinkRoe::error(std::move(*refused)));
     }
-    return;
+    return false;
   }
-
-  book_.ResetDialIndex(peer_key);
-  JoinDialLocked(peer_key, std::move(on_complete));
-  BeginOutboundDialLocked(peer_key);
+  return true;
 }
 
 void PeerLinkManager::BeginOutboundDialLocked(const std::string& peer_key) {
