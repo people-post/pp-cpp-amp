@@ -351,6 +351,27 @@ TEST(LinkStateViewTest, ABookedKeyAnswersConnectedThroughItsPeersLinkUnderAnothe
   ExpectSameAnswers(rt, *view, {"b", "other", h->peer_id_b}, {h->peer_id_b});
 }
 
+// A booked key whose link is not Connected yet reads the link's phase, not the book part's: the book part holds each key
+// as if no link were under it.
+TEST(LinkStateViewTest, ABookedKeyWhoseLinkIsNotConnectedYetReadsTheLinksPhase) {
+  auto h = Harness();
+  auto& rt = *h->runtime_a;
+  rt.PublishLinkState();
+  ASSERT_TRUE(static_cast<bool>(rt.RegisterEndpoint("b", h->ma_b)));
+  h->runtime_b->SetInboundAdmission([] { return false; }); // the dial stays short of Connected
+  rt.EnsureAssociation("b", pp::amp::LinkWork::Own, [](pp::amp::LinkRoe) {});
+  rt.Drive();
+  h->runtime_b->Drive();
+  rt.Drive();
+  const PeerLinkPhase live = rt.GetLinkSnapshot("b").phase;
+  ASSERT_TRUE(live == PeerLinkPhase::Dialing || live == PeerLinkPhase::Handshaking) << static_cast<int>(live);
+  const auto view = rt.LinkState();
+  ASSERT_TRUE(view->book->keys.contains("b"));
+  EXPECT_EQ(view->book->keys.at("b").phase, PeerLinkPhase::Idle) << "the book part holds the key as if unlinked";
+  EXPECT_EQ(view->GetLinkSnapshot("b").phase, live);
+  ExpectSameAnswers(rt, *view, {"b", h->peer_id_b}, {});
+}
+
 TEST(LinkStateViewTest, TheEndpointChecksRefuseWhatRegistrationRefuses) {
   auto h = Harness();
   auto& rt = *h->runtime_a;
