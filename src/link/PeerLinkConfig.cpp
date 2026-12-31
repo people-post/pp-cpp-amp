@@ -1,10 +1,18 @@
 #include "amp/link/Types.h"
 
+#include <chrono>
 #include <string>
 
 namespace pp::amp {
 
 Roe<void> ValidatePeerLinkConfig(const PeerLinkConfig& config) {
+  if (config.dial_book_room == 0) {
+    return Error("amp config: dial_book_room must be > 0");
+  }
+  // A deadline is the clock plus dial_timeout: at most an hour, so the sum never wraps.
+  if (config.dial_timeout.count() <= 0 || config.dial_timeout > std::chrono::hours(1)) {
+    return Error("amp config: dial_timeout must be more than 0 and at most 1 hour");
+  }
   const auto& adp = config.adp;
   if (adp.reliable_window == 0) {
     return Error("amp config: adp.reliable_window must be > 0");

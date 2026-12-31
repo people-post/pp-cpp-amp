@@ -27,6 +27,7 @@
 #include <array>
 #include <chrono>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <set>
@@ -609,8 +610,81 @@ TEST(PeerLinkTest, AYieldingDialJoiningANameAfterAnUnregisterOpensAYieldingLink)
   EXPECT_TRUE(link->IsYielding()) << "only yielding work asked for it";
 }
 
-// That dial is under the dial caps as a fresh one is: past them it is refused at once.
+// That dial is under the dial caps as a fresh one is: past them it is refused at once. It takes the place its name's
+// resolution holds: a yielding one gives way, so the host's own dials at the cap refuse the host's own joiner.
 TEST(PeerLinkTest, ADialJoiningANameAfterItsDialEndedIsRefusedAtTheDialCap) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) { c.max_concurrent_dials = 3; });
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  const std::string named = "/dns4/bob.test/udp/2000/adp/2/p2p/QmBob";
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", named)));
+  std::optional<LinkRoe> first;
+  fixture->mgr_a->EnsureAssociation("bob", LinkWork::Yielding, [&](LinkRoe r) { first = std::move(r); });
+  ASSERT_FALSE(first.has_value()) << "a yielding dial starts with every place free";
+  fixture->mgr_a->UnregisterEndpoint("bob");
+  fixture->PumpUntil([&] { return first.has_value(); }, 50);
+  ASSERT_TRUE(first.has_value());
+
+  std::array<std::optional<LinkRoe>, 3> own; // outlives the dials: an abort answers one
+  for (size_t i = 0; i < own.size();
+       ++i) { // the host's own dials, at the cap: a yielding resolution is not one of them
+    const std::string key = "nobody" + std::to_string(i);
+    auto nobody = FormatAdpMultiaddr(adp::IpEndpoint::V4(10, 0, 0, static_cast<uint8_t>(9 + i), 2000), "QmNobody");
+    ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint(key, *nobody)));
+    fixture->mgr_a->EnsureAssociation(key, [&own, i](LinkRoe r) { own[i] = std::move(r); });
+    ASSERT_FALSE(own[i].has_value()) << key;
+  }
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", named)));
+  std::optional<LinkRoe> second;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { second = std::move(r); });
+  ASSERT_TRUE(second.has_value()) << "refused at once, not when the name is answered";
+  ASSERT_FALSE(second->isOk());
+  EXPECT_EQ(second->error().GetCode(), LinkErr::TooManyConcurrentDials);
+
+  // Refused, the resolution's place stays yielding: one of the host's own dials ending frees a place for another.
+  fixture->mgr_a->AbortInflightDial("nobody0");
+  fixture->PumpBoth();
+  auto extra = FormatAdpMultiaddr(adp::IpEndpoint::V4(10, 0, 0, 20, 2000), "QmExtra");
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("extra", *extra)));
+  std::optional<LinkRoe> started;
+  fixture->mgr_a->EnsureAssociation("extra", [&](LinkRoe r) { started = std::move(r); });
+  EXPECT_FALSE(started.has_value()) << (started ? started->error().message : std::string{});
+}
+
+// A yielding joiner counts the place as yielding work, whoever's the resolution was: the host's own dials keep every
+// place under the cap.
+TEST(PeerLinkTest, AYieldingDialRestartingAnOwnDialsNameCountsAsYieldingWork) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) { c.max_concurrent_dials = 3; });
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  const std::string named = "/dns4/bob.test/udp/2000/adp/2/p2p/QmBob";
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", named)));
+  std::optional<LinkRoe> first;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { first = std::move(r); }); // the host's own
+  fixture->mgr_a->UnregisterEndpoint("bob");
+  fixture->PumpUntil([&] { return first.has_value(); }, 50);
+  ASSERT_TRUE(first.has_value());
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", named)));
+  std::optional<LinkRoe> yielding;
+  fixture->mgr_a->EnsureAssociation("bob", LinkWork::Yielding, [&](LinkRoe r) { yielding = std::move(r); });
+  ASSERT_FALSE(yielding.has_value()) << "every other place free: it starts";
+  std::array<std::optional<LinkRoe>, 3> own; // outlives the dials
+  for (size_t i = 0; i < own.size(); ++i) {
+    const std::string key = "own" + std::to_string(i);
+    auto addr = FormatAdpMultiaddr(adp::IpEndpoint::V4(10, 0, 0, static_cast<uint8_t>(9 + i), 2000), "QmOwn");
+    ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint(key, *addr)));
+    fixture->mgr_a->EnsureAssociation(key, [&own, i](LinkRoe r) { own[i] = std::move(r); });
+    EXPECT_FALSE(own[i].has_value()) << key << ": " << (own[i] ? own[i]->error().message : std::string{});
+  }
+}
+
+// The host's own joiner takes the place its name's own resolution holds: at a cap of one, that resolution's place is
+// the joiner's, and the dial goes on.
+TEST(PeerLinkTest, ADialJoiningANameAfterItsDialEndedTakesThePlaceItsNameHolds) {
   ASSERT_GE(sodium_init(), 0);
   auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) { c.max_concurrent_dials = 1; });
   ASSERT_TRUE(static_cast<bool>(fixture));
@@ -624,18 +698,28 @@ TEST(PeerLinkTest, ADialJoiningANameAfterItsDialEndedIsRefusedAtTheDialCap) {
   fixture->PumpUntil([&] { return first.has_value(); }, 50);
   ASSERT_TRUE(first.has_value());
 
-  auto nobody = FormatAdpMultiaddr(adp::IpEndpoint::V4(10, 0, 0, 9, 2000), "QmNobody");
-  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("nobody", *nobody)));
-  fixture->mgr_a->EnsureAssociation("nobody", [](LinkRoe) {}); // the one dial the cap allows, in flight
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", named)));
   std::optional<LinkRoe> second;
   fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { second = std::move(r); });
-  ASSERT_TRUE(second.has_value()) << "refused at once, not when the name is answered";
-  ASSERT_FALSE(second->isOk());
-  EXPECT_EQ(second->error().GetCode(), LinkErr::TooManyConcurrentDials);
+  EXPECT_FALSE(second.has_value()) << "not refused: the place its name holds is its own";
+  auto other = FormatAdpMultiaddr(adp::IpEndpoint::V4(10, 0, 0, 10, 2000), "QmOther");
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("other", *other)));
+  std::optional<LinkRoe> held;
+  fixture->mgr_a->EnsureAssociation("other", [&](LinkRoe r) { held = std::move(r); });
+  ASSERT_TRUE(held.has_value()) << "the place is the joiner's now: no other dial takes it";
+  EXPECT_EQ(held->error().GetCode(), LinkErr::TooManyConcurrentDials);
+  resolver.answer(fixture->addr_b);
+  fixture->PumpUntil([&] { return second.has_value(); });
+  ASSERT_TRUE(second.has_value());
+  EXPECT_TRUE(second->isOk()) << second->error().message;
+
+  auto nobody = FormatAdpMultiaddr(adp::IpEndpoint::V4(10, 0, 0, 9, 2000), "QmNobody");
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("nobody", *nobody)));
+  std::optional<LinkRoe> after;
+  fixture->mgr_a->EnsureAssociation("nobody", [&](LinkRoe r) { after = std::move(r); });
+  EXPECT_FALSE(after.has_value()) << "the place went back with the dial: one place, counted once";
 }
 
-// A dial that joins a name still asked for while its dial goes on joins that dial as it is: the host's own dial stays
 // the host's own.
 TEST(PeerLinkTest, AYieldingDialJoiningANameWhoseOwnDialGoesOnLeavesItTheHostsOwn) {
   ASSERT_GE(sodium_init(), 0);
@@ -666,10 +750,7 @@ TEST(PeerLinkTest, ADialJoiningANameWhoseDialGoesOnIsNotRefusedAtTheDialCap) {
   ManualResolver resolver;
   fixture->mgr_a->SetHostResolver(resolver.fn());
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", "/dns4/bob.test/udp/2000/adp/2/p2p/QmBob")));
-  fixture->mgr_a->EnsureAssociation("bob", [](LinkRoe) {});
-  auto nobody = FormatAdpMultiaddr(adp::IpEndpoint::V4(10, 0, 0, 9, 2000), "QmNobody");
-  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("nobody", *nobody)));
-  fixture->mgr_a->EnsureAssociation("nobody", [](LinkRoe) {}); // the one dial the cap allows, in flight
+  fixture->mgr_a->EnsureAssociation("bob", [](LinkRoe) {}); // its name's resolution: the one place the cap allows
   std::optional<LinkRoe> joined;
   fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { joined = std::move(r); });
   EXPECT_FALSE(joined.has_value()) << "joined, not refused at the cap";
@@ -698,6 +779,355 @@ TEST(PeerLinkTest, AHostnameThatDoesNotResolveFailsLikeADial) {
   ASSERT_TRUE(again.has_value());
   EXPECT_NE(again->error().message.find("backoff"), std::string::npos) << again->error().message;
   EXPECT_TRUE(resolver.requests.empty()) << "a backed-off key does not resolve again";
+}
+
+// A dial waiting on its name's address is a dial in flight: it holds a place under max_concurrent_dials until the
+// answer, as the link it becomes does.
+TEST(PeerLinkTest, ADialWaitingOnItsNameHoldsAPlaceAmongTheDials) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) { c.max_concurrent_dials = 2; });
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  std::vector<std::optional<LinkRoe>> named(2);
+  for (size_t i = 0; i < named.size(); ++i) {
+    const std::string key = "named" + std::to_string(i);
+    ASSERT_TRUE(static_cast<bool>(
+        fixture->mgr_a->RegisterEndpoint(key, "/dns4/n" + std::to_string(i) + ".test/udp/2000/adp/2/p2p/QmN")));
+    fixture->mgr_a->EnsureAssociation(key, [&named, i](LinkRoe r) { named[i] = std::move(r); });
+  }
+  ASSERT_EQ(resolver.requests.size(), 2u);
+  auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
+  std::optional<LinkRoe> refused;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { refused = std::move(r); });
+  ASSERT_TRUE(refused.has_value()) << "refused at once";
+  ASSERT_FALSE(refused->isOk());
+  EXPECT_EQ(refused->error().GetCode(), LinkErr::TooManyConcurrentDials) << refused->error().message;
+
+  resolver.answer(Error("amp addr: cannot resolve the host name")); // the first gives its place back
+  fixture->PumpUntil([&] { return named[0].has_value(); });
+  ASSERT_TRUE(named[0].has_value());
+  std::optional<LinkRoe> associated;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { associated = std::move(r); });
+  fixture->PumpUntil([&] { return associated.has_value(); });
+  ASSERT_TRUE(associated.has_value());
+  EXPECT_TRUE(associated->isOk()) << associated->error().message;
+}
+
+// A name not resolved within dial_timeout fails its candidate as a dial that timed out does, and gives back its
+// place; the late answer only keeps the address, for the next dial.
+TEST(PeerLinkTest, ANameNotResolvedInTimeFailsItsCandidateAndItsLateAnswerOnlyKeepsTheAddress) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) {
+    c.max_concurrent_dials = 1;
+    c.dial_timeout = std::chrono::milliseconds(2000);
+  });
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", "/dns4/bob.test/udp/2000/adp/2/p2p/QmBob")));
+  std::optional<LinkRoe> first;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { first = std::move(r); });
+  ASSERT_EQ(resolver.requests.size(), 1u);
+  for (int i = 0; i < 15 && !first.has_value(); ++i) {
+    fixture->clock->Advance(100);
+    fixture->PumpBoth();
+  }
+  EXPECT_FALSE(first.has_value()) << "within dial_timeout the dial waits";
+  for (int i = 0; i < 100 && !first.has_value(); ++i) {
+    fixture->clock->Advance(100);
+    fixture->PumpBoth();
+  }
+  ASSERT_TRUE(first.has_value()) << "the resolution never ran out of time";
+  ASSERT_FALSE(first->isOk());
+  EXPECT_EQ(first->error().GetCode(), LinkErr::TransportFailed);
+  EXPECT_NE(first->error().message.find("not resolved in time"), std::string::npos) << first->error().message;
+
+  fixture->mgr_a->ClearDialBackoff("bob");
+  std::optional<LinkRoe> second;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { second = std::move(r); });
+  EXPECT_FALSE(second.has_value()) << "the place came back: a dial starts under a cap of one";
+  ASSERT_EQ(resolver.requests.size(), 2u) << "the name asked again";
+
+  resolver.answer(fixture->addr_b); // the first ask's late answer: the dial waits on its own ask
+  fixture->PumpBoth();
+  EXPECT_FALSE(second.has_value()) << "the late answer started nothing";
+  EXPECT_FALSE(fixture->mgr_a->IsConnected("bob"));
+  resolver.answer(Error("amp addr: cannot resolve the host name"));
+  fixture->PumpUntil([&] { return second.has_value(); });
+  ASSERT_TRUE(second.has_value());
+  EXPECT_FALSE(second->isOk()) << "its own ask's answer ends the dial";
+
+  fixture->mgr_a->ClearDialBackoff("bob");
+  std::optional<LinkRoe> third;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { third = std::move(r); });
+  EXPECT_TRUE(resolver.requests.empty()) << "the late answer's address is dialed: no new ask";
+  fixture->PumpUntil([&] { return third.has_value(); });
+  ASSERT_TRUE(third.has_value());
+  EXPECT_TRUE(third->isOk()) << third->error().message;
+}
+
+// A yielding dial waiting on its name counts as yielding work: the host's own dials still have every place.
+TEST(PeerLinkTest, AYieldingDialWaitingOnItsNameLeavesTheHostsOwnDialsTheirPlaces) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) { c.max_concurrent_dials = 3; });
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("y", "/dns4/y.test/udp/2000/adp/2/p2p/QmY")));
+  std::optional<LinkRoe> yielding;
+  fixture->mgr_a->EnsureAssociation("y", LinkWork::Yielding, [&](LinkRoe r) { yielding = std::move(r); });
+  ASSERT_FALSE(yielding.has_value()) << "a yielding dial starts with every place free";
+  ASSERT_EQ(resolver.requests.size(), 1u);
+  std::vector<std::optional<LinkRoe>> own(4);
+  for (size_t i = 0; i < own.size(); ++i) {
+    const std::string key = "own" + std::to_string(i);
+    ASSERT_TRUE(static_cast<bool>(
+        fixture->mgr_a->RegisterEndpoint(key, "/dns4/o" + std::to_string(i) + ".test/udp/2000/adp/2/p2p/QmO")));
+    fixture->mgr_a->EnsureAssociation(key, [&own, i](LinkRoe r) { own[i] = std::move(r); });
+  }
+  for (size_t i = 0; i < 3; ++i) {
+    EXPECT_FALSE(own[i].has_value()) << "own dial " << i << " started";
+  }
+  ASSERT_TRUE(own[3].has_value()) << "the fourth is past the cap";
+  EXPECT_EQ(own[3]->error().GetCode(), LinkErr::TooManyConcurrentDials);
+}
+
+/** An address of its own for booked key `i`, where nobody answers. */
+std::string BookedAddress(const size_t i) {
+  auto ma =
+      FormatAdpMultiaddr(adp::IpEndpoint::V4(10, 9, static_cast<uint8_t>(i / 256), static_cast<uint8_t>(i % 256), 2000),
+                         "QmK" + std::to_string(i));
+  return ma ? *ma : std::string{};
+}
+
+void BookKey(PeerLinkFixture& f, const std::string& key, const size_t i, const AddressProof proof) {
+  ASSERT_TRUE(static_cast<bool>(f.mgr_a->RegisterEndpoint(key, BookedAddress(i), proof))) << key;
+}
+
+// A full dial book takes a new key in place of the key used least recently; the key that left is not known.
+TEST(PeerLinkTest, AFullDialBookLetsTheKeyUsedLeastRecentlyGo) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) {
+    c.max_links = 2;
+    c.max_concurrent_dials = 1;
+    c.dial_book_room = 2; // six keys: 2 links + 2 x 1 dial + 2
+  });
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  for (size_t i = 0; i < 6; ++i) {
+    BookKey(*fixture, "k" + std::to_string(i), i, AddressProof::Unproven);
+  }
+  BookKey(*fixture, "k0", 0, AddressProof::Unproven); // registered again: k1 is the least recently used
+  BookKey(*fixture, "k6", 6, AddressProof::Unproven);
+  const DialBook& book = fixture->mgr_a->Book();
+  EXPECT_EQ(book.Size(), 6u);
+  EXPECT_FALSE(book.Contains("k1")) << "the key used least recently went";
+  for (const char* kept : {"k0", "k2", "k3", "k4", "k5", "k6"}) {
+    EXPECT_TRUE(book.Contains(kept)) << kept;
+  }
+  EXPECT_EQ(fixture->mgr_a->CapStats().dial_keys_let_go, 1u);
+  EXPECT_FALSE(fixture->mgr_a->GetLinkSnapshot("k1").has_endpoint);
+  std::optional<LinkRoe> dial;
+  fixture->mgr_a->EnsureAssociation("k1", [&](LinkRoe r) { dial = std::move(r); });
+  ASSERT_TRUE(dial.has_value());
+  ASSERT_FALSE(dial->isOk());
+  EXPECT_EQ(dial->error().GetCode(), LinkErr::EndpointNotRegistered);
+
+  ASSERT_FALSE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("k7", "not a multiaddr")));
+  ASSERT_FALSE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("k7", {"not a multiaddr"})));
+  EXPECT_EQ(book.Size(), 6u);
+  EXPECT_TRUE(book.Contains("k2")) << "a refused registration lets no key go";
+
+  // Every way a key is booked makes room the same way.
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("k7", {BookedAddress(7)}, AddressProof::Unproven)));
+  EXPECT_FALSE(book.Contains("k2"));
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpointProvedAsFor("k8", BookedAddress(8), "k8")));
+  EXPECT_FALSE(book.Contains("k3"));
+  EXPECT_EQ(book.Size(), 6u);
+  EXPECT_EQ(fixture->mgr_a->CapStats().dial_keys_let_go, 3u);
+}
+
+// A key with no proved address goes before one with: of each kind, the one used least recently.
+TEST(PeerLinkTest, AFullDialBookLetsAKeyWithNoProvedAddressGoFirst) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) {
+    c.max_links = 2;
+    c.max_concurrent_dials = 1;
+    c.dial_book_room = 2; // six keys: 2 links + 2 x 1 dial + 2
+  });
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  const DialBook& book = fixture->mgr_a->Book();
+  BookKey(*fixture, "p0", 0, AddressProof::Proved);
+  for (size_t i = 1; i < 6; ++i) {
+    BookKey(*fixture, "u" + std::to_string(i), i, AddressProof::Unproven);
+  }
+  for (size_t i = 1; i < 6; ++i) { // each new key takes the oldest unproved one's place, never p0's
+    BookKey(*fixture, "q" + std::to_string(i), 10 + i, AddressProof::Proved);
+    EXPECT_TRUE(book.Contains("p0")) << "after q" << i;
+    EXPECT_FALSE(book.Contains("u" + std::to_string(i))) << "after q" << i;
+    if (i < 5) {
+      EXPECT_TRUE(book.Contains("u" + std::to_string(i + 1))) << "after q" << i;
+    }
+  }
+  BookKey(*fixture, "q6", 16, AddressProof::Proved); // every key proved: the least recently used goes
+  EXPECT_FALSE(book.Contains("p0"));
+  EXPECT_TRUE(book.Contains("q1"));
+  EXPECT_EQ(book.Size(), 6u);
+}
+
+// A key a dial of this host's connected is used then: it outlasts keys registered after it was.
+TEST(PeerLinkTest, AKeyIsUsedWhenADialConnectsIt) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) {
+    c.max_links = 2;
+    c.max_concurrent_dials = 1;
+    c.dial_book_room = 2; // six keys: 2 links + 2 x 1 dial + 2
+  });
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  const DialBook& book = fixture->mgr_a->Book();
+  auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr, AddressProof::Unproven)));
+  for (size_t i = 1; i < 5; ++i) { // proved, as bob's address is once a dial connects it: only use tells them apart
+    BookKey(*fixture, "k" + std::to_string(i), i, AddressProof::Proved);
+  }
+  std::optional<LinkRoe> associated;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { associated = std::move(r); });
+  fixture->PumpUntil([&] { return associated.has_value(); });
+  ASSERT_TRUE(associated.has_value() && associated->isOk());
+  ASSERT_GT(fixture->mgr_a->RequestDropLink("bob"), 0u);
+  fixture->PumpUntil([&] { return !fixture->mgr_a->IsConnected("bob"); });
+  ASSERT_FALSE(fixture->mgr_a->IsConnected("bob"));
+  BookKey(*fixture, "k5", 5, AddressProof::Proved);
+  BookKey(*fixture, "k6", 6, AddressProof::Proved);
+  EXPECT_TRUE(book.Contains("bob")) << "connected after k1 was registered";
+  EXPECT_FALSE(book.Contains("k1"));
+}
+
+// The book keeps a key with a Connected link, a dial in flight or its name being asked for; when it must keep every
+// key, a new one is refused and the book stays as it was.
+TEST(PeerLinkTest, AFullDialBookKeepsTheKeysInUseAndRefusesANewOneWhenItMustKeepThemAll) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) {
+    c.max_links = 2;
+    c.max_concurrent_dials = 2;
+    c.dial_book_room = 1;
+  });
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  const DialBook& book = fixture->mgr_a->Book();
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr, AddressProof::Unproven)));
+  std::optional<LinkRoe> associated;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { associated = std::move(r); });
+  fixture->PumpUntil([&] { return associated.has_value(); });
+  ASSERT_TRUE(associated.has_value() && associated->isOk());
+  ASSERT_TRUE(static_cast<bool>(
+      fixture->mgr_a->RegisterEndpoint("name", "/dns4/n.test/udp/2000/adp/2/p2p/QmN", AddressProof::Unproven)));
+  fixture->mgr_a->EnsureAssociation("name", [](LinkRoe) {});
+  ASSERT_EQ(resolver.requests.size(), 1u);
+  BookKey(*fixture, "dial", 1, AddressProof::Unproven);
+  fixture->mgr_a->EnsureAssociation("dial", [](LinkRoe) {});
+  fixture->PumpBoth(); // the clock stands still: the dial stays in flight
+  // The caps lowered past what the keys in use hold (0 links + 2 x 1 dial + 1: three keys), so that every key is in
+  // use at a full book, as in a short window before the next Tick.
+  PeerLinkConfig& config = fixture->mgr_a->Book().Config();
+  config.max_links = 0;
+  config.max_concurrent_dials = 1;
+  ASSERT_EQ(fixture->mgr_a->Book().KeyCap(), 3u);
+
+  const auto refused = fixture->mgr_a->RegisterEndpoint("new", BookedAddress(2), AddressProof::Unproven);
+  ASSERT_FALSE(static_cast<bool>(refused));
+  EXPECT_EQ(refused.error().message, "amp link: dial book full");
+  EXPECT_EQ(fixture->mgr_a->CapStats().dial_keys_refused, 1u);
+  EXPECT_EQ(fixture->mgr_a->CapStats().dial_keys_let_go, 0u);
+  for (const char* kept : {"bob", "name", "dial"}) {
+    EXPECT_TRUE(book.Contains(kept)) << kept;
+  }
+  EXPECT_FALSE(book.Contains("new"));
+  fixture->mgr_a->AbortInflightDial("name"); // no waiters now; the name is still asked for
+  EXPECT_FALSE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("new", BookedAddress(2), AddressProof::Unproven)))
+      << "a key whose name is being asked for stays";
+  EXPECT_TRUE(book.Contains("name"));
+  EXPECT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr))) << "a booked key needs no room";
+
+  ASSERT_GT(fixture->mgr_a->RequestDropLink("bob"), 0u);
+  fixture->PumpUntil([&] { return !fixture->mgr_a->IsConnected("bob"); });
+  ASSERT_FALSE(fixture->mgr_a->IsConnected("bob"));
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("new", BookedAddress(2), AddressProof::Unproven)));
+  EXPECT_FALSE(book.Contains("bob")) << "its link gone, the key in use least recently went";
+  EXPECT_TRUE(book.Contains("name"));
+  EXPECT_TRUE(book.Contains("dial"));
+}
+
+// A link under a key that is not Connected, with no dial in flight under the key (a dual dial's loser waiting for the
+// next Tick), does not keep it: a full book lets the key go.
+TEST(PeerLinkTest, AFullDialBookLetsAKeyGoWhoseLinkIsNotConnected) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) {
+    c.max_links = 2;
+    c.max_concurrent_dials = 1;
+    c.dial_book_room = 1; // five keys
+  });
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  const DialBook& book = fixture->mgr_a->Book();
+  auto bob_addr = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", *bob_addr)));
+  std::optional<LinkRoe> associated;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { associated = std::move(r); });
+  fixture->PumpUntil([&] { return associated.has_value(); });
+  ASSERT_TRUE(associated.has_value() && associated->isOk());
+  for (size_t i = 1; i < 5; ++i) { // used after bob's dial connected: the book is full
+    BookKey(*fixture, "k" + std::to_string(i), i, AddressProof::Proved);
+  }
+  ASSERT_EQ(book.Size(), fixture->mgr_a->Book().KeyCap());
+  PeerLink* link = fixture->mgr_a->FindLink("bob");
+  ASSERT_NE(link, nullptr);
+  link->DemoteForScheduledDrop(); // as a dual dial's loss leaves it until the next Tick
+  ASSERT_NE(link->Phase(), PeerLinkPhase::Connected);
+  ASSERT_EQ(fixture->mgr_a->FindLink("bob"), link) << "still under its key";
+
+  BookKey(*fixture, "new", 5, AddressProof::Proved);
+  EXPECT_FALSE(book.Contains("bob")) << "a link not Connected keeps no key";
+  EXPECT_TRUE(book.Contains("k1"));
+  EXPECT_TRUE(book.Contains("new"));
+}
+
+// A key that leaves takes its backoff and last error with it: registered again, it dials at once.
+TEST(PeerLinkTest, AKeyThatLeavesTheBookTakesItsBackoffAndLastErrorWithIt) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", "/dns4/gone.test/udp/2000/adp/2/p2p/QmBob")));
+  std::optional<LinkRoe> failed;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { failed = std::move(r); });
+  resolver.answer(Error("amp addr: cannot resolve the host name"));
+  fixture->PumpUntil([&] { return failed.has_value(); });
+  ASSERT_TRUE(failed.has_value() && !failed->isOk());
+  ASSERT_EQ(fixture->mgr_a->GetLinkSnapshot("bob").phase, PeerLinkPhase::Backoff);
+  ASSERT_FALSE(fixture->mgr_a->GetLinkSnapshot("bob").detail.empty());
+
+  fixture->mgr_a->UnregisterEndpoint("bob");
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", "/dns4/gone.test/udp/2000/adp/2/p2p/QmBob")));
+  const auto snap = fixture->mgr_a->GetLinkSnapshot("bob");
+  EXPECT_EQ(snap.phase, PeerLinkPhase::Idle) << "no backoff came back";
+  EXPECT_TRUE(snap.detail.empty()) << "no last error came back: " << snap.detail;
+
+  // Its name's address goes too: registered again, the name is asked for again.
+  std::optional<LinkRoe> connected;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { connected = std::move(r); });
+  resolver.answer(fixture->addr_b);
+  fixture->PumpUntil([&] { return connected.has_value(); });
+  ASSERT_TRUE(connected.has_value() && connected->isOk());
+  ASSERT_GT(fixture->mgr_a->RequestDropLink("bob"), 0u);
+  fixture->PumpUntil([&] { return !fixture->mgr_a->IsConnected("bob"); });
+  fixture->mgr_a->UnregisterEndpoint("bob");
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", "/dns4/gone.test/udp/2000/adp/2/p2p/QmBob")));
+  fixture->mgr_a->EnsureAssociation("bob", [](LinkRoe) {});
+  EXPECT_EQ(resolver.requests.size(), 1u) << "asked for again";
 }
 
 // A dial to a resolved name that fails drops the address: the host may have moved, so the next
@@ -736,6 +1166,7 @@ TEST(DialBookTest, TheBackoffGrowsWithFailuresInARowAndJitters) {
   config.dial_failure_backoff_initial = std::chrono::milliseconds(1000);
   config.dial_failure_backoff = std::chrono::milliseconds(8000);
   DialBook book(config);
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("k", "/ip4/10.0.0.1/udp/2000/adp/2/p2p/QmK")));
   auto remaining = [&]() {
     return book.BackoffRemaining("k", std::chrono::steady_clock::now()).value_or(std::chrono::milliseconds(0)).count();
   };
@@ -753,10 +1184,65 @@ TEST(DialBookTest, TheBackoffGrowsWithFailuresInARowAndJitters) {
   std::set<int64_t> spread;
   for (int i = 0; i < 20; ++i) {
     DialBook fresh(config);
+    ASSERT_TRUE(static_cast<bool>(fresh.RegisterEndpoint("k", "/ip4/10.0.0.1/udp/2000/adp/2/p2p/QmK")));
     fresh.ArmBackoff("k");
     spread.insert(fresh.BackoffRemaining("k", std::chrono::steady_clock::now()).value().count() / 10);
   }
   EXPECT_GT(spread.size(), 3u) << "jittered";
+}
+
+// The book's generation rises with each change a published view shows, and only then.
+TEST(DialBookTest, TheGenerationRisesWithEachChangeAViewShows) {
+  DialBook book(PeerLinkConfig{});
+  const std::string ma1 = "/ip4/10.0.0.1/udp/2000/adp/2/p2p/QmBob";
+  const std::string ma2 = "/ip4/10.0.0.2/udp/2000/adp/2/p2p/QmBob";
+  uint64_t seen = book.Generation();
+  const auto rose = [&]() {
+    const bool up = book.Generation() > seen;
+    seen = book.Generation();
+    return up;
+  };
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("k", ma1)));
+  EXPECT_TRUE(rose()) << "a key booked";
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("k", ma1)));
+  EXPECT_FALSE(rose()) << "the same address again";
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {ma1})));
+  EXPECT_FALSE(rose()) << "the same list again";
+  book.ArmBackoff("k", LinkWork::Yielding);
+  EXPECT_FALSE(rose()) << "a yielding backoff: the view shows the host's own only";
+  book.ClearBackoff("k");
+  EXPECT_FALSE(rose()) << "no own backoff went";
+  book.ArmBackoff("k");
+  EXPECT_TRUE(rose()) << "an own backoff armed";
+  book.ClearBackoff("k");
+  EXPECT_TRUE(rose()) << "an own backoff ended";
+  book.ArmBackoff("k");
+  (void)rose();
+  book.EraseExpiredBackoff("k", std::chrono::steady_clock::now() + std::chrono::hours(1));
+  EXPECT_TRUE(rose()) << "an own backoff ran out";
+  book.ArmBackoff("k");
+  (void)rose();
+  book.ClearAllBackoff();
+  EXPECT_TRUE(rose()) << "every backoff ended";
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {ma1, ma2})));
+  EXPECT_FALSE(rose()) << "a candidate added behind the active address";
+  EXPECT_TRUE(book.AdvanceDialCandidate("k", ma1));
+  EXPECT_TRUE(rose()) << "the active address moved";
+  book.ResetDialIndex("k");
+  EXPECT_TRUE(rose()) << "back to the first";
+  book.ResetDialIndex("k");
+  EXPECT_FALSE(rose()) << "already there";
+  book.PromoteDialWinner("k", ma2);
+  EXPECT_TRUE(rose()) << "the winner leads";
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("k", ma1)));
+  EXPECT_TRUE(rose()) << "a new active address";
+  book.UnregisterEndpoint("k");
+  EXPECT_TRUE(rose()) << "the key gone";
+  book.UnregisterEndpoint("k");
+  EXPECT_FALSE(rose()) << "nothing to forget";
+  book.ArmBackoff("k");
+  EXPECT_FALSE(rose()) << "a key not booked: no backoff to show";
+  EXPECT_FALSE(book.BackoffUntil("k", std::chrono::steady_clock::now()).has_value()) << "nor one kept";
 }
 
 // A node whose link table is full (nothing idle to evict) refuses at once, and the dialer
@@ -4826,6 +5312,56 @@ TEST(PeerLinkConfigTest, RejectsCombinationsThatCannotWork) {
     c.budgets.opens = {.per_window = 32};
     c.budgets.min_rekey_interval = std::chrono::seconds(10);
   }));
+}
+
+// The dial book holds max_links + 2 x max_concurrent_dials + dial_book_room keys, so a host that raises max_links alone
+// keeps a valid config; the sum stops at the type's most.
+TEST(PeerLinkConfigTest, TheDialBookHasRoomPastTheKeysItKeeps) {
+  const auto config = [](const size_t links, const size_t dials, const size_t room) {
+    PeerLinkConfig c;
+    c.max_links = links;
+    c.max_concurrent_dials = dials;
+    c.dial_book_room = room;
+    return c;
+  };
+  const PeerLinkConfig defaults;
+  EXPECT_EQ(defaults.dial_book_room, 1024u);
+  EXPECT_EQ(DialBook::KeyCap(defaults), defaults.max_links + 2 * defaults.max_concurrent_dials + 1024);
+  EXPECT_TRUE(static_cast<bool>(ValidatePeerLinkConfig(defaults)));
+
+  const PeerLinkConfig serving = config(16384, defaults.max_concurrent_dials, defaults.dial_book_room);
+  EXPECT_TRUE(static_cast<bool>(ValidatePeerLinkConfig(serving))) << "max_links raised alone";
+  EXPECT_EQ(DialBook::KeyCap(serving), 16384 + 2 * defaults.max_concurrent_dials + 1024);
+
+  EXPECT_FALSE(static_cast<bool>(ValidatePeerLinkConfig(config(48, 6, 0)))) << "no room past the kept keys";
+  EXPECT_TRUE(static_cast<bool>(ValidatePeerLinkConfig(config(48, 6, 1))));
+  EXPECT_EQ(DialBook::KeyCap(config(0, 0, 1)), 1u);
+
+  constexpr size_t kMax = std::numeric_limits<size_t>::max();
+  EXPECT_EQ(DialBook::KeyCap(config(kMax - 3, 1, 1)), kMax) << "max_links + 2 + 1 stops at the most";
+  EXPECT_EQ(DialBook::KeyCap(config(kMax - 4, 1, 1)), kMax - 1);
+  EXPECT_EQ(DialBook::KeyCap(config(kMax, 0, 1)), kMax);
+  EXPECT_EQ(DialBook::KeyCap(config(0, kMax, 1)), kMax);
+  EXPECT_EQ(DialBook::KeyCap(config(0, kMax / 2 + 1, 0)), kMax) << "2 x dials alone past the most";
+  EXPECT_EQ(DialBook::KeyCap(config(1, 0, kMax)), kMax);
+  EXPECT_TRUE(static_cast<bool>(ValidatePeerLinkConfig(config(kMax, kMax, kMax))));
+}
+
+// A dial's deadline is the clock plus dial_timeout: more than 0 and at most an hour, so the sum never wraps.
+TEST(PeerLinkConfigTest, TheDialTimeoutIsMoreThanZeroAndAtMostAnHour) {
+  const auto valid = [](const std::chrono::milliseconds timeout) {
+    PeerLinkConfig c;
+    c.dial_timeout = timeout;
+    return static_cast<bool>(ValidatePeerLinkConfig(c));
+  };
+  EXPECT_TRUE(valid(PeerLinkConfig{}.dial_timeout));
+  EXPECT_FALSE(valid(std::chrono::milliseconds(0)));
+  EXPECT_FALSE(valid(std::chrono::milliseconds(-1)));
+  EXPECT_TRUE(valid(std::chrono::milliseconds(1)));
+  EXPECT_TRUE(valid(std::chrono::hours(1)));
+  EXPECT_FALSE(valid(std::chrono::hours(1) + std::chrono::milliseconds(1)));
+  EXPECT_FALSE(valid(std::chrono::milliseconds::max()));
+  EXPECT_FALSE(valid(std::chrono::milliseconds::min()));
 }
 
 // v8: a node's budgets are on by default, at a desktop's preset (docs/ops/TUNING.md); Off() is v7.x's.

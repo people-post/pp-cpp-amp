@@ -211,30 +211,75 @@ void PeerLinkManager::InstallAcceptHandler() {
 Roe<void> PeerLinkManager::RegisterEndpoint(const std::string& peer_key, const std::string& multiaddr,
                                             const AddressProof proof) {
   std::lock_guard lock(strand_mu_);
+  if (auto checked = DialBook::CheckEndpoint(multiaddr); !checked) {
+    return checked;
+  }
+  if (auto room = MakeRoomForKeyLocked(peer_key); !room) {
+    return room;
+  }
   link_state_changed_ = true;
   return book_.RegisterEndpoint(peer_key, multiaddr, proof);
+}
+
+bool PeerLinkManager::HoldsKeyLocked(const DialKey& peer_key) const {
+  if (inflight_associations_.contains(peer_key) || resolving_.contains(peer_key)) {
+    return true; // a dial in flight, or its name being asked for
+  }
+  const auto* occupant = table_.FindByDialKey(peer_key);
+  return occupant && occupant->Phase() == PeerLinkPhase::Connected;
+}
+
+Roe<void> PeerLinkManager::MakeRoomForKeyLocked(const DialKey& peer_key) {
+  if (book_.Contains(peer_key) || book_.Size() < book_.KeyCap()) {
+    return {};
+  }
+  const auto oldest = book_.LeastRecentlyUsed([this](const DialKey& key) { return HoldsKeyLocked(key); });
+  if (!oldest) {
+    dial_keys_refused_.fetch_add(1, std::memory_order_relaxed);
+    return Error("amp link: dial book full");
+  }
+  ForgetKeyLocked(*oldest);
+  dial_keys_let_go_.fetch_add(1, std::memory_order_relaxed);
+  return {};
+}
+
+void PeerLinkManager::ForgetKeyLocked(const DialKey& peer_key) {
+  link_state_changed_ = true;
+  book_.UnregisterEndpoint(peer_key); // its record, backoff and resolved address
+  EraseLastErrorLocked(peer_key);
 }
 
 Roe<void> PeerLinkManager::RegisterEndpointProvedAsFor(const std::string& key, const std::string& multiaddr,
                                                        const std::string& peer_key) {
   std::lock_guard lock(strand_mu_);
-  link_state_changed_ = true;
   const AddressProof proof =
       !peer_key.empty() && book_.IsProvedAddress(peer_key, multiaddr) ? AddressProof::Proved : AddressProof::Unproven;
+  if (auto checked = DialBook::CheckEndpoint(multiaddr); !checked) {
+    return checked;
+  }
+  if (auto room = MakeRoomForKeyLocked(key); !room) {
+    return room;
+  }
+  link_state_changed_ = true;
   return book_.RegisterEndpoint(key, multiaddr, proof);
 }
 
 Roe<void> PeerLinkManager::RegisterEndpoints(const std::string& peer_key, const std::vector<std::string>& multiaddrs,
                                              const AddressProof proof) {
   std::lock_guard lock(strand_mu_);
+  if (auto checked = DialBook::CheckEndpoints(multiaddrs); !checked) {
+    return checked;
+  }
+  if (auto room = MakeRoomForKeyLocked(peer_key); !room) {
+    return room;
+  }
   link_state_changed_ = true;
   return book_.RegisterEndpoints(peer_key, multiaddrs, proof);
 }
 
 void PeerLinkManager::UnregisterEndpoint(const std::string& peer_key) {
   std::lock_guard lock(strand_mu_);
-  link_state_changed_ = true;
-  book_.UnregisterEndpoint(peer_key);
+  ForgetKeyLocked(peer_key);
   // A dial waiting on its name's address ends now: no link answers it, and the answer finds no record. The key stays
   // resolving, so a dial after a new registration joins that answer rather than asking again.
   if (resolving_.contains(peer_key)) {
@@ -510,7 +555,8 @@ void PeerLinkManager::EndDialForAnotherLinkLocked(const std::string& peer_key) {
   book_.DecConcurrentDials();
   yielding_counted_.erase(peer_key);
   yielding_keys_.erase(peer_key); // the dial is over; the connected link says whose it is
-  last_error_.erase(peer_key);
+  EraseLastErrorLocked(peer_key);
+  book_.MarkUsed(peer_key);
   book_.ResetDialIndex(peer_key); // the next dial starts at the first candidate, in the order they were
   std::vector<LinkCb> waiters = EndDialLocked(peer_key);
   if (!waiters.empty()) {
@@ -573,6 +619,8 @@ PeerLinkCapStats PeerLinkManager::CapStats() const {
   stats.inbound_refused_table_full = inbound_refused_table_full_.load(std::memory_order_relaxed);
   stats.yielding_dials_refused = yielding_dials_refused_.load(std::memory_order_relaxed);
   stats.yielding_links_taken = yielding_links_taken_.load(std::memory_order_relaxed);
+  stats.dial_keys_let_go = dial_keys_let_go_.load(std::memory_order_relaxed);
+  stats.dial_keys_refused = dial_keys_refused_.load(std::memory_order_relaxed);
   return stats;
 }
 
@@ -821,21 +869,64 @@ LinkStateView::KeyState PeerLinkManager::KeyStateLocked(const std::string& peer_
   return state;
 }
 
+std::shared_ptr<const LinkStateView::BookPart> PeerLinkManager::BookPartLocked(
+    const std::chrono::steady_clock::time_point now) const {
+  if (book_part_ && book_part_book_generation_ == book_.Generation() &&
+      book_part_error_generation_ == last_error_generation_) {
+    return book_part_;
+  }
+  auto part = std::make_shared<LinkStateView::BookPart>();
+  part->keys.reserve(book_.Endpoints().size());
+  for (const auto& [key, rec] : book_.Endpoints()) {
+    // As KeyStateLocked says for a key no link speaks for: booked, its address, backing off or idle.
+    LinkStateView::KeyState state;
+    state.has_endpoint = true;
+    state.multiaddr = rec.multiaddr;
+    if (const auto until = book_.BackoffUntil(key, now)) {
+      state.phase = PeerLinkPhase::Backoff;
+      state.backoff_until = *until;
+    } else {
+      state.phase = PeerLinkPhase::Idle;
+    }
+    if (const auto err = last_error_.find(key); err != last_error_.end()) {
+      state.detail = err->second.message;
+    }
+    part->keys.emplace(key, std::move(state));
+    if (!rec.peer_id.empty()) {
+      part->keys_by_peer_id[rec.peer_id].push_back(key);
+    }
+  }
+  // PreferredMultiaddr's rule in one pass: a peer id answers with the first record (in the book's order) that names it
+  // and has an address; a dial key with its own record, whatever that holds (it is looked up first).
+  for (const auto& [key, rec] : book_.Endpoints()) {
+    if (!rec.peer_id.empty() && !rec.multiaddr.empty()) {
+      part->preferred_multiaddrs.try_emplace(rec.peer_id, rec.multiaddr);
+    }
+  }
+  for (const auto& [key, rec] : book_.Endpoints()) {
+    part->preferred_multiaddrs.insert_or_assign(key, rec.multiaddr);
+  }
+  book_part_ = std::move(part);
+  book_part_book_generation_ = book_.Generation();
+  book_part_error_generation_ = last_error_generation_;
+  return book_part_;
+}
+
 LinkStateView PeerLinkManager::BuildLinkStateView() const {
   std::lock_guard lock(strand_mu_);
   const auto now = std::chrono::steady_clock::now();
   LinkStateView view;
   view.link_count = table_.size();
-  // Any other key is Unavailable: not booked and bound to no link, so it names a peer only as itself, and no
-  // connected link has that peer id (ResolveConnectedLink).
+  view.book = BookPartLocked(now);
+  // What a link can change: the state of a key bound to it, of its peer's id, and of each booked key whose record names
+  // a peer with a link (ResolveConnectedLink, or the phase of the key's own link). Every other booked key reads from
+  // the book part; any other key is Unavailable: not booked and bound to no link, so it names a peer only as itself,
+  // and no connected link has that peer id.
   auto add = [&](const std::string& key) {
     if (!key.empty() && !view.keys.contains(key)) {
       view.keys.emplace(key, KeyStateLocked(key, now));
     }
   };
-  for (const auto& [key, _] : book_.Endpoints()) {
-    add(key);
-  }
   table_.ForEachDialKey([&](const DialKey& key, const PeerLink&) { add(key); });
   table_.ForEach([&](const PeerLink& link) {
     const std::string& peer_id = link.RemotePeerId();
@@ -843,6 +934,11 @@ LinkStateView PeerLinkManager::BuildLinkStateView() const {
       return;
     }
     add(peer_id);
+    if (const auto booked = view.book->keys_by_peer_id.find(peer_id); booked != view.book->keys_by_peer_id.end()) {
+      for (const DialKey& key : booked->second) {
+        add(key);
+      }
+    }
     const LinkSnapshotEx adp = GetSnapshotByPeerId(peer_id, TransportClass::Adp);
     const LinkSnapshotEx carrier = GetSnapshotByPeerId(peer_id, TransportClass::Carrier);
     view.peers.emplace(peer_id, LinkStateView::PeerState{
@@ -853,16 +949,6 @@ LinkStateView PeerLinkManager::BuildLinkStateView() const {
                                     .snapshot_carrier_connected = carrier.transport == TransportClass::Carrier &&
                                                                   carrier.base.phase == PeerLinkPhase::Connected});
   });
-  // PreferredMultiaddr's rule in one pass: a peer id answers with the first record (in the book's order) that names it
-  // and has an address; a dial key with its own record, whatever that holds (it is looked up first).
-  for (const auto& [key, rec] : book_.Endpoints()) {
-    if (!rec.peer_id.empty() && !rec.multiaddr.empty()) {
-      view.preferred_multiaddrs.try_emplace(rec.peer_id, rec.multiaddr);
-    }
-  }
-  for (const auto& [key, rec] : book_.Endpoints()) {
-    view.preferred_multiaddrs.insert_or_assign(key, rec.multiaddr);
-  }
   return view;
 }
 
@@ -906,8 +992,16 @@ void PeerLinkManager::EnsureAssociation(const std::string& peer_key, const LinkW
     const auto waiting = inflight_associations_.find(peer_key);
     if (waiting == inflight_associations_.end() || waiting->second.empty()) {
       // Its dial ended while the name is still asked for (an unregister, an abort): this one starts the dial again, for
-      // its own work and under the dial caps, as a fresh dial does.
-      if (!AdmitDialLocked(peer_key, own, on_complete)) {
+      // its own work and under the dial caps, as a fresh dial does. The name's resolution holds a place among the
+      // dials, and the dial takes that place: it is checked with the place free, and the place is counted for its work.
+      const bool counted_yielding = yielding_counted_.erase(peer_key) > 0;
+      book_.DecConcurrentDials();
+      const bool admitted = AdmitDialLocked(peer_key, own, on_complete);
+      book_.IncConcurrentDials();
+      if (admitted ? yielding_keys_.contains(peer_key) : counted_yielding) {
+        yielding_counted_.insert(peer_key);
+      }
+      if (!admitted) {
         return;
       }
     }
@@ -1092,20 +1186,52 @@ void PeerLinkManager::StartResolutionLocked(const std::string& peer_key) {
     FailCandidateLocked(peer_key, "amp link: no host resolver for " + rec->hostname);
     return;
   }
-  resolving_.insert(peer_key);
+  // A dial in flight from here: it counts against the caps as the link it becomes will (FinishDial gives it back).
+  const uint64_t token = ++last_resolution_token_;
+  resolving_[peer_key] =
+      Resolving{token, endpoint_.GetClock().NowMs() + static_cast<int64_t>(book_.Config().dial_timeout.count())};
+  book_.IncConcurrentDials();
+  if (yielding_keys_.contains(peer_key)) {
+    yielding_counted_.insert(peer_key);
+  }
   host_resolver_(rec->hostname, rec->host_family, rec->endpoint.port,
-                 [this, peer_key, multiaddr = rec->multiaddr](Roe<adp::IpEndpoint> result) {
-                   OnHostResolved(peer_key, multiaddr, std::move(result));
+                 [this, peer_key, multiaddr = rec->multiaddr, token](Roe<adp::IpEndpoint> result) {
+                   OnHostResolved(peer_key, multiaddr, token, std::move(result));
                  });
 }
 
-void PeerLinkManager::OnHostResolved(const std::string& peer_key, const std::string& multiaddr,
+void PeerLinkManager::EndResolutionLocked(const std::string& peer_key) {
+  resolving_.erase(peer_key);
+  book_.DecConcurrentDials();
+  yielding_counted_.erase(peer_key);
+}
+
+void PeerLinkManager::TimeOutResolutionsLocked(const int64_t now) {
+  std::vector<std::string> late;
+  for (const auto& [key, resolving] : resolving_) {
+    if (now >= resolving.deadline_ms) {
+      late.push_back(key);
+    }
+  }
+  for (const auto& key : late) {
+    EndResolutionLocked(key);
+    if (const auto waiting = inflight_associations_.find(key);
+        waiting != inflight_associations_.end() && !waiting->second.empty()) {
+      FailCandidateLocked(key, "amp link: host name not resolved in time");
+    }
+  }
+}
+
+void PeerLinkManager::OnHostResolved(const std::string& peer_key, const std::string& multiaddr, const uint64_t token,
                                      Roe<adp::IpEndpoint> result) {
   std::lock_guard lock(strand_mu_);
-  resolving_.erase(peer_key);
   if (result) {
     book_.SetResolution(multiaddr, *result); // other keys dialing the same name take it too
   }
+  if (const auto it = resolving_.find(peer_key); it == resolving_.end() || it->second.token != token) {
+    return; // it ran out of time: its dial went on without it, and a later one takes the address
+  }
+  EndResolutionLocked(peer_key);
   const auto* rec = book_.Find(peer_key);
   const auto waiting = inflight_associations_.find(peer_key);
   if (waiting == inflight_associations_.end() || waiting->second.empty()) {
@@ -1127,7 +1253,7 @@ void PeerLinkManager::OnHostResolved(const std::string& peer_key, const std::str
 }
 
 void PeerLinkManager::FailCandidateLocked(const std::string& peer_key, const std::string& message) {
-  last_error_[peer_key] = LinkFailure::Of(LinkErr::TransportFailed, message);
+  SetLastErrorLocked(peer_key, LinkFailure::Of(LinkErr::TransportFailed, message));
   const auto* rec = book_.Find(peer_key);
   if (rec && book_.AdvanceDialCandidate(peer_key, rec->multiaddr)) { // the active candidate is the one that failed
     BeginOutboundDialLocked(peer_key);
@@ -1367,7 +1493,7 @@ void PeerLinkManager::FinishDial(const std::string& peer_key, const LinkHandle h
     yielding_counted_.erase(peer_key);
     const bool suppress_backoff = suppress_dial_backoff_.erase(peer_key) > 0;
     if (!result) {
-      last_error_[peer_key] = result.error();
+      SetLastErrorLocked(peer_key, result.error());
       const LinkDropReason reason = suppress_backoff ? LinkDropReason::DialAborted : DropReasonFor(result.error());
       const std::string failed = DialledAddressLocked(peer_key, handle);
       NoteDialAttemptFailed(peer_key, handle, reason);
@@ -1411,9 +1537,10 @@ void PeerLinkManager::FinishDial(const std::string& peer_key, const LinkHandle h
         waiters = EndDialLocked(peer_key);
       }
     } else {
-      last_error_.erase(peer_key);
+      EraseLastErrorLocked(peer_key);
       yielding_keys_.erase(peer_key); // the dial is over; its link says whose it is
       book_.ClearBackoff(peer_key);   // the failures in a row end: the next backoff starts small again
+      book_.MarkUsed(peer_key);
       if (auto* rec = book_.Find(peer_key)) {
         book_.PromoteDialWinner(peer_key, rec->multiaddr);
       } else {
@@ -1559,7 +1686,7 @@ bool PeerLinkManager::TakeYieldingLinkLocked(const YieldingTake which) {
                                    pending_candidate_retry_.end());
     suppress_dial_backoff_.insert(key);
     taken->FailHandshakeTimeout();
-    last_error_.erase(key);
+    EraseLastErrorLocked(key);
     conn->Close(adp::CloseReason::TableFull);
     const auto yielded =
         LinkRoe::error(LinkFailure::Of(LinkErr::Yielded, "amp link: yielding dial gave way to the host's own"));
@@ -1708,7 +1835,7 @@ void PeerLinkManager::AnswerVerifyWaiters(const LinkId id, const bool alive) {
 void PeerLinkManager::AbortInflightDial(const std::string& peer_key) {
   std::lock_guard lock(strand_mu_);
   book_.ClearBackoff(peer_key);
-  last_error_.erase(peer_key);
+  EraseLastErrorLocked(peer_key);
   pending_candidate_retry_.erase(
       std::remove(pending_candidate_retry_.begin(), pending_candidate_retry_.end(), peer_key),
       pending_candidate_retry_.end());
@@ -2160,6 +2287,7 @@ void PeerLinkManager::Tick(const bool sweep) {
 
   const int64_t now = endpoint_.GetClock().NowMs();
   if (sweep) {
+    TimeOutResolutionsLocked(now);
     SweepLinksLocked(now);
     UpdateUplinkEstimateLocked(now);
   }
@@ -2606,7 +2734,7 @@ void PeerLinkManager::FinishNestedCarrier(std::string provisional_key, const Lin
     nested_waiters_.erase(it);
   }
   if (!result) {
-    last_error_[provisional_key] = result.error();
+    SetLastErrorLocked(provisional_key, result.error());
     // Nested links fail mostly because the carrier closed; keep that visible in the event.
     LinkDropReason reason = DropReasonFor(result.error());
     if (reason == LinkDropReason::TransportFailed) {

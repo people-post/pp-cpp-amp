@@ -204,6 +204,10 @@ struct PeerLinkCapStats {
    * by peers dialing in, directly or over a carrier.
    */
   uint64_t yielding_links_taken = 0;
+  /** Dial keys a full book let go for a new key (PeerLinkConfig::dial_book_room). */
+  uint64_t dial_keys_let_go = 0;
+  /** Registrations of a new key refused at a full book that had to keep every key ("amp link: dial book full"). */
+  uint64_t dial_keys_refused = 0;
 };
 
 /** Why a dial, an association or a channel's open failed (the code of LinkRoe / ChannelRoe). */
@@ -273,9 +277,30 @@ struct PeerLinkConfig {
   /**
    * The host's own dials in flight at once; past it a dial fails TooManyConcurrentDials. Yielding dials
    * (LinkWork::Yielding) are not counted against it: they start only below it less kYieldingDialHeadroom, all dials
-   * counted, so the dials in flight together stay under twice it less that headroom.
+   * counted, so the dials in flight together stay under twice it less that headroom. A dial whose candidate is a host
+   * name is in flight from the moment its name is asked for.
    */
   size_t max_concurrent_dials = 6;
+  /**
+   * The dial book's room past the keys its links and dials can keep. The book holds at most max_links + 2 x
+   * max_concurrent_dials + dial_book_room keys (RegisterEndpoint, RegisterEndpoints; a sum that stops at the type's
+   * most): with links and dials at their caps, this many more; with fewer links up, more of the book is idle keys. A
+   * new key in a full book takes the place of the key used least recently (registered, or connected by a dial) that the
+   * book need not keep, one with no proved address before one with: the book keeps a key with a Connected link under it
+   * (a link holds one key), a dial in flight, or its name being asked for. A key that leaves takes its addresses,
+   * backoff and last error with it: a dial to it is refused EndpointNotRegistered until it is registered again. When
+   * the book must keep every key, the new one is refused ("amp link: dial book full"). The links and dials under their
+   * caps leave room, so that is only in short windows until the next Tick, where a key is kept past the caps: an ADP
+   * link whose peer closed it keeps its key though it no longer counts against max_links, and a dial between a failed
+   * candidate and its next keeps its key though it no longer counts among the dials. More than 0
+   * (ValidatePeerLinkConfig). A host that books more idle keys than the book holds (every contact or relay it might
+   * dial) sees the ones it used least go, and registers a key again before it dials it.
+   */
+  size_t dial_book_room = 1024;
+  /**
+   * A dial's handshake budget. A host name's resolution has the same: a name not resolved in it fails its candidate,
+   * and the answer, when it comes, is kept for the next dial. More than 0 and at most 1 hour (ValidatePeerLinkConfig).
+   */
   std::chrono::milliseconds dial_timeout{8000};
   /**
    * Per-candidate handshake budget when DialBook has further fallbacks, while the candidate

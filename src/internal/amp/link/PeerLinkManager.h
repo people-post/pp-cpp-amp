@@ -440,10 +440,21 @@ private:
   bool AdmitDialLocked(const std::string& peer_key, bool own, LinkCb& on_complete);
   /** Start outbound dial for `peer_key`; waiters must already be queued. Strand-locked. */
   void BeginOutboundDialLocked(const std::string& peer_key);
-  /** The active candidate is a hostname without a fresh address: resolve it, then dial. Locked. */
+  /**
+   * The active candidate is a hostname without a fresh address: resolve it, then dial. The resolution holds a place
+   * among the dials in flight (max_concurrent_dials) until it is answered or runs past dial_timeout. Locked.
+   */
   void StartResolutionLocked(const std::string& peer_key);
-  /** io lane: `multiaddr` of `peer_key` resolved (or not); dial it, or try the next candidate. */
-  void OnHostResolved(const std::string& peer_key, const std::string& multiaddr, Roe<adp::IpEndpoint> result);
+  /**
+   * io lane: `multiaddr` of `peer_key` resolved (or not); dial it, or try the next candidate. An answer to a resolution
+   * that ran out of time (`token` no longer `peer_key`'s) only keeps the address.
+   */
+  void OnHostResolved(const std::string& peer_key, const std::string& multiaddr, uint64_t token,
+                      Roe<adp::IpEndpoint> result);
+  /** `peer_key`'s resolution is over: it leaves resolving_ and gives back its place among the dials. Locked. */
+  void EndResolutionLocked(const std::string& peer_key);
+  /** Each resolution past dial_timeout ends, its dial failing that candidate as a dial that timed out would. */
+  void TimeOutResolutionsLocked(int64_t now);
   /** A candidate failed before any link (its hostname did not resolve): next one, or fail waiters. Locked. */
   void FailCandidateLocked(const std::string& peer_key, const std::string& message);
   /** Runs inside the nested link's establish_cb_ — `provisional_key` by value (caller's capture dies with the link). */
@@ -599,6 +610,23 @@ private:
   /** Answer and forget the verify waiters of `id` (strand held). */
   void AnswerVerifyWaiters(LinkId id, bool alive);
   std::unordered_map<std::string, LinkFailure> last_error_;
+  /** Rises with each change to last_error_: a published view's book part shows it (LinkStateView::BookPart). */
+  uint64_t last_error_generation_ = 0;
+  void SetLastErrorLocked(const std::string& peer_key, LinkFailure failure) {
+    last_error_[peer_key] = std::move(failure);
+    ++last_error_generation_;
+  }
+  void EraseLastErrorLocked(const std::string& peer_key) {
+    if (last_error_.erase(peer_key) > 0) {
+      ++last_error_generation_;
+    }
+  }
+  /** The book part last built, and the generations (book, last errors) it was built at: reused while both stand. */
+  mutable std::shared_ptr<const LinkStateView::BookPart> book_part_;
+  mutable uint64_t book_part_book_generation_ = 0;
+  mutable uint64_t book_part_error_generation_ = 0;
+  /** The book part as the book and last errors stand now: the one built before while neither changed. */
+  std::shared_ptr<const LinkStateView::BookPart> BookPartLocked(std::chrono::steady_clock::time_point now) const;
   /** TakeLinkStateChanged's: set by a dial-book change or a link event, on the lane. */
   bool link_state_changed_ = false;
   std::unordered_set<std::string> suppress_dial_backoff_;
@@ -661,6 +689,18 @@ private:
   std::atomic<uint64_t> inbound_refused_table_full_{0};
   std::atomic<uint64_t> yielding_dials_refused_{0};
   std::atomic<uint64_t> yielding_links_taken_{0};
+  std::atomic<uint64_t> dial_keys_let_go_{0};
+  std::atomic<uint64_t> dial_keys_refused_{0};
+  /** A dial key the book must keep: a dial in flight under it, its name being asked for, or a Connected link. */
+  bool HoldsKeyLocked(const DialKey& peer_key) const;
+  /**
+   * Room in the dial book for `peer_key`: booked already, or the book under its cap (DialBook::KeyCap), or the least
+   * recently used key it need not keep goes (ForgetKeyLocked). Refused "amp link: dial book full" when it must keep
+   * every key.
+   */
+  Roe<void> MakeRoomForKeyLocked(const DialKey& peer_key);
+  /** `peer_key` leaves the book: its record, backoff, resolved address and last error. */
+  void ForgetKeyLocked(const DialKey& peer_key);
   /** Every link's sends by traffic class (TrafficStats), outliving the links. */
   std::shared_ptr<TrafficCounters> traffic_counters_ = std::make_shared<TrafficCounters>();
   std::atomic<uint64_t> rekeys_held_{0};
@@ -669,8 +709,14 @@ private:
   /** After a failed dial, try next DialBook candidate once the link is dropped (Tick). */
   std::vector<std::string> pending_candidate_retry_;
   HostResolveFn host_resolver_;
+  /** A hostname being resolved for a dial: which ask it is, and when it runs out of time (Amp clock). */
+  struct Resolving {
+    uint64_t token = 0;
+    int64_t deadline_ms = 0;
+  };
   /** Dial keys whose active candidate's hostname is being resolved (waiters queue meanwhile). */
-  std::unordered_set<std::string> resolving_;
+  std::unordered_map<std::string, Resolving> resolving_;
+  uint64_t last_resolution_token_ = 0;
   /** A dual dial's lost outbound link: its alias goes to the peer's Connected link of its kind (Tick). */
   struct AliasAdopt {
     std::string remote_peer_id;

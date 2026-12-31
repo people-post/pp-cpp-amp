@@ -553,7 +553,9 @@ public:
   bool IsReachable(const std::string& peer_id) const;
   /**
    * Where to dial `peer_key`: in front of its candidates. `proof` says what the address stands on (AddressProof): the
-   * default, `Proved`, is the host's own word; `Unproven` never takes back a proof the address has.
+   * default, `Proved`, is the host's own word; `Unproven` never takes back a proof the address has. A new key in a full
+   * book takes the place of one used least recently, or is refused "amp link: dial book full"
+   * (PeerLinkConfig::dial_book_room).
    */
   Roe<void> RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr,
                              AddressProof proof = AddressProof::Proved);
@@ -570,7 +572,7 @@ public:
    * are more than 64. Empty: none, the fixed ranges alone. Any thread; keep it current as the interfaces change.
    */
   Roe<void> SetAttachedNetworks(const std::vector<std::string>& cidrs);
-  /** Forget the key's addresses (a link it has stays). */
+  /** Forget the key's addresses, backoff and last error (a link it has stays). */
   void UnregisterEndpoint(const DialKey& peer_key);
   std::optional<std::string> PreferredMultiaddr(const std::string& peer_id) const;
 
