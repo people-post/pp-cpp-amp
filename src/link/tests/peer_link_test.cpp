@@ -522,9 +522,9 @@ TEST(PeerLinkTest, AKeyUnregisteredWhileItsNameResolvesEndsItsDial) {
 
   fixture->mgr_a->UnregisterEndpoint("bob");
   fixture->PumpUntil([&] { return outcome.has_value(); }, 50);
+  ASSERT_TRUE(outcome.has_value()) << "the dial's waiter was not answered at the unregister";
   resolver.answer(fixture->addr_b);
-  fixture->PumpUntil([&] { return outcome.has_value(); }, 50);
-  ASSERT_TRUE(outcome.has_value()) << "the dial's waiter was never answered";
+  fixture->PumpUntil([] { return false; }, 20);
   ASSERT_FALSE(outcome->isOk());
   EXPECT_EQ(outcome->error().GetCode(), LinkErr::EndpointNotRegistered) << outcome->error().message;
   EXPECT_FALSE(fixture->mgr_a->IsConnected("bob"));
