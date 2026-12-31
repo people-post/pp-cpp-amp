@@ -34,7 +34,8 @@ class OsUdpDatagramIo final : public DatagramIo {
 public:
   /**
    * A socket bound on `local`. A dual-stack one (the IPv6 wildcard, ::) has its port on IPv4 as well as on IPv6; on
-   * macOS and iOS the transport makes sure the IPv4 side of the port is its own. A port the caller named (non-zero)
+   * macOS and iOS the transport makes sure the IPv4 side of the port is its own, and on Windows it binds its port for
+   * its own use alone (SO_EXCLUSIVEADDRUSE). A port the caller named (non-zero)
    * that it cannot have, on either side, is refused: the open fails, saying the port is in use. A port left to the
    * system (0) that it cannot have is given up for another, up to kPortTries in all.
    */

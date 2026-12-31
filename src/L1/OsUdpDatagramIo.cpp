@@ -549,6 +549,15 @@ static Roe<std::pair<int, IpEndpoint>> OpenSocket(IpEndpoint local, const UdpSoc
   DWORD returned = 0;
   (void)WSAIoctl(static_cast<SOCKET>(fd), _WSAIOW(IOC_VENDOR, 12) /* SIO_UDP_CONNRESET */, &report_reset,
                  sizeof(report_reset), nullptr, 0, &returned, nullptr, nullptr);
+  // The port is bound for this socket's use alone: a bind on a port another socket holds, on either side, is refused
+  // (AddressInUse), and no socket bound later shares it.
+  BOOL exclusive = TRUE;
+  if (setsockopt(fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive), sizeof(exclusive)) !=
+      0) {
+    Error error = IoErr("exclusive use");
+    CloseFd(fd);
+    return error;
+  }
 #else
   const int flags = fcntl(fd, F_GETFL, 0);
   fcntl(fd, F_SETFL, flags | O_NONBLOCK);
@@ -575,8 +584,8 @@ static Roe<std::pair<int, IpEndpoint>> OpenSocket(IpEndpoint local, const UdpSoc
   socklen_t len = 0;
   ToSockAddr(local, ss, len);
   if (::bind(fd, reinterpret_cast<sockaddr*>(&ss), len) != 0) {
-    in_use = AddressInUse() && local.port != 0;
-    Error error = in_use ? PortInUse(local.port, "") : IoErr("bind");
+    in_use = AddressInUse(); // a port the system picks is tried again too (OpenOnOwnPort)
+    Error error = in_use && local.port != 0 ? PortInUse(local.port, "") : IoErr("bind");
     CloseFd(fd);
     return error;
   }

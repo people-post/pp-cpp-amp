@@ -370,9 +370,7 @@ TEST(OsUdpPortTest, ANamedPortWhoseIpv4SideIsHeldIsRefusedNeverOpenedDeaf) {
   } else {
     EXPECT_NE(opened.error().message.find(PortInUse(port)), std::string::npos) << opened.error().message;
   }
-#if !defined(_WIN32)
-  EXPECT_FALSE(opened) << "Linux, macOS and iOS refuse it";
-#endif
+  EXPECT_FALSE(opened) << "every system refuses it";
 }
 
 // The IPv4 side is taken for the bind and given back: a named port nobody holds opens and hears IPv4 on it.
@@ -417,9 +415,7 @@ TEST(OsUdpPortTest, APortForTheSystemWhoseIpv4SideIsHeldIsGivenUpForAnother) {
   if (once) {
     EXPECT_TRUE(HearsIpv4(**once, held)) << "opened on a port whose IPv4 side it does not have";
   }
-#if !defined(_WIN32)
   EXPECT_FALSE(once) << "one try, on the held port";
-#endif
 }
 
 // A reopen keeps a port the system picked when it can (AReopenedSocketKeepsItsPortAndWorks); one now held on IPv4 is
@@ -439,6 +435,17 @@ TEST(OsUdpPortTest, AReopenGivesUpAPortTheSystemPickedThatIsNowHeld) {
   const uint16_t after = io.LocalEndpoint().port;
   EXPECT_NE(after, before);
   EXPECT_TRUE(HearsIpv4(io, after));
+}
+
+// A port of ours stays ours: an IPv4 wildcard bind on it made after ours is refused, and ours still hears IPv4.
+TEST(OsUdpPortTest, AnIpv4WildcardBindOnOurPortAfterOursIsRefusedAndOursStillHearsIpv4) {
+  auto bound = pp::adp::OsUdpDatagramIo::Bind(DualStack(0));
+  if (!bound || !HoldIpv4()) {
+    GTEST_SKIP() << "no IPv4 or dual-stack UDP here";
+  }
+  const uint16_t port = (*bound)->LocalEndpoint().port;
+  EXPECT_EQ(HoldIpv4(port), nullptr) << "a later IPv4 bind on our port";
+  EXPECT_TRUE(HearsIpv4(**bound, port));
 }
 
 // LocalEndpoint() is read from any thread while a reopen on the socket's own thread may change it (a race a
@@ -483,9 +490,7 @@ TEST(OsUdpPortTest, AReopenOfANamedPortNowHeldFailsNeverOpensDeaf) {
   } else {
     EXPECT_NE(reopened.error().message.find(PortInUse(port)), std::string::npos) << reopened.error().message;
   }
-#if !defined(_WIN32)
-  EXPECT_FALSE(reopened) << "Linux, macOS and iOS refuse it";
-#endif
+  EXPECT_FALSE(reopened) << "every system refuses it";
 }
 
 // A batch read hands every ready datagram over in order, each from its sender with its own bytes, and stops at the
