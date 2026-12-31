@@ -641,6 +641,15 @@ TEST(PeerLinkTest, ADialJoiningANameAfterItsDialEndedIsRefusedAtTheDialCap) {
   ASSERT_TRUE(second.has_value()) << "refused at once, not when the name is answered";
   ASSERT_FALSE(second->isOk());
   EXPECT_EQ(second->error().GetCode(), LinkErr::TooManyConcurrentDials);
+
+  // Refused, the resolution's place stays yielding: one of the host's own dials ending frees a place for another.
+  fixture->mgr_a->AbortInflightDial("nobody0");
+  fixture->PumpBoth();
+  auto extra = FormatAdpMultiaddr(adp::IpEndpoint::V4(10, 0, 0, 20, 2000), "QmExtra");
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("extra", *extra)));
+  std::optional<LinkRoe> started;
+  fixture->mgr_a->EnsureAssociation("extra", [&](LinkRoe r) { started = std::move(r); });
+  EXPECT_FALSE(started.has_value()) << (started ? started->error().message : std::string{});
 }
 
 // The host's own joiner takes the place its name's own resolution holds: at a cap of one, that resolution's place is
@@ -663,6 +672,12 @@ TEST(PeerLinkTest, ADialJoiningANameAfterItsDialEndedTakesThePlaceItsNameHolds) 
   std::optional<LinkRoe> second;
   fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { second = std::move(r); });
   EXPECT_FALSE(second.has_value()) << "not refused: the place its name holds is its own";
+  auto other = FormatAdpMultiaddr(adp::IpEndpoint::V4(10, 0, 0, 10, 2000), "QmOther");
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("other", *other)));
+  std::optional<LinkRoe> held;
+  fixture->mgr_a->EnsureAssociation("other", [&](LinkRoe r) { held = std::move(r); });
+  ASSERT_TRUE(held.has_value()) << "the place is the joiner's now: no other dial takes it";
+  EXPECT_EQ(held->error().GetCode(), LinkErr::TooManyConcurrentDials);
   resolver.answer(fixture->addr_b);
   fixture->PumpUntil([&] { return second.has_value(); });
   ASSERT_TRUE(second.has_value());
