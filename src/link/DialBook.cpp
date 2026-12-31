@@ -86,7 +86,7 @@ void DialBook::SetResolution(const std::string& multiaddr, const adp::IpEndpoint
 }
 
 void DialBook::ForgetResolution(const DialKey& peer_key) {
-  auto* rec = Find(peer_key);
+  auto* rec = FindMutable(peer_key);
   if (!rec || rec->hostname.empty()) {
     return;
   }
@@ -118,6 +118,14 @@ void DialBook::SyncActiveFromIndex(EndpointRecord& rec) {
   ApplyAddress(rec, rec.candidates[rec.dial_index], *parsed);
   if (!parsed->peer_id.empty()) {
     rec.peer_id = parsed->peer_id;
+  }
+}
+
+void DialBook::SyncActiveNotingChange(EndpointRecord& rec) {
+  const std::string before = rec.multiaddr;
+  SyncActiveFromIndex(rec);
+  if (rec.multiaddr != before) {
+    ++generation_;
   }
 }
 
@@ -167,7 +175,7 @@ Roe<void> DialBook::RegisterEndpoint(const DialKey& peer_key, const std::string&
     return checked;
   }
   auto parsed = ParseAdpMultiaddr(multiaddr);
-  EndpointRecord* existing = Find(peer_key);
+  EndpointRecord* existing = FindMutable(peer_key);
   const std::string prev_preferred = existing ? existing->multiaddr : std::string{};
   if (!existing) {
     EndpointRecord rec;
@@ -194,11 +202,14 @@ Roe<void> DialBook::RegisterEndpoint(const DialKey& peer_key, const std::string&
   if (prev_preferred != multiaddr) {
     ClearBackoff(peer_key);
   }
+  ++generation_;
   return {};
 }
 
 void DialBook::UnregisterEndpoint(const DialKey& peer_key) {
-  endpoints_.erase(peer_key);
+  if (endpoints_.erase(peer_key) > 0) {
+    ++generation_;
+  }
   ClearBackoff(peer_key);
 }
 
@@ -245,6 +256,7 @@ Roe<void> DialBook::RegisterEndpoints(const DialKey& peer_key, const std::vector
   if (prev_preferred != endpoints_[peer_key].multiaddr) {
     ClearBackoff(peer_key);
   }
+  ++generation_;
   return {};
 }
 
@@ -265,13 +277,13 @@ const DialBook::EndpointRecord* DialBook::Find(const DialKey& peer_key) const {
   return it == endpoints_.end() ? nullptr : &it->second;
 }
 
-DialBook::EndpointRecord* DialBook::Find(const DialKey& peer_key) {
+DialBook::EndpointRecord* DialBook::FindMutable(const DialKey& peer_key) {
   auto it = endpoints_.find(peer_key);
   return it == endpoints_.end() ? nullptr : &it->second;
 }
 
 bool DialBook::AdvanceDialCandidate(const DialKey& peer_key, const std::string& failed) {
-  auto* rec = Find(peer_key);
+  auto* rec = FindMutable(peer_key);
   if (!rec || rec->candidates.empty()) {
     return false;
   }
@@ -280,7 +292,7 @@ bool DialBook::AdvanceDialCandidate(const DialKey& peer_key, const std::string& 
   const auto at = std::find_if(candidates.begin(), candidates.end(), same);
   if (at == candidates.end()) {
     rec->dial_index = 0; // a list registered during the dial: none of it was tried
-    SyncActiveFromIndex(*rec);
+    SyncActiveNotingChange(*rec);
     return true;
   }
   const auto next = std::next(at); // the list names each address once: the walk only rises while it stands
@@ -288,28 +300,28 @@ bool DialBook::AdvanceDialCandidate(const DialKey& peer_key, const std::string& 
     return false;
   }
   rec->dial_index = static_cast<size_t>(next - candidates.begin());
-  SyncActiveFromIndex(*rec);
+  SyncActiveNotingChange(*rec);
   return true;
 }
 
 void DialBook::ResetDialIndex(const DialKey& peer_key) {
-  auto* rec = Find(peer_key);
+  auto* rec = FindMutable(peer_key);
   if (!rec) {
     return;
   }
   rec->dial_index = 0;
-  SyncActiveFromIndex(*rec);
+  SyncActiveNotingChange(*rec);
 }
 
 void DialBook::PromoteDialWinner(const DialKey& peer_key, const std::string& multiaddr) {
-  auto* rec = Find(peer_key);
+  auto* rec = FindMutable(peer_key);
   if (!rec || multiaddr.empty()) {
     return;
   }
   InsertCandidateFront(rec->candidates, multiaddr);
   MarkProved(*rec, multiaddr);
   rec->dial_index = 0;
-  SyncActiveFromIndex(*rec);
+  SyncActiveNotingChange(*rec);
 }
 
 void DialBook::ArmBackoff(const DialKey& peer_key, const LinkWork work) {
@@ -325,6 +337,9 @@ void DialBook::ArmBackoff(const DialKey& peer_key, const LinkWork work) {
   backoff_of.until[peer_key] =
       std::chrono::steady_clock::now() +
       std::chrono::milliseconds(static_cast<int64_t>(static_cast<double>(backoff.count()) * jitter));
+  if (&backoff_of == &own_) {
+    ++generation_; // the view shows the host's own backoff only
+  }
 }
 
 bool DialBook::InBackoff(const DialKey& peer_key, std::chrono::steady_clock::time_point now,
@@ -346,6 +361,9 @@ void DialBook::EraseExpiredBackoff(const DialKey& peer_key, std::chrono::steady_
     auto it = backoff->until.find(peer_key);
     if (it != backoff->until.end() && it->second <= now) {
       backoff->until.erase(it);
+      if (backoff == &own_) {
+        ++generation_;
+      }
     }
   }
 }

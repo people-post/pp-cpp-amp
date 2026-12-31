@@ -594,6 +594,23 @@ private:
   /** Answer and forget the verify waiters of `id` (strand held). */
   void AnswerVerifyWaiters(LinkId id, bool alive);
   std::unordered_map<std::string, LinkFailure> last_error_;
+  /** Rises with each change to last_error_: a published view's book part shows it (LinkStateView::BookPart). */
+  uint64_t last_error_generation_ = 0;
+  void SetLastErrorLocked(const std::string& peer_key, LinkFailure failure) {
+    last_error_[peer_key] = std::move(failure);
+    ++last_error_generation_;
+  }
+  void EraseLastErrorLocked(const std::string& peer_key) {
+    if (last_error_.erase(peer_key) > 0) {
+      ++last_error_generation_;
+    }
+  }
+  /** The book part last built, and the generations (book, last errors) it was built at: reused while both stand. */
+  mutable std::shared_ptr<const LinkStateView::BookPart> book_part_;
+  mutable uint64_t book_part_book_generation_ = 0;
+  mutable uint64_t book_part_error_generation_ = 0;
+  /** The book part as the book and last errors stand now: the one built before while neither changed. */
+  std::shared_ptr<const LinkStateView::BookPart> BookPartLocked(std::chrono::steady_clock::time_point now) const;
   /** TakeLinkStateChanged's: set by a dial-book change or a link event, on the lane. */
   bool link_state_changed_ = false;
   std::unordered_set<std::string> suppress_dial_backoff_;
