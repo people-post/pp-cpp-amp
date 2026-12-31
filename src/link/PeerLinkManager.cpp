@@ -280,6 +280,27 @@ Roe<void> PeerLinkManager::RegisterEndpoints(const std::string& peer_key, const 
 void PeerLinkManager::UnregisterEndpoint(const std::string& peer_key) {
   std::lock_guard lock(strand_mu_);
   ForgetKeyLocked(peer_key);
+  // A dial waiting on its name's address ends now: no link answers it, and the answer finds no record. The key stays
+  // resolving, so a dial after a new registration joins that answer rather than asking again.
+  if (resolving_.contains(peer_key)) {
+    EndDialNotRegisteredLocked(peer_key);
+  }
+}
+
+void PeerLinkManager::EndDialNotRegisteredLocked(const std::string& peer_key) {
+  yielding_keys_.erase(peer_key);
+  auto waiters = EndDialLocked(peer_key);
+  if (waiters.empty()) {
+    return;
+  }
+  PostCompletion([waiters = std::move(waiters)]() mutable {
+    for (auto& waiter : waiters) {
+      if (waiter) {
+        waiter(
+            LinkRoe::error(LinkFailure::Of(LinkErr::EndpointNotRegistered, "amp link: peer endpoint not registered")));
+      }
+    }
+  });
 }
 
 PeerLink* PeerLinkManager::FindLink(const std::string& peer_key) {
@@ -968,6 +989,14 @@ void PeerLinkManager::EnsureAssociation(const std::string& peer_key, const LinkW
 
   // A hostname being resolved for this key: its dial follows (OnHostResolved).
   if (resolving_.contains(peer_key)) {
+    const auto waiting = inflight_associations_.find(peer_key);
+    if (waiting == inflight_associations_.end() || waiting->second.empty()) {
+      // Its dial ended while the name is still asked for (an unregister, an abort): this one starts the dial again, for
+      // its own work and under the dial caps, as a fresh dial does.
+      if (!AdmitDialLocked(peer_key, own, on_complete)) {
+        return;
+      }
+    }
     if (own) {
       ClaimLocked(peer_key, nullptr);
     }
@@ -1007,6 +1036,16 @@ void PeerLinkManager::EnsureAssociation(const std::string& peer_key, const LinkW
   }
   book_.EraseExpiredBackoff(peer_key, now);
 
+  if (!AdmitDialLocked(peer_key, own, on_complete)) {
+    return;
+  }
+
+  book_.ResetDialIndex(peer_key);
+  JoinDialLocked(peer_key, std::move(on_complete));
+  BeginOutboundDialLocked(peer_key);
+}
+
+bool PeerLinkManager::AdmitDialLocked(const std::string& peer_key, const bool own, LinkCb& on_complete) {
   if (own) {
     yielding_keys_.erase(peer_key);
   } else {
@@ -1017,12 +1056,9 @@ void PeerLinkManager::EnsureAssociation(const std::string& peer_key, const LinkW
     if (on_complete) {
       on_complete(LinkRoe::error(std::move(*refused)));
     }
-    return;
+    return false;
   }
-
-  book_.ResetDialIndex(peer_key);
-  JoinDialLocked(peer_key, std::move(on_complete));
-  BeginOutboundDialLocked(peer_key);
+  return true;
 }
 
 void PeerLinkManager::BeginOutboundDialLocked(const std::string& peer_key) {
@@ -1190,8 +1226,12 @@ void PeerLinkManager::OnHostResolved(const std::string& peer_key, const std::str
   EndResolutionLocked(peer_key);
   const auto* rec = book_.Find(peer_key);
   const auto waiting = inflight_associations_.find(peer_key);
-  if (!rec || waiting == inflight_associations_.end() || waiting->second.empty()) {
-    return; // the dial was aborted or the endpoint dropped: only the address is kept
+  if (waiting == inflight_associations_.end() || waiting->second.empty()) {
+    return; // the dial was aborted or ended: only the address is kept
+  }
+  if (!rec) {
+    EndDialNotRegisteredLocked(peer_key); // never returns with waiters left: the key was unregistered meanwhile
+    return;
   }
   if (rec->multiaddr != multiaddr) {
     BeginOutboundDialLocked(peer_key); // the candidates changed meanwhile: dial the active one

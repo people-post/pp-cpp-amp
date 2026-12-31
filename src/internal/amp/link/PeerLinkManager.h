@@ -433,6 +433,11 @@ private:
   static void CloseWithReason(adp::Connection& conn, const PeerLink& link, LinkDropReason reason);
   /** Once per link, on an open channel 0 (the mux queues only one message while it opens). */
   void FinishDial(const std::string& peer_key, LinkHandle handle, LinkRoe result);
+  /**
+   * A dial starts for `peer_key`: it is marked for its work (yielding unless `own`) and must pass DialRefusalLocked.
+   * Refused: the mark goes, `on_complete` hears the refusal, and false. Locked.
+   */
+  bool AdmitDialLocked(const std::string& peer_key, bool own, LinkCb& on_complete);
   /** Start outbound dial for `peer_key`; waiters must already be queued. Strand-locked. */
   void BeginOutboundDialLocked(const std::string& peer_key);
   /**
@@ -660,6 +665,8 @@ private:
   void JoinDialLocked(const std::string& peer_key, LinkCb on_complete);
   /** `peer_key`'s dial ends: its waiters, taken out, and its facts go. Every end of a dial comes here. */
   std::vector<LinkCb> EndDialLocked(const std::string& peer_key);
+  /** `peer_key` has no record: its dial in flight, if any, ends and its waiters hear EndpointNotRegistered. */
+  void EndDialNotRegisteredLocked(const std::string& peer_key);
   /**
    * `peer_key`'s dial ended because another link to its peer is connected (its own link dropped mid-handshake): its
    * waiters hear success, its place among the dials is given back; its address is neither promoted nor proved.
