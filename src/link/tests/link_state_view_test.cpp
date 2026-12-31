@@ -372,6 +372,22 @@ TEST(LinkStateViewTest, ABookedKeyWhoseLinkIsNotConnectedYetReadsTheLinksPhase) 
   ExpectSameAnswers(rt, *view, {"b", h->peer_id_b}, {});
 }
 
+// A key that left the book keeps its link: the view reads it from the link, as the runtime does.
+TEST(LinkStateViewTest, AKeyThatLeftTheBookAnswersThroughTheLinkItKept) {
+  auto h = Harness();
+  auto& rt = *h->runtime_a;
+  rt.PublishLinkState();
+  ASSERT_TRUE(Associate(*h));
+  rt.UnregisterEndpoint("b");
+  Walks(*h);
+  ASSERT_TRUE(rt.IsConnected("b")) << "the link stays";
+  const auto view = rt.LinkState();
+  EXPECT_FALSE(view->book->keys.contains("b"));
+  EXPECT_TRUE(view->IsConnected("b"));
+  EXPECT_TRUE(view->ConnectedLinkFor("b").has_value());
+  ExpectSameAnswers(rt, *view, {"b", h->peer_id_b}, {h->peer_id_b});
+}
+
 TEST(LinkStateViewTest, TheEndpointChecksRefuseWhatRegistrationRefuses) {
   auto h = Harness();
   auto& rt = *h->runtime_a;
