@@ -287,9 +287,12 @@ struct PeerLinkConfig {
    * proved address before one with: the book keeps a key with a Connected link under it, a dial in flight, or its name
    * being asked for. A key that leaves takes its addresses, backoff and last error with it: a dial to it is refused
    * EndpointNotRegistered until it is registered again. When the book must keep every key, the new one is refused
-   * ("amp link: dial book full"). Must be more than max_links + 2 x max_concurrent_dials, so the book always has room
-   * for a key past the ones it keeps. A host that books more idle keys than this (every contact or relay it might
-   * dial) sees the ones it used least go, and registers a key again before it dials it.
+   * ("amp link: dial book full"). Must be more than max_links + 2 x max_concurrent_dials, so the links and dials under
+   * their caps leave room for a new key (a link holds one key). An ADP link whose peer closed it keeps its key until
+   * the next Tick evicts it, though it no longer counts against max_links: until then the book can have to keep every
+   * key.
+   * A host that books more idle keys than this (every contact or relay it might dial) sees the ones it used least go,
+   * and registers a key again before it dials it.
    */
   size_t max_dial_keys = 1024;
   /**

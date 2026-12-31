@@ -252,7 +252,6 @@ void PeerLinkManager::ForgetKeyLocked(const DialKey& peer_key) {
 Roe<void> PeerLinkManager::RegisterEndpointProvedAsFor(const std::string& key, const std::string& multiaddr,
                                                        const std::string& peer_key) {
   std::lock_guard lock(strand_mu_);
-  link_state_changed_ = true;
   const AddressProof proof =
       !peer_key.empty() && book_.IsProvedAddress(peer_key, multiaddr) ? AddressProof::Proved : AddressProof::Unproven;
   if (auto checked = DialBook::CheckEndpoint(multiaddr); !checked) {
@@ -261,6 +260,7 @@ Roe<void> PeerLinkManager::RegisterEndpointProvedAsFor(const std::string& key, c
   if (auto room = MakeRoomForKeyLocked(key); !room) {
     return room;
   }
+  link_state_changed_ = true;
   return book_.RegisterEndpoint(key, multiaddr, proof);
 }
 
@@ -918,10 +918,10 @@ LinkStateView PeerLinkManager::BuildLinkStateView() const {
   LinkStateView view;
   view.link_count = table_.size();
   view.book = BookPartLocked(now);
-  // What a link can change: the state of a key bound to it, of its peer's id, and of each booked key whose record
-  // names a peer with a Connected link (ResolveConnectedLink). Every other booked key reads from the book part; any
-  // other key is Unavailable: not booked and bound to no link, so it names a peer only as itself, and no connected
-  // link has that peer id.
+  // What a link can change: the state of a key bound to it, of its peer's id, and of each booked key whose record names
+  // a peer with a link (ResolveConnectedLink, or the phase of the key's own link). Every other booked key reads from
+  // the book part; any other key is Unavailable: not booked and bound to no link, so it names a peer only as itself,
+  // and no connected link has that peer id.
   auto add = [&](const std::string& key) {
     if (!key.empty() && !view.keys.contains(key)) {
       view.keys.emplace(key, KeyStateLocked(key, now));

@@ -66,7 +66,7 @@ struct LinkStateView {
   size_t link_count = 0;
   /**
    * The keys a link speaks for, ahead of `book`: the table's dial keys, linked peers' ids, and the booked keys whose
-   * record names a peer with a Connected link. Any other key a snapshot can say more than Unavailable for is in `book`.
+   * record names a peer with a link. Any other key a snapshot can say more than Unavailable for is in `book`.
    */
   std::unordered_map<DialKey, KeyState> keys;
   /** Every peer with a link in the table. */
