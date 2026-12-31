@@ -694,8 +694,9 @@ private:
   /** A dial key the book must keep: a dial in flight under it, its name being asked for, or a Connected link. */
   bool HoldsKeyLocked(const DialKey& peer_key) const;
   /**
-   * Room in the dial book for `peer_key`: booked already, or the book under max_dial_keys, or the least recently used
-   * key it need not keep goes (ForgetKeyLocked). Refused "amp link: dial book full" when it must keep every key.
+   * Room in the dial book for `peer_key`: booked already, or the book under its cap (DialBook::KeyCap), or the least
+   * recently used key it need not keep goes (ForgetKeyLocked). Refused "amp link: dial book full" when it must keep
+   * every key.
    */
   Roe<void> MakeRoomForKeyLocked(const DialKey& peer_key);
   /** `peer_key` leaves the book: its record, backoff, resolved address and last error. */

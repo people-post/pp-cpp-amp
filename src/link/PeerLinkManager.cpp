@@ -230,7 +230,7 @@ bool PeerLinkManager::HoldsKeyLocked(const DialKey& peer_key) const {
 }
 
 Roe<void> PeerLinkManager::MakeRoomForKeyLocked(const DialKey& peer_key) {
-  if (book_.Contains(peer_key) || book_.Size() < book_.Config().max_dial_keys) {
+  if (book_.Contains(peer_key) || book_.Size() < book_.KeyCap()) {
     return {};
   }
   const auto oldest = book_.LeastRecentlyUsed([this](const DialKey& key) { return HoldsKeyLocked(key); });

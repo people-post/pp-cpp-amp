@@ -53,8 +53,9 @@ public:
 
   /**
    * What RegisterEndpoint / RegisterEndpoints refuse, checked without the book: `multiaddr` does not parse; none of
-   * `multiaddrs` parses. Any thread (it reads nothing), so a caller off the lane can answer at once and post the change.
-   * Not a full book's refusal (PeerLinkConfig::max_dial_keys): only the registration itself, on the lane, can say that.
+   * `multiaddrs` parses. Any thread (it reads nothing), so a caller off the lane can answer at once and post the
+   * change. Not a full book's refusal (PeerLinkConfig::dial_book_room): only the registration itself, on the lane, can
+   * say that.
    */
   static Roe<void> CheckEndpoint(const std::string& multiaddr);
   static Roe<void> CheckEndpoints(const std::vector<std::string>& multiaddrs);
@@ -78,6 +79,12 @@ public:
   void UnregisterEndpoint(const DialKey& peer_key);
   /** Booked keys. */
   size_t Size() const { return endpoints_.size(); }
+  /**
+   * The most keys the book holds: max_links + 2 x max_concurrent_dials + dial_book_room, a sum that stops at the type's
+   * most.
+   */
+  static size_t KeyCap(const PeerLinkConfig& config);
+  size_t KeyCap() const { return KeyCap(config_); }
   /** A dial of this host's connected `peer_key`: it is used now (EndpointRecord::used). */
   void MarkUsed(const DialKey& peer_key);
   /**

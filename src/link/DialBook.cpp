@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cctype>
 #include <iterator>
+#include <limits>
 
 namespace pp::amp {
 
@@ -279,6 +280,15 @@ void DialBook::MarkUsed(const DialKey& peer_key) {
   if (auto* rec = FindMutable(peer_key)) {
     rec->used = ++last_used_;
   }
+}
+
+size_t DialBook::KeyCap(const PeerLinkConfig& config) {
+  constexpr size_t kMost = std::numeric_limits<size_t>::max();
+  size_t cap = config.max_links;
+  for (const size_t more : {config.max_concurrent_dials, config.max_concurrent_dials, config.dial_book_room}) {
+    cap = more > kMost - cap ? kMost : cap + more;
+  }
+  return cap;
 }
 
 std::optional<DialKey> DialBook::LeastRecentlyUsed(const std::function<bool(const DialKey&)>& held) const {

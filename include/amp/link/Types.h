@@ -204,7 +204,7 @@ struct PeerLinkCapStats {
    * by peers dialing in, directly or over a carrier.
    */
   uint64_t yielding_links_taken = 0;
-  /** Dial keys a full book let go for a new key (max_dial_keys). */
+  /** Dial keys a full book let go for a new key (PeerLinkConfig::dial_book_room). */
   uint64_t dial_keys_let_go = 0;
   /** Registrations of a new key refused at a full book that had to keep every key ("amp link: dial book full"). */
   uint64_t dial_keys_refused = 0;
@@ -282,19 +282,21 @@ struct PeerLinkConfig {
    */
   size_t max_concurrent_dials = 6;
   /**
-   * Keys in the dial book at once (RegisterEndpoint, RegisterEndpoints). A new key past it takes the place of the key
-   * used least recently (registered, or connected by a dial of this host's) that the book need not keep, one with no
-   * proved address before one with: the book keeps a key with a Connected link under it, a dial in flight, or its name
-   * being asked for. A key that leaves takes its addresses, backoff and last error with it: a dial to it is refused
-   * EndpointNotRegistered until it is registered again. When the book must keep every key, the new one is refused
-   * ("amp link: dial book full"). Must be more than max_links + 2 x max_concurrent_dials, so the links and dials under
-   * their caps leave room for a new key (a link holds one key). An ADP link whose peer closed it keeps its key until
-   * the next Tick evicts it, though it no longer counts against max_links: until then the book can have to keep every
-   * key.
-   * A host that books more idle keys than this (every contact or relay it might dial) sees the ones it used least go,
-   * and registers a key again before it dials it.
+   * The dial book's room past the keys its links and dials can keep. The book holds at most max_links + 2 x
+   * max_concurrent_dials + dial_book_room keys (RegisterEndpoint, RegisterEndpoints; a sum that stops at the type's
+   * most): with links and dials at their caps, this many more; with fewer links up, more of the book is idle keys. A
+   * new key in a full book takes the place of the key used least recently (registered, or connected by a dial) that the
+   * book need not keep, one with no proved address before one with: the book keeps a key with a Connected link under it
+   * (a link holds one key), a dial in flight, or its name being asked for. A key that leaves takes its addresses,
+   * backoff and last error with it: a dial to it is refused EndpointNotRegistered until it is registered again. When
+   * the book must keep every key, the new one is refused ("amp link: dial book full"). The links and dials under their
+   * caps leave room, so that is only in short windows until the next Tick, where a key is kept past the caps: an ADP
+   * link whose peer closed it keeps its key though it no longer counts against max_links, and a dial between a failed
+   * candidate and its next keeps its key though it no longer counts among the dials. More than 0
+   * (ValidatePeerLinkConfig). A host that books more idle keys than the book holds (every contact or relay it might
+   * dial) sees the ones it used least go, and registers a key again before it dials it.
    */
-  size_t max_dial_keys = 1024;
+  size_t dial_book_room = 1024;
   /**
    * A dial's handshake budget. A host name's resolution has the same: a name not resolved in it fails its candidate,
    * and the answer, when it comes, is kept for the next dial. More than 0 and at most 1 hour (ValidatePeerLinkConfig).

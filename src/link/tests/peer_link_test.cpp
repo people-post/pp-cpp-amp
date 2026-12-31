@@ -912,7 +912,7 @@ TEST(PeerLinkTest, AFullDialBookLetsTheKeyUsedLeastRecentlyGo) {
   auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) {
     c.max_links = 2;
     c.max_concurrent_dials = 1;
-    c.max_dial_keys = 6;
+    c.dial_book_room = 2; // six keys: 2 links + 2 x 1 dial + 2
   });
   ASSERT_TRUE(static_cast<bool>(fixture));
   for (size_t i = 0; i < 6; ++i) {
@@ -954,7 +954,7 @@ TEST(PeerLinkTest, AFullDialBookLetsAKeyWithNoProvedAddressGoFirst) {
   auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) {
     c.max_links = 2;
     c.max_concurrent_dials = 1;
-    c.max_dial_keys = 6;
+    c.dial_book_room = 2; // six keys: 2 links + 2 x 1 dial + 2
   });
   ASSERT_TRUE(static_cast<bool>(fixture));
   const DialBook& book = fixture->mgr_a->Book();
@@ -982,7 +982,7 @@ TEST(PeerLinkTest, AKeyIsUsedWhenADialConnectsIt) {
   auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) {
     c.max_links = 2;
     c.max_concurrent_dials = 1;
-    c.max_dial_keys = 6;
+    c.dial_book_room = 2; // six keys: 2 links + 2 x 1 dial + 2
   });
   ASSERT_TRUE(static_cast<bool>(fixture));
   const DialBook& book = fixture->mgr_a->Book();
@@ -1011,7 +1011,7 @@ TEST(PeerLinkTest, AFullDialBookKeepsTheKeysInUseAndRefusesANewOneWhenItMustKeep
   auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) {
     c.max_links = 2;
     c.max_concurrent_dials = 2;
-    c.max_dial_keys = 3; // below what the config check asks for, so that every key can be in use
+    c.dial_book_room = 1;
   });
   ASSERT_TRUE(static_cast<bool>(fixture));
   const DialBook& book = fixture->mgr_a->Book();
@@ -1030,6 +1030,12 @@ TEST(PeerLinkTest, AFullDialBookKeepsTheKeysInUseAndRefusesANewOneWhenItMustKeep
   BookKey(*fixture, "dial", 1, AddressProof::Unproven);
   fixture->mgr_a->EnsureAssociation("dial", [](LinkRoe) {});
   fixture->PumpBoth(); // the clock stands still: the dial stays in flight
+  // The caps lowered past what the keys in use hold (0 links + 2 x 1 dial + 1: three keys), so that every key is in
+  // use at a full book, as in a short window before the next Tick.
+  PeerLinkConfig& config = fixture->mgr_a->Book().Config();
+  config.max_links = 0;
+  config.max_concurrent_dials = 1;
+  ASSERT_EQ(fixture->mgr_a->Book().KeyCap(), 3u);
 
   const auto refused = fixture->mgr_a->RegisterEndpoint("new", BookedAddress(2), AddressProof::Unproven);
   ASSERT_FALSE(static_cast<bool>(refused));
@@ -1062,7 +1068,7 @@ TEST(PeerLinkTest, AFullDialBookLetsAKeyGoWhoseLinkIsNotConnected) {
   auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) {
     c.max_links = 2;
     c.max_concurrent_dials = 1;
-    c.max_dial_keys = 2;
+    c.dial_book_room = 1; // five keys
   });
   ASSERT_TRUE(static_cast<bool>(fixture));
   const DialBook& book = fixture->mgr_a->Book();
@@ -1072,14 +1078,17 @@ TEST(PeerLinkTest, AFullDialBookLetsAKeyGoWhoseLinkIsNotConnected) {
   fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { associated = std::move(r); });
   fixture->PumpUntil([&] { return associated.has_value(); });
   ASSERT_TRUE(associated.has_value() && associated->isOk());
-  BookKey(*fixture, "k1", 1, AddressProof::Proved); // used after bob's dial connected
+  for (size_t i = 1; i < 5; ++i) { // used after bob's dial connected: the book is full
+    BookKey(*fixture, "k" + std::to_string(i), i, AddressProof::Proved);
+  }
+  ASSERT_EQ(book.Size(), fixture->mgr_a->Book().KeyCap());
   PeerLink* link = fixture->mgr_a->FindLink("bob");
   ASSERT_NE(link, nullptr);
   link->DemoteForScheduledDrop(); // as a dual dial's loss leaves it until the next Tick
   ASSERT_NE(link->Phase(), PeerLinkPhase::Connected);
   ASSERT_EQ(fixture->mgr_a->FindLink("bob"), link) << "still under its key";
 
-  BookKey(*fixture, "new", 2, AddressProof::Proved);
+  BookKey(*fixture, "new", 5, AddressProof::Proved);
   EXPECT_FALSE(book.Contains("bob")) << "a link not Connected keeps no key";
   EXPECT_TRUE(book.Contains("k1"));
   EXPECT_TRUE(book.Contains("new"));
@@ -5305,29 +5314,37 @@ TEST(PeerLinkConfigTest, RejectsCombinationsThatCannotWork) {
   }));
 }
 
-// The dial book has room for a key past every key it must keep: more than max_links + 2 x max_concurrent_dials, with
-// no sum that can wrap.
+// The dial book holds max_links + 2 x max_concurrent_dials + dial_book_room keys, so a host that raises max_links alone
+// keeps a valid config; the sum stops at the type's most.
 TEST(PeerLinkConfigTest, TheDialBookHasRoomPastTheKeysItKeeps) {
-  const auto valid = [](const size_t keys, const size_t links, const size_t dials) {
+  const auto config = [](const size_t links, const size_t dials, const size_t room) {
     PeerLinkConfig c;
-    c.max_dial_keys = keys;
     c.max_links = links;
     c.max_concurrent_dials = dials;
-    return static_cast<bool>(ValidatePeerLinkConfig(c));
+    c.dial_book_room = room;
+    return c;
   };
   const PeerLinkConfig defaults;
-  EXPECT_EQ(defaults.max_dial_keys, 1024u);
-  EXPECT_TRUE(valid(defaults.max_links + 2 * defaults.max_concurrent_dials + 1, defaults.max_links,
-                    defaults.max_concurrent_dials));
-  EXPECT_FALSE(
-      valid(defaults.max_links + 2 * defaults.max_concurrent_dials, defaults.max_links, defaults.max_concurrent_dials));
-  EXPECT_FALSE(valid(0, defaults.max_links, defaults.max_concurrent_dials));
+  EXPECT_EQ(defaults.dial_book_room, 1024u);
+  EXPECT_EQ(DialBook::KeyCap(defaults), defaults.max_links + 2 * defaults.max_concurrent_dials + 1024);
+  EXPECT_TRUE(static_cast<bool>(ValidatePeerLinkConfig(defaults)));
+
+  const PeerLinkConfig serving = config(16384, defaults.max_concurrent_dials, defaults.dial_book_room);
+  EXPECT_TRUE(static_cast<bool>(ValidatePeerLinkConfig(serving))) << "max_links raised alone";
+  EXPECT_EQ(DialBook::KeyCap(serving), 16384 + 2 * defaults.max_concurrent_dials + 1024);
+
+  EXPECT_FALSE(static_cast<bool>(ValidatePeerLinkConfig(config(48, 6, 0)))) << "no room past the kept keys";
+  EXPECT_TRUE(static_cast<bool>(ValidatePeerLinkConfig(config(48, 6, 1))));
+  EXPECT_EQ(DialBook::KeyCap(config(0, 0, 1)), 1u);
+
   constexpr size_t kMax = std::numeric_limits<size_t>::max();
-  EXPECT_TRUE(valid(kMax, 0, kMax / 2)) << "2 x dials is kMax - 1";
-  EXPECT_FALSE(valid(kMax, 0, kMax / 2 + 1)) << "2 x dials wraps to 0";
-  EXPECT_FALSE(valid(kMax, 0, kMax));
-  EXPECT_FALSE(valid(kMax, kMax, 0));
-  EXPECT_FALSE(valid(10, kMax, 0)) << "links past the book";
+  EXPECT_EQ(DialBook::KeyCap(config(kMax - 3, 1, 1)), kMax) << "max_links + 2 + 1 stops at the most";
+  EXPECT_EQ(DialBook::KeyCap(config(kMax - 4, 1, 1)), kMax - 1);
+  EXPECT_EQ(DialBook::KeyCap(config(kMax, 0, 1)), kMax);
+  EXPECT_EQ(DialBook::KeyCap(config(0, kMax, 1)), kMax);
+  EXPECT_EQ(DialBook::KeyCap(config(0, kMax / 2 + 1, 0)), kMax) << "2 x dials alone past the most";
+  EXPECT_EQ(DialBook::KeyCap(config(1, 0, kMax)), kMax);
+  EXPECT_TRUE(static_cast<bool>(ValidatePeerLinkConfig(config(kMax, kMax, kMax))));
 }
 
 // A dial's deadline is the clock plus dial_timeout: more than 0 and at most an hour, so the sum never wraps.

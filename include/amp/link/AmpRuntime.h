@@ -555,7 +555,7 @@ public:
    * Where to dial `peer_key`: in front of its candidates. `proof` says what the address stands on (AddressProof): the
    * default, `Proved`, is the host's own word; `Unproven` never takes back a proof the address has. A new key in a full
    * book takes the place of one used least recently, or is refused "amp link: dial book full"
-   * (PeerLinkConfig::max_dial_keys).
+   * (PeerLinkConfig::dial_book_room).
    */
   Roe<void> RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr,
                              AddressProof proof = AddressProof::Proved);

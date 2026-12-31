@@ -6,11 +6,8 @@
 namespace pp::amp {
 
 Roe<void> ValidatePeerLinkConfig(const PeerLinkConfig& config) {
-  // max_dial_keys > max_links + 2 x max_concurrent_dials, without a sum that can wrap.
-  const size_t past_links = config.max_dial_keys > config.max_links ? config.max_dial_keys - config.max_links : 0;
-  const bool dial_keys_fit = config.max_concurrent_dials < past_links / 2 + past_links % 2; // 2 x dials < past_links
-  if (!dial_keys_fit) {
-    return Error("amp config: max_dial_keys must be more than max_links + 2 x max_concurrent_dials");
+  if (config.dial_book_room == 0) {
+    return Error("amp config: dial_book_room must be > 0");
   }
   // A deadline is the clock plus dial_timeout: at most an hour, so the sum never wraps.
   if (config.dial_timeout.count() <= 0 || config.dial_timeout > std::chrono::hours(1)) {
