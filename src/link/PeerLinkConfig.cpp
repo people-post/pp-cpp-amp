@@ -1,5 +1,6 @@
 #include "amp/link/Types.h"
 
+#include <chrono>
 #include <string>
 
 namespace pp::amp {
@@ -10,6 +11,10 @@ Roe<void> ValidatePeerLinkConfig(const PeerLinkConfig& config) {
   const bool dial_keys_fit = config.max_concurrent_dials < past_links / 2 + past_links % 2; // 2 x dials < past_links
   if (!dial_keys_fit) {
     return Error("amp config: max_dial_keys must be more than max_links + 2 x max_concurrent_dials");
+  }
+  // A deadline is the clock plus dial_timeout: at most an hour, so the sum never wraps.
+  if (config.dial_timeout.count() <= 0 || config.dial_timeout > std::chrono::hours(1)) {
+    return Error("amp config: dial_timeout must be more than 0 and at most 1 hour");
   }
   const auto& adp = config.adp;
   if (adp.reliable_window == 0) {

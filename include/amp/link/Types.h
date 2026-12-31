@@ -294,7 +294,7 @@ struct PeerLinkConfig {
   size_t max_dial_keys = 1024;
   /**
    * A dial's handshake budget. A host name's resolution has the same: a name not resolved in it fails its candidate,
-   * and the answer, when it comes, is kept for the next dial.
+   * and the answer, when it comes, is kept for the next dial. More than 0 and at most 1 hour (ValidatePeerLinkConfig).
    */
   std::chrono::milliseconds dial_timeout{8000};
   /**

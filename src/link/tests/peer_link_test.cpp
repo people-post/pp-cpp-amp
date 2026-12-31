@@ -5300,6 +5300,23 @@ TEST(PeerLinkConfigTest, TheDialBookHasRoomPastTheKeysItKeeps) {
   EXPECT_FALSE(valid(10, kMax, 0)) << "links past the book";
 }
 
+// A dial's deadline is the clock plus dial_timeout: more than 0 and at most an hour, so the sum never wraps.
+TEST(PeerLinkConfigTest, TheDialTimeoutIsMoreThanZeroAndAtMostAnHour) {
+  const auto valid = [](const std::chrono::milliseconds timeout) {
+    PeerLinkConfig c;
+    c.dial_timeout = timeout;
+    return static_cast<bool>(ValidatePeerLinkConfig(c));
+  };
+  EXPECT_TRUE(valid(PeerLinkConfig{}.dial_timeout));
+  EXPECT_FALSE(valid(std::chrono::milliseconds(0)));
+  EXPECT_FALSE(valid(std::chrono::milliseconds(-1)));
+  EXPECT_TRUE(valid(std::chrono::milliseconds(1)));
+  EXPECT_TRUE(valid(std::chrono::hours(1)));
+  EXPECT_FALSE(valid(std::chrono::hours(1) + std::chrono::milliseconds(1)));
+  EXPECT_FALSE(valid(std::chrono::milliseconds::max()));
+  EXPECT_FALSE(valid(std::chrono::milliseconds::min()));
+}
+
 // v8: a node's budgets are on by default, at a desktop's preset (docs/ops/TUNING.md); Off() is v7.x's.
 TEST(PeerLinkConfigTest, TheBudgetsAreOnByDefault) {
   const PeerLinkBudgets budgets;
