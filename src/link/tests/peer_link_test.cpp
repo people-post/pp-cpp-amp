@@ -627,13 +627,14 @@ TEST(PeerLinkTest, ADialJoiningANameAfterItsDialEndedIsRefusedAtTheDialCap) {
   fixture->PumpUntil([&] { return first.has_value(); }, 50);
   ASSERT_TRUE(first.has_value());
 
-  for (size_t i = 0; i < 3; ++i) { // the host's own dials, at the cap: a yielding resolution is not one of them
+  std::array<std::optional<LinkRoe>, 3> own; // outlives the dials: an abort answers one
+  for (size_t i = 0; i < own.size();
+       ++i) { // the host's own dials, at the cap: a yielding resolution is not one of them
     const std::string key = "nobody" + std::to_string(i);
     auto nobody = FormatAdpMultiaddr(adp::IpEndpoint::V4(10, 0, 0, static_cast<uint8_t>(9 + i), 2000), "QmNobody");
     ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint(key, *nobody)));
-    std::optional<LinkRoe> started;
-    fixture->mgr_a->EnsureAssociation(key, [&](LinkRoe r) { started = std::move(r); });
-    ASSERT_FALSE(started.has_value()) << key;
+    fixture->mgr_a->EnsureAssociation(key, [&own, i](LinkRoe r) { own[i] = std::move(r); });
+    ASSERT_FALSE(own[i].has_value()) << key;
   }
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", named)));
   std::optional<LinkRoe> second;
@@ -671,13 +672,13 @@ TEST(PeerLinkTest, AYieldingDialRestartingAnOwnDialsNameCountsAsYieldingWork) {
   std::optional<LinkRoe> yielding;
   fixture->mgr_a->EnsureAssociation("bob", LinkWork::Yielding, [&](LinkRoe r) { yielding = std::move(r); });
   ASSERT_FALSE(yielding.has_value()) << "every other place free: it starts";
-  for (size_t i = 0; i < 3; ++i) {
+  std::array<std::optional<LinkRoe>, 3> own; // outlives the dials
+  for (size_t i = 0; i < own.size(); ++i) {
     const std::string key = "own" + std::to_string(i);
     auto addr = FormatAdpMultiaddr(adp::IpEndpoint::V4(10, 0, 0, static_cast<uint8_t>(9 + i), 2000), "QmOwn");
     ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint(key, *addr)));
-    std::optional<LinkRoe> started;
-    fixture->mgr_a->EnsureAssociation(key, [&](LinkRoe r) { started = std::move(r); });
-    EXPECT_FALSE(started.has_value()) << key << ": " << (started ? started->error().message : std::string{});
+    fixture->mgr_a->EnsureAssociation(key, [&own, i](LinkRoe r) { own[i] = std::move(r); });
+    EXPECT_FALSE(own[i].has_value()) << key << ": " << (own[i] ? own[i]->error().message : std::string{});
   }
 }
 
