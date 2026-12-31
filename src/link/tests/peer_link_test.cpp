@@ -591,6 +591,57 @@ TEST(DialBookTest, TheBackoffGrowsWithFailuresInARowAndJitters) {
   EXPECT_GT(spread.size(), 3u) << "jittered";
 }
 
+// The book's generation rises with each change a published view shows, and only then.
+TEST(DialBookTest, TheGenerationRisesWithEachChangeAViewShows) {
+  DialBook book(PeerLinkConfig{});
+  const std::string ma1 = "/ip4/10.0.0.1/udp/2000/adp/2/p2p/QmBob";
+  const std::string ma2 = "/ip4/10.0.0.2/udp/2000/adp/2/p2p/QmBob";
+  uint64_t seen = book.Generation();
+  const auto rose = [&]() {
+    const bool up = book.Generation() > seen;
+    seen = book.Generation();
+    return up;
+  };
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("k", ma1)));
+  EXPECT_TRUE(rose()) << "a key booked";
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("k", ma1)));
+  EXPECT_FALSE(rose()) << "the same address again";
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {ma1})));
+  EXPECT_FALSE(rose()) << "the same list again";
+  book.ArmBackoff("k", LinkWork::Yielding);
+  EXPECT_FALSE(rose()) << "a yielding backoff: the view shows the host's own only";
+  book.ClearBackoff("k");
+  EXPECT_FALSE(rose()) << "no own backoff went";
+  book.ArmBackoff("k");
+  EXPECT_TRUE(rose()) << "an own backoff armed";
+  book.ClearBackoff("k");
+  EXPECT_TRUE(rose()) << "an own backoff ended";
+  book.ArmBackoff("k");
+  (void)rose();
+  book.EraseExpiredBackoff("k", std::chrono::steady_clock::now() + std::chrono::hours(1));
+  EXPECT_TRUE(rose()) << "an own backoff ran out";
+  book.ArmBackoff("k");
+  (void)rose();
+  book.ClearAllBackoff();
+  EXPECT_TRUE(rose()) << "every backoff ended";
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {ma1, ma2})));
+  EXPECT_FALSE(rose()) << "a candidate added behind the active address";
+  EXPECT_TRUE(book.AdvanceDialCandidate("k", ma1));
+  EXPECT_TRUE(rose()) << "the active address moved";
+  book.ResetDialIndex("k");
+  EXPECT_TRUE(rose()) << "back to the first";
+  book.ResetDialIndex("k");
+  EXPECT_FALSE(rose()) << "already there";
+  book.PromoteDialWinner("k", ma2);
+  EXPECT_TRUE(rose()) << "the winner leads";
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("k", ma1)));
+  EXPECT_TRUE(rose()) << "a new active address";
+  book.UnregisterEndpoint("k");
+  EXPECT_TRUE(rose()) << "the key gone";
+  book.UnregisterEndpoint("k");
+  EXPECT_FALSE(rose()) << "nothing to forget";
+}
+
 // A node whose link table is full (nothing idle to evict) refuses at once, and the dialer
 // takes the refusal like a TCP reset — not at its 8 s dial timeout.
 TEST(PeerLinkTest, AFullTableRefusesADialerAtOnce) {

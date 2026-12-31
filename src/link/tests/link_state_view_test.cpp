@@ -295,15 +295,22 @@ TEST(LinkStateViewTest, EachChangeToTheBookBuildsItsPartAgain) {
   h->runtime_b->SetInboundAdmission([] { return false; });
   ASSERT_TRUE(static_cast<bool>(rt.RegisterEndpoint("b", h->ma_b)));
   after("b booked", true);
-  bool failed = false;
-  rt.EnsureAssociation("b", [&](pp::amp::LinkRoe r) { failed = !r; });
-  for (int i = 0; i < 500 && !failed; ++i) {
-    rt.Drive();
-    h->runtime_b->Drive();
-    h->clock->Advance(10);
-  }
-  ASSERT_TRUE(failed);
-  after("a failed dial: a backoff and a last error", true);
+  const auto fail = [&](const pp::amp::LinkWork work) {
+    bool failed = false;
+    rt.EnsureAssociation("b", work, [&](pp::amp::LinkRoe r) { failed = !r; });
+    for (int i = 0; i < 500 && !failed; ++i) {
+      rt.Drive();
+      h->runtime_b->Drive();
+      h->clock->Advance(10);
+    }
+    return failed;
+  };
+  ASSERT_TRUE(fail(pp::amp::LinkWork::Yielding));
+  after("a yielding dial's failure: a last error, and a backoff the view does not show", true);
+  EXPECT_EQ(rt.LinkState()->GetLinkSnapshot("b").phase, PeerLinkPhase::Idle);
+  EXPECT_FALSE(rt.LinkState()->GetLinkSnapshot("b").detail.empty());
+  ASSERT_TRUE(fail(pp::amp::LinkWork::Own));
+  after("the host's own dial failed: a backoff and a last error", true);
   const auto backing_off = rt.LinkState()->GetLinkSnapshot("b");
   EXPECT_EQ(backing_off.phase, PeerLinkPhase::Backoff);
   EXPECT_FALSE(backing_off.detail.empty());
