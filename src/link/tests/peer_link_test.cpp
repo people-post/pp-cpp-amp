@@ -530,6 +530,31 @@ TEST(PeerLinkTest, AKeyUnregisteredWhileItsNameResolvesEndsItsDial) {
   EXPECT_FALSE(fixture->mgr_a->IsConnected("bob"));
 }
 
+// A dial to the key after that, with no new registration, is answered when the name's address comes: no record, so
+// "not registered".
+TEST(PeerLinkTest, ADialToAnUnregisteredKeyStillResolvingIsAnsweredNotRegistered) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", "/dns4/bob.test/udp/2000/adp/2/p2p/QmBob")));
+  std::optional<LinkRoe> first;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { first = std::move(r); });
+  fixture->mgr_a->UnregisterEndpoint("bob");
+  fixture->PumpUntil([&] { return first.has_value(); }, 50);
+  ASSERT_TRUE(first.has_value());
+
+  std::optional<LinkRoe> second;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { second = std::move(r); });
+  resolver.answer(fixture->addr_b);
+  fixture->PumpUntil([&] { return second.has_value(); }, 50);
+  ASSERT_TRUE(second.has_value()) << "the dial's waiter was never answered";
+  ASSERT_FALSE(second->isOk());
+  EXPECT_EQ(second->error().GetCode(), LinkErr::EndpointNotRegistered) << second->error().message;
+  EXPECT_FALSE(fixture->mgr_a->IsConnected("bob"));
+}
+
 // After that, a dial to the key registered again joins the answer still to come, rather than asking again.
 TEST(PeerLinkTest, ADialAfterAnUnregisterJoinsTheNameStillResolving) {
   ASSERT_GE(sodium_init(), 0);

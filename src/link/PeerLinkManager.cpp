@@ -238,17 +238,24 @@ void PeerLinkManager::UnregisterEndpoint(const std::string& peer_key) {
   // A dial waiting on its name's address ends now: no link answers it, and the answer finds no record. The key stays
   // resolving, so a dial after a new registration joins that answer rather than asking again.
   if (resolving_.contains(peer_key)) {
-    yielding_keys_.erase(peer_key);
-    auto waiters = EndDialLocked(peer_key);
-    PostCompletion([waiters = std::move(waiters)]() mutable {
-      for (auto& waiter : waiters) {
-        if (waiter) {
-          waiter(LinkRoe::error(
-              LinkFailure::Of(LinkErr::EndpointNotRegistered, "amp link: peer endpoint not registered")));
-        }
-      }
-    });
+    EndDialNotRegisteredLocked(peer_key);
   }
+}
+
+void PeerLinkManager::EndDialNotRegisteredLocked(const std::string& peer_key) {
+  yielding_keys_.erase(peer_key);
+  auto waiters = EndDialLocked(peer_key);
+  if (waiters.empty()) {
+    return;
+  }
+  PostCompletion([waiters = std::move(waiters)]() mutable {
+    for (auto& waiter : waiters) {
+      if (waiter) {
+        waiter(
+            LinkRoe::error(LinkFailure::Of(LinkErr::EndpointNotRegistered, "amp link: peer endpoint not registered")));
+      }
+    }
+  });
 }
 
 PeerLink* PeerLinkManager::FindLink(const std::string& peer_key) {
@@ -1086,8 +1093,12 @@ void PeerLinkManager::OnHostResolved(const std::string& peer_key, const std::str
   }
   const auto* rec = book_.Find(peer_key);
   const auto waiting = inflight_associations_.find(peer_key);
-  if (!rec || waiting == inflight_associations_.end() || waiting->second.empty()) {
-    return; // the dial was aborted or the endpoint dropped: only the address is kept
+  if (waiting == inflight_associations_.end() || waiting->second.empty()) {
+    return; // the dial was aborted or ended: only the address is kept
+  }
+  if (!rec) {
+    EndDialNotRegisteredLocked(peer_key); // never returns with waiters left: the key was unregistered meanwhile
+    return;
   }
   if (rec->multiaddr != multiaddr) {
     BeginOutboundDialLocked(peer_key); // the candidates changed meanwhile: dial the active one

@@ -632,6 +632,8 @@ private:
   void JoinDialLocked(const std::string& peer_key, LinkCb on_complete);
   /** `peer_key`'s dial ends: its waiters, taken out, and its facts go. Every end of a dial comes here. */
   std::vector<LinkCb> EndDialLocked(const std::string& peer_key);
+  /** `peer_key` has no record: its dial in flight, if any, ends and its waiters hear EndpointNotRegistered. */
+  void EndDialNotRegisteredLocked(const std::string& peer_key);
   /**
    * `peer_key`'s dial ended because another link to its peer is connected (its own link dropped mid-handshake): its
    * waiters hear success, its place among the dials is given back; its address is neither promoted nor proved.
