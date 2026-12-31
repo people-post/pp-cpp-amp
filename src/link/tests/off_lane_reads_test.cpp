@@ -179,6 +179,7 @@ TEST(OffLaneReadsTest, ReadsFromOtherThreadsWhileTheLaneRunsAndLinksComeAndGo) {
     std::atomic<int> cycles{0};
     std::atomic<size_t> reads{0};
     std::atomic<int> readers_reading{0};
+    bool read_in_the_loop = false; // the driver's; read after it joins
     std::thread driver([&] {
       // The readers read while the lane runs: the cycles start once both have read, however late their threads start.
       while (readers_reading.load() < 2) {
@@ -186,6 +187,7 @@ TEST(OffLaneReadsTest, ReadsFromOtherThreadsWhileTheLaneRunsAndLinksComeAndGo) {
       }
       h->runtime_a->ClaimDriver();
       h->runtime_b->ClaimDriver();
+      const size_t reads_before = reads.load();
       for (int cycle = 0; cycle < kCycles; ++cycle) {
         if (!Associate(*h)) {
           break;
@@ -199,6 +201,12 @@ TEST(OffLaneReadsTest, ReadsFromOtherThreadsWhileTheLaneRunsAndLinksComeAndGo) {
         }
         cycles.fetch_add(1);
       }
+      // The readers read in their loops, not only once at start.
+      const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+      while (reads.load() == reads_before && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::yield();
+      }
+      read_in_the_loop = reads.load() > reads_before;
       h->runtime_a->ReleaseDriver();
       h->runtime_b->ReleaseDriver();
       stop.store(true);
@@ -206,7 +214,6 @@ TEST(OffLaneReadsTest, ReadsFromOtherThreadsWhileTheLaneRunsAndLinksComeAndGo) {
 
     auto reader = [&] {
       (void)ReadAll(rt, guest, peer_b);
-      reads.fetch_add(1);
       readers_reading.fetch_add(1);
       while (!stop.load()) {
         (void)ReadAll(rt, guest, peer_b);
@@ -220,7 +227,7 @@ TEST(OffLaneReadsTest, ReadsFromOtherThreadsWhileTheLaneRunsAndLinksComeAndGo) {
     reader_2.join();
 
     EXPECT_EQ(cycles.load(), kCycles) << "every cycle connected and dropped";
-    EXPECT_GT(reads.load(), 0u);
+    EXPECT_TRUE(read_in_the_loop) << "the readers read in their loops, not only once at start";
     // The lane is idle now: what a reader off it sees is what the lane sees.
     const Reads off_lane = std::async(std::launch::async, [&] { return ReadAll(rt, guest, peer_b); }).get();
     EXPECT_FALSE(off_lane.connected);
