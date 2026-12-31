@@ -652,6 +652,35 @@ TEST(PeerLinkTest, ADialJoiningANameAfterItsDialEndedIsRefusedAtTheDialCap) {
   EXPECT_FALSE(started.has_value()) << (started ? started->error().message : std::string{});
 }
 
+// A yielding joiner counts the place as yielding work, whoever's the resolution was: the host's own dials keep every
+// place under the cap.
+TEST(PeerLinkTest, AYieldingDialRestartingAnOwnDialsNameCountsAsYieldingWork) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(false, [](PeerLinkConfig& c) { c.max_concurrent_dials = 3; });
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  const std::string named = "/dns4/bob.test/udp/2000/adp/2/p2p/QmBob";
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", named)));
+  std::optional<LinkRoe> first;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { first = std::move(r); }); // the host's own
+  fixture->mgr_a->UnregisterEndpoint("bob");
+  fixture->PumpUntil([&] { return first.has_value(); }, 50);
+  ASSERT_TRUE(first.has_value());
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", named)));
+  std::optional<LinkRoe> yielding;
+  fixture->mgr_a->EnsureAssociation("bob", LinkWork::Yielding, [&](LinkRoe r) { yielding = std::move(r); });
+  ASSERT_FALSE(yielding.has_value()) << "every other place free: it starts";
+  for (size_t i = 0; i < 3; ++i) {
+    const std::string key = "own" + std::to_string(i);
+    auto addr = FormatAdpMultiaddr(adp::IpEndpoint::V4(10, 0, 0, static_cast<uint8_t>(9 + i), 2000), "QmOwn");
+    ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint(key, *addr)));
+    std::optional<LinkRoe> started;
+    fixture->mgr_a->EnsureAssociation(key, [&](LinkRoe r) { started = std::move(r); });
+    EXPECT_FALSE(started.has_value()) << key << ": " << (started ? started->error().message : std::string{});
+  }
+}
+
 // The host's own joiner takes the place its name's own resolution holds: at a cap of one, that resolution's place is
 // the joiner's, and the dial goes on.
 TEST(PeerLinkTest, ADialJoiningANameAfterItsDialEndedTakesThePlaceItsNameHolds) {
