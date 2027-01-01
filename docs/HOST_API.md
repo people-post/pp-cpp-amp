@@ -266,6 +266,16 @@ backoff and no `DialFailed`. A relayed link to the peer never takes the dial's k
 election goes to the peer's connected link of its own kind (direct or relayed), the election's winner; with none, it
 stays free, and an open or a read by it finds the peer's link by its PeerId (a direct link over a relayed one).
 
+**v10.2: an address on another peer's word, and taken back.** **`AmpRuntime::AppendEndpoint(key, multiaddr)`** books
+`multiaddr` last in the key's candidates, unproven, dialled after every address the key holds. The address dialled
+first, a dial in flight and the backoff stay as they are. A key the book has not is taken only as the PeerId the
+address names, and never in a full book (no other key is let go for it; `CapStats().dial_keys_refused` counts it).
+**`AmpRuntime::RemoveEndpoint(key, multiaddr)`** takes back exactly what an append added, wherever it stands, unless
+it has been registered since, named among the peer's own addresses, or proved by a dial of this host's. The key's
+only address goes with the key, its backoff and its last error (as `UnregisterEndpoint`). Neither call judges whether
+an address is dialable from here: a host booking another peer's word refuses loopback and link-local addresses itself.
+Not on `AmpGuest`. Additive.
+
 The order: these docs (#69); the verbs above (#70); the driver (`AmpDriver`, #71, with the host's pump thread as the
 internal `DriverThread` and its tests); the port (`ProtocolPort`); then v7.2.0. Each is additive.
 

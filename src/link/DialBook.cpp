@@ -261,11 +261,7 @@ Roe<bool> DialBook::AppendEndpoint(const DialKey& peer_key, const std::string& m
   }
   std::erase_if(existing->appended, [&](const std::string& mark) { return !HoldsAddress(existing->candidates, mark); });
   existing->candidates.push_back(multiaddr); // behind: the dial index and the address dialled stay
-  existing->appended.push_back(multiaddr);
-  if (existing->candidates.size() == 1) {
-    existing->dial_index = 0;
-    SyncActiveNotingChange(*existing);
-  }
+  existing->appended.push_back(multiaddr);   // a record always holds a candidate: the one dialled next stays
   return true;
 }
 
