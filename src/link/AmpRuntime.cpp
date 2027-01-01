@@ -414,6 +414,14 @@ Roe<void> AmpRuntime::RegisterEndpoints(const DialKey& peer_key, const std::vect
   return core_->RegisterEndpoints(peer_key, multiaddrs, proof);
 }
 
+Roe<bool> AmpRuntime::AppendEndpoint(const DialKey& peer_key, const std::string& multiaddr) {
+  return core_->AppendEndpoint(peer_key, multiaddr);
+}
+
+bool AmpRuntime::RemoveEndpoint(const DialKey& peer_key, const std::string& multiaddr) {
+  return core_->RemoveEndpoint(peer_key, multiaddr);
+}
+
 Roe<void> AmpRuntime::SetAttachedNetworks(const std::vector<std::string>& cidrs) {
   return core_->SetAttachedNetworks(cidrs);
 }

@@ -277,6 +277,16 @@ Roe<void> PeerLinkManager::RegisterEndpoints(const std::string& peer_key, const 
   return book_.RegisterEndpoints(peer_key, multiaddrs, proof);
 }
 
+Roe<bool> PeerLinkManager::AppendEndpoint(const std::string& peer_key, const std::string& multiaddr) {
+  std::lock_guard lock(strand_mu_);
+  return book_.AppendEndpoint(peer_key, multiaddr);
+}
+
+bool PeerLinkManager::RemoveEndpoint(const std::string& peer_key, const std::string& multiaddr) {
+  std::lock_guard lock(strand_mu_);
+  return book_.RemoveEndpoint(peer_key, multiaddr);
+}
+
 void PeerLinkManager::UnregisterEndpoint(const std::string& peer_key) {
   std::lock_guard lock(strand_mu_);
   ForgetKeyLocked(peer_key);

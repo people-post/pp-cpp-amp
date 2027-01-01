@@ -209,6 +209,14 @@ Roe<void> DialBook::RegisterEndpoint(const DialKey& peer_key, const std::string&
   return {};
 }
 
+Roe<bool> DialBook::AppendEndpoint(const DialKey& /*peer_key*/, const std::string& /*multiaddr*/) {
+  return Error("amp dial book: append not built");
+}
+
+bool DialBook::RemoveEndpoint(const DialKey& /*peer_key*/, const std::string& /*multiaddr*/) {
+  return false;
+}
+
 void DialBook::UnregisterEndpoint(const DialKey& peer_key) {
   ForgetResolution(peer_key);
   if (endpoints_.erase(peer_key) > 0) {

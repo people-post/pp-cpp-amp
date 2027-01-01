@@ -67,6 +67,20 @@ public:
    */
   Roe<void> RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs,
                               AddressProof proof = AddressProof::Proved);
+  /**
+   * `multiaddr` behind `peer_key`'s candidates, unproven; the only one when the key has none (then its record is new).
+   * The active address, the dial index, a dial in flight, the backoff and the key's last use stay as they are. True:
+   * added; false: the key holds it already, in whichever form. Refused: an empty key; an address that does not parse,
+   * names no peer id, or another than the key's; the key's candidates full (kMaxCandidatesPerKey). A full book is the
+   * caller's to check (PeerLinkManager::AppendEndpoint).
+   */
+  Roe<bool> AppendEndpoint(const DialKey& peer_key, const std::string& multiaddr);
+  /**
+   * Drop `multiaddr`, in whichever form, from `peer_key`'s candidates while it is unproven and, unless it is the only
+   * one, not the first. When it was the active address the first is again; when it was the only one the key goes
+   * (UnregisterEndpoint). The backoff and the key's last use stay. True: dropped.
+   */
+  bool RemoveEndpoint(const DialKey& peer_key, const std::string& multiaddr);
   /** `multiaddr` is one of `peer_key`'s proved addresses. */
   bool IsProved(const DialKey& peer_key, const std::string& multiaddr) const;
   /**

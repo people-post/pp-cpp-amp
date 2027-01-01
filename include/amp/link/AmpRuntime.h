@@ -578,6 +578,21 @@ public:
    * are more than 64. Empty: none, the fixed ranges alone. Any thread; keep it current as the interfaces change.
    */
   Roe<void> SetAttachedNetworks(const std::vector<std::string>& cidrs);
+  /**
+   * Where else to dial `peer_key`, on another peer's word (v10.2): `multiaddr` behind its candidates, unproven
+   * (AddressProof::Unproven), dialled after every address the key holds; the only one when it holds none. The address
+   * dialled first, a dial in flight and the backoff stay as they are. True: added; false: the key holds it already.
+   * Refused: an empty key; an address that does not parse, names no PeerId, or another than the key's; the key's
+   * candidates full (16); a new key in a full book, which takes no other key's place (unlike RegisterEndpoint).
+   */
+  Roe<bool> AppendEndpoint(const DialKey& peer_key, const std::string& multiaddr);
+  /**
+   * Take back an address AppendEndpoint added (v10.2): drops `multiaddr` from `peer_key`'s candidates while nothing
+   * proved it and, unless it is the key's only one, it is not the key's first. Dialled next when it went, the key's
+   * first is dialled next again; the key's only one, the key goes (as UnregisterEndpoint: a link it has stays). The
+   * backoff stays. True: dropped; false: the key does not hold it, it is proved, or it is the key's first.
+   */
+  bool RemoveEndpoint(const DialKey& peer_key, const std::string& multiaddr);
   /** Forget the key's addresses, backoff and last error (a link it has stays). */
   void UnregisterEndpoint(const DialKey& peer_key);
   std::optional<std::string> PreferredMultiaddr(const std::string& peer_id) const;
