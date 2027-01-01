@@ -107,6 +107,10 @@ std::optional<std::string> AmpGuest::PreferredMultiaddr(const std::string& peer_
   return runtime_->PreferredMultiaddr(peer_id);
 }
 
+std::optional<std::string> AmpGuest::HeldMultiaddr(const std::string& peer_id) const {
+  return runtime_->HeldMultiaddr(peer_id);
+}
+
 PeerLinkSnapshot AmpGuest::GetLinkSnapshot(const DialKey& peer_key) const {
   return runtime_->GetLinkSnapshot(peer_key);
 }

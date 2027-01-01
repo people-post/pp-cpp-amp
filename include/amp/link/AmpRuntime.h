@@ -491,7 +491,8 @@ public:
   adp::EndpointStats DatagramStats() const;
   /**
    * The link-state reads — SnapshotByDialKey, SnapshotByPeerId, LinksOfPeer, ConnectedLinkFor, GetLinkSnapshot,
-   * IsConnected, IsConnectedToPeerId, IsReachable, PreferredMultiaddr — are any thread's (v7.7.1). On the lane they
+   * IsConnected, IsConnectedToPeerId, IsReachable, PreferredMultiaddr, HeldMultiaddr (v10.3) — are any thread's
+   * (v7.7.1). On the lane they
    * read the table, as always. Off it they do not wait for the lane's turn: while PublishLinkState
    * is on they answer as the lane last published (LinkState, LinkStats: at most a housekeeping interval old, a link
    * event or a dial-book change at the end of its turn), with no io lock; else they read the table under the io lock
@@ -598,9 +599,28 @@ public:
    * back.
    */
   bool RemoveEndpoint(const DialKey& peer_key, const std::string& multiaddr);
+  /**
+   * Keep an address AppendEndpoint added (v10.3) as the key's own, in whichever form it is named: RemoveEndpoint takes
+   * it back no more, and HeldMultiaddr answers it as any other. Where it stands in the key's candidates, the address
+   * dialled next and the backoff stay. For a host that finds the peer's own link at an address it appended. True:
+   * kept; false: nothing appended there to keep (registered or proved since, taken back, or never appended).
+   */
+  bool KeepEndpoint(const DialKey& peer_key, const std::string& multiaddr);
   /** Forget the key's addresses, backoff and last error (a link it has stays). */
   void UnregisterEndpoint(const DialKey& peer_key);
+  /**
+   * The address a dial of `peer_id` tries now, which may be one another peer stated (AppendEndpoint): HeldMultiaddr
+   * for an address the key holds as its own. A dial key with a record answers with that record's active address; a
+   * peer id with the first record (in the book's order) that names it and has one.
+   */
   std::optional<std::string> PreferredMultiaddr(const std::string& peer_id) const;
+  /**
+   * The address the dial book holds for `peer_id` as its own (v10.3): an address there by AppendEndpoint alone is
+   * passed over, so an append changes nothing this answers. A record's answer is its active address when that is its
+   * own, else the first of its own in its list. A dial key whose record has one answers with it; else, as a peer id,
+   * with the first record (in the book's order) that names it and has one. None: no address of its own anywhere.
+   */
+  std::optional<std::string> HeldMultiaddr(const std::string& peer_id) const;
 
   void SetProtocolHandler(const std::string& protocol_id, ProtocolHandler handler);
   /**

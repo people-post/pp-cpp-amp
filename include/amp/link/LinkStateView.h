@@ -33,6 +33,8 @@ struct LinkStateView {
     std::string multiaddr;
     /** ConnectedLinkFor's link when Connected (v7.7.1); invalid otherwise. */
     LinkHandle connected_link;
+    /** PeerLinkSnapshot::has_own_endpoint (v10.3). */
+    bool has_own_endpoint = false;
     bool operator==(const KeyState&) const = default;
   };
   /** One peer's IsConnectedToPeerId and IsReachable, and its connected link by GetSnapshotByPeerId per transport. */
@@ -55,6 +57,8 @@ struct LinkStateView {
     std::unordered_map<DialKey, KeyState> keys;
     /** PreferredMultiaddr for every key it answers for (a dial key, or a peer id in the dial book). */
     std::unordered_map<std::string, std::string> preferred_multiaddrs;
+    /** HeldMultiaddr for every key it answers for (v10.3). */
+    std::unordered_map<std::string, std::string> held_multiaddrs;
     /** The booked keys whose record names each peer id: a link to that peer can speak for them. */
     std::unordered_map<std::string, std::vector<DialKey>> keys_by_peer_id;
     bool operator==(const BookPart&) const = default;
@@ -97,6 +101,7 @@ struct LinkStateView {
     snap.phase = state.phase;
     snap.detail = state.detail;
     snap.has_endpoint = state.has_endpoint;
+    snap.has_own_endpoint = state.has_own_endpoint;
     snap.carrier_backed = state.carrier_backed;
     snap.multiaddr = state.multiaddr;
     if (state.phase == PeerLinkPhase::Backoff) {
@@ -132,6 +137,14 @@ struct LinkStateView {
   std::optional<std::string> PreferredMultiaddr(const std::string& peer) const {
     const auto it = book->preferred_multiaddrs.find(peer);
     if (it == book->preferred_multiaddrs.end()) {
+      return std::nullopt;
+    }
+    return it->second;
+  }
+  /** AmpRuntime::HeldMultiaddr as published (v10.3). */
+  std::optional<std::string> HeldMultiaddr(const std::string& peer) const {
+    const auto it = book->held_multiaddrs.find(peer);
+    if (it == book->held_multiaddrs.end()) {
       return std::nullopt;
     }
     return it->second;

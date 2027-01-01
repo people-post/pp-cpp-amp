@@ -88,6 +88,16 @@ public:
    * (UnregisterEndpoint). Else the backoff and the key's last use stay. True: dropped.
    */
   bool RemoveEndpoint(const DialKey& peer_key, const std::string& multiaddr);
+  /**
+   * Keep `multiaddr`, in whichever form, as `peer_key`'s own while it is marked as appended: the mark goes
+   * (RemoveEndpoint takes it back no more) and the list, the dial index and the backoff stay. True: kept.
+   */
+  bool KeepEndpoint(const DialKey& peer_key, const std::string& multiaddr);
+  /**
+   * The address `rec` holds as its own, not there by AppendEndpoint alone (EndpointRecord::appended): the active one
+   * when it is such, else the first such in the list. None: every address is an appended one.
+   */
+  static std::optional<std::string> HeldAddress(const EndpointRecord& rec);
   /** `multiaddr` is one of `peer_key`'s proved addresses. */
   bool IsProved(const DialKey& peer_key, const std::string& multiaddr) const;
   /**
@@ -145,7 +155,8 @@ public:
   }
   /**
    * Rises with each change a published view shows (LinkStateView): a key booked or gone, a record's active address or
-   * peer id, a backoff of the host's own dials armed or ended. Not a resolution or a yielding backoff.
+   * peer id, an appended address's mark gone, a backoff of the host's own dials armed or ended. Not a resolution or a
+   * yielding backoff.
    */
   uint64_t Generation() const { return generation_; }
   /**
@@ -190,8 +201,10 @@ public:
 
 private:
   EndpointRecord* FindMutable(const DialKey& peer_key);
-  /** Add `multiaddr` to `rec.proved` (newest last; the oldest goes past kMaxCandidatesPerKey). */
-  static void MarkProved(EndpointRecord& rec, const std::string& multiaddr);
+  /** Add `multiaddr` to `rec.proved` (newest last; the oldest goes past kMaxCandidatesPerKey); its mark goes. */
+  void MarkProved(EndpointRecord& rec, const std::string& multiaddr);
+  /** `multiaddr`'s mark in `rec.appended` goes, in whichever form, the generation rising. True: it was marked. */
+  bool DropMark(EndpointRecord& rec, const std::string& multiaddr);
   bool ApplyParsed(EndpointRecord& rec, const std::string& multiaddr, const DialKey& peer_key);
   void SyncActiveFromIndex(EndpointRecord& rec);
   /**

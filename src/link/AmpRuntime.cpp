@@ -422,6 +422,10 @@ bool AmpRuntime::RemoveEndpoint(const DialKey& peer_key, const std::string& mult
   return core_->RemoveEndpoint(peer_key, multiaddr);
 }
 
+bool AmpRuntime::KeepEndpoint(const DialKey& peer_key, const std::string& multiaddr) {
+  return core_->KeepEndpoint(peer_key, multiaddr);
+}
+
 Roe<void> AmpRuntime::SetAttachedNetworks(const std::vector<std::string>& cidrs) {
   return core_->SetAttachedNetworks(cidrs);
 }
@@ -432,6 +436,10 @@ void AmpRuntime::UnregisterEndpoint(const DialKey& peer_key) {
 
 std::optional<std::string> AmpRuntime::PreferredMultiaddr(const std::string& peer_id) const {
   return core_->PreferredMultiaddr(peer_id);
+}
+
+std::optional<std::string> AmpRuntime::HeldMultiaddr(const std::string& peer_id) const {
+  return core_->HeldMultiaddr(peer_id);
 }
 
 void AmpRuntime::SetProtocolHandler(const std::string& protocol_id, ProtocolHandler handler) {

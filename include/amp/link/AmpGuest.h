@@ -91,7 +91,8 @@ public:
   /**
    * To read, any thread: the node's links, whether a key's link is up, its socket's traffic, what budgets refused.
    * CountLinks and the counts never take the io lock; the link-state reads (IsConnected, SnapshotByDialKey and v7.8's
-   * IsReachable, PreferredMultiaddr, GetLinkSnapshot, SnapshotByPeerId, LinksOfPeer, SnapshotOf) off the lane answer as
+   * IsReachable, PreferredMultiaddr, GetLinkSnapshot, SnapshotByPeerId, LinksOfPeer, SnapshotOf; v10.3's HeldMultiaddr)
+   * off the lane answer as
    * the lane last published while the host publishes link state (AmpRuntime::PublishLinkState), else from the table
    * between the lane's turns — they wait for a turn only when nothing is published (AmpRuntime::SnapshotByDialKey,
    * v7.7.1).
@@ -101,8 +102,13 @@ public:
   LinkSnapshotEx SnapshotByDialKey(const DialKey& key) const;
   /** Whether a link to `peer_id` (ADP or carrier-backed) is Connected (AmpRuntime::IsReachable, v7.8). */
   bool IsReachable(const std::string& peer_id) const;
-  /** The address the dial book holds first for `peer_id` (AmpRuntime::PreferredMultiaddr, v7.8). */
+  /**
+   * The address a dial of `peer_id` tries now, which may be one another peer stated (AmpRuntime::PreferredMultiaddr,
+   * v7.8): HeldMultiaddr for an address the key holds as its own.
+   */
   std::optional<std::string> PreferredMultiaddr(const std::string& peer_id) const;
+  /** The address the dial book holds for `peer_id` as its own (AmpRuntime::HeldMultiaddr, v10.3). */
+  std::optional<std::string> HeldMultiaddr(const std::string& peer_id) const;
   /** A key's link phase, backoff and address (AmpRuntime::GetLinkSnapshot, v7.8). */
   PeerLinkSnapshot GetLinkSnapshot(const DialKey& peer_key) const;
   /** The link to `peer_id`, of `prefer` when it has both (AmpRuntime::SnapshotByPeerId, v7.8). */

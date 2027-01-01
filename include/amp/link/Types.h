@@ -120,6 +120,13 @@ struct PeerLinkSnapshot {
   /** True when the connected PeerLink is nested over a circuit/media carrier ([A024]). */
   bool carrier_backed = false;
   std::string multiaddr;
+  /**
+   * The key's own dial-book record holds an address that is not there by AppendEndpoint alone (v10.3): an append
+   * changes nothing this answers. With no appended address, as has_endpoint. Unlike HeldMultiaddr, only the key's own
+   * record counts. False by default, the safe side: a reader that finds none finds or registers an address again, and
+   * never skips doing so.
+   */
+  bool has_own_endpoint = false;
 };
 
 /**
