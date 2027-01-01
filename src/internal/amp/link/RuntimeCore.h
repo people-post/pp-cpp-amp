@@ -219,6 +219,8 @@ public:
                              AddressProof proof = AddressProof::Proved);
   Roe<void> RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs,
                               AddressProof proof = AddressProof::Proved);
+  Roe<bool> AppendEndpoint(const DialKey& peer_key, const std::string& multiaddr);
+  bool RemoveEndpoint(const DialKey& peer_key, const std::string& multiaddr);
   void UnregisterEndpoint(const DialKey& peer_key);
   std::optional<std::string> PreferredMultiaddr(const std::string& peer_id) const;
 

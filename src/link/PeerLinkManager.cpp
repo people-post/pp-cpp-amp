@@ -277,6 +277,34 @@ Roe<void> PeerLinkManager::RegisterEndpoints(const std::string& peer_key, const 
   return book_.RegisterEndpoints(peer_key, multiaddrs, proof);
 }
 
+Roe<bool> PeerLinkManager::AppendEndpoint(const std::string& peer_key, const std::string& multiaddr) {
+  std::lock_guard lock(strand_mu_);
+  if (!peer_key.empty() && !book_.Contains(peer_key) && book_.Size() >= book_.KeyCap()) {
+    dial_keys_refused_.fetch_add(1, std::memory_order_relaxed);
+    return Error("amp link: dial book full"); // another peer's word takes no key's place
+  }
+  auto added = book_.AppendEndpoint(peer_key, multiaddr);
+  if (added && *added) {
+    link_state_changed_ = true;
+  }
+  return added;
+}
+
+bool PeerLinkManager::RemoveEndpoint(const std::string& peer_key, const std::string& multiaddr) {
+  std::lock_guard lock(strand_mu_);
+  if (!book_.RemoveEndpoint(peer_key, multiaddr)) {
+    return false;
+  }
+  link_state_changed_ = true;
+  if (!book_.Contains(peer_key)) { // its only address: as UnregisterEndpoint
+    EraseLastErrorLocked(peer_key);
+    if (resolving_.contains(peer_key)) {
+      EndDialNotRegisteredLocked(peer_key);
+    }
+  }
+  return true;
+}
+
 void PeerLinkManager::UnregisterEndpoint(const std::string& peer_key) {
   std::lock_guard lock(strand_mu_);
   ForgetKeyLocked(peer_key);

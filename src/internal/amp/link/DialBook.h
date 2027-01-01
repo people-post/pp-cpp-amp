@@ -41,6 +41,12 @@ public:
      * when the candidates are replaced (it is a fact about the address); the oldest goes past kMaxCandidatesPerKey.
      */
     std::vector<std::string> proved;
+    /**
+     * The candidates AppendEndpoint added that nobody has registered or proved since (the peer's own addresses count
+     * only where IngestRemoteAddrs takes them): RemoveEndpoint takes back only these. An entry whose address the list
+     * no longer holds is dropped at the next append.
+     */
+    std::vector<std::string> appended;
     /** When the key was last registered or connected by a dial of this host's (the book's own count): the oldest
      * key a full book lets go is the one with the lowest. */
     uint64_t used = 0;
@@ -67,6 +73,21 @@ public:
    */
   Roe<void> RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs,
                               AddressProof proof = AddressProof::Proved);
+  /**
+   * `multiaddr` behind `peer_key`'s candidates, unproven, marked as appended (EndpointRecord::appended). A key the book
+   * has not is taken only as the PeerId the address names, with this as its only address. The active address, the
+   * dial index, a dial in flight, the backoff and the key's last use stay as they are. True: added; false: the key
+   * holds it already, in whichever form. Refused: an empty key; an address that does not parse or names another peer
+   * id than the key's; a new key other than the address's PeerId; the key's candidates full (kMaxCandidatesPerKey). A
+   * full book is the caller's to check (PeerLinkManager::AppendEndpoint).
+   */
+  Roe<bool> AppendEndpoint(const DialKey& peer_key, const std::string& multiaddr);
+  /**
+   * Drop `multiaddr`, in whichever form, wherever it stands, while it is still marked as appended and unproven. When it
+   * was the active address the first is again; when it was the only one the key goes with its backoff
+   * (UnregisterEndpoint). Else the backoff and the key's last use stay. True: dropped.
+   */
+  bool RemoveEndpoint(const DialKey& peer_key, const std::string& multiaddr);
   /** `multiaddr` is one of `peer_key`'s proved addresses. */
   bool IsProved(const DialKey& peer_key, const std::string& multiaddr) const;
   /**

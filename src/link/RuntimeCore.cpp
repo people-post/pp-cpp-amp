@@ -1276,6 +1276,14 @@ Roe<void> RuntimeCore::RegisterEndpoint(const DialKey& peer_key, const std::stri
   return links_.RegisterEndpoint(peer_key, multiaddr, proof);
 }
 
+Roe<bool> RuntimeCore::AppendEndpoint(const DialKey& peer_key, const std::string& multiaddr) {
+  return links_.AppendEndpoint(peer_key, multiaddr);
+}
+
+bool RuntimeCore::RemoveEndpoint(const DialKey& peer_key, const std::string& multiaddr) {
+  return links_.RemoveEndpoint(peer_key, multiaddr);
+}
+
 void RuntimeCore::UnregisterEndpoint(const DialKey& peer_key) {
   links_.UnregisterEndpoint(peer_key);
 }
