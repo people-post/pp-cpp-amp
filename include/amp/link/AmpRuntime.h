@@ -559,14 +559,21 @@ public:
   bool IsConnectedToPeerId(const std::string& peer_id) const;
   bool IsReachable(const std::string& peer_id) const;
   /**
-   * Where to dial `peer_key`: in front of its candidates. `proof` says what the address stands on (AddressProof): the
-   * default, `Proved`, is the host's own word; `Unproven` never takes back a proof the address has. A new key in a full
-   * book takes the place of one used least recently, or is refused "amp link: dial book full"
-   * (PeerLinkConfig::dial_book_room).
+   * Where to dial `peer_key`: in front of its candidates, the key's own (a hold AppendEndpoint set on it stays).
+   * `proof` says what the address stands on (AddressProof): the default, `Proved`, is the host's own word; `Unproven`
+   * never takes back a proof the address has. A new key in a full book takes the place of one used least recently, or
+   * is refused "amp link: dial book full" (PeerLinkConfig::dial_book_room). Past 16 candidates (v10.4) the last one
+   * held only by an append goes first, then the last of the key's own; a hold goes with its address.
    */
   Roe<void> RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr,
                              AddressProof proof = AddressProof::Proved);
-  /** Replace `peer_key`'s candidates, best first; `proof` as RegisterEndpoint (proofs addresses had are kept). */
+  /**
+   * Replace `peer_key`'s own candidates, best first; `proof` as RegisterEndpoint (proofs addresses had are kept). One
+   * the list names is the key's own, and a hold AppendEndpoint set on it stays (v10.4). A held address the list does
+   * not name stays behind the list, held only, in its order, while the key has room, as RegisterEndpoint: one that
+   * finds none goes with its hold, and RemoveEndpoint finds nothing of it. A list naming another PeerId than the key
+   * holds keeps none.
+   */
   Roe<void> RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs,
                               AddressProof proof = AddressProof::Proved);
   /**
@@ -583,30 +590,38 @@ public:
    * Where else to dial `peer_key`, on another peer's word (v10.2): `multiaddr` behind its candidates, unproven
    * (AddressProof::Unproven), dialled after every address the key holds. A key the book has not is taken only as the
    * PeerId the address names, with this as its only address. The address dialled first, a dial in flight and the
-   * backoff stay as they are. True: added; false: the key holds it already. Refused: an empty key; an address that
-   * does not parse, or names another PeerId than the key's; a new key other than the PeerId the address names; the
-   * key's candidates full (16); a new key in a full book, which takes no other key's place (unlike RegisterEndpoint).
+   * backoff stay as they are. The append holds the address until RemoveEndpoint or KeepEndpoint (v10.4): one the
+   * key holds as its own is held where it stands, still the key's own. True: the hold is set; false: an append holds
+   * it already. Refused: an empty key; an address that does not parse, or names another PeerId than the key's; a new
+   * key other than the PeerId the address names; a new address when the key's candidates are full (16); a new key in
+   * a full book, which takes no other key's place (unlike RegisterEndpoint).
    * As RegisterEndpoint, it does not judge whether the address is dialable from here (a loopback or link-local one is
    * taken): a caller booking another peer's word refuses those itself.
    */
   Roe<bool> AppendEndpoint(const DialKey& peer_key, const std::string& multiaddr);
   /**
-   * Take back an address AppendEndpoint added (v10.2), wherever it stands in the key's candidates, while nobody has
-   * registered it since (RegisterEndpoint, RegisterEndpoints, or the peer's own addresses where this host takes them:
-   * not a loopback, link-local or unspecified one) and no dial of this host's has proved it. Dialled next when it
-   * went, the key's first is dialled next again. The key's only address: the key goes with its backoff and last error
-   * (as UnregisterEndpoint; a link it has stays); else the backoff stays. True: taken back; false: nothing to take
-   * back.
+   * End the hold AppendEndpoint set on `multiaddr` (v10.2; v10.4 the hold). An address held only by it leaves,
+   * wherever it stands in the key's candidates: dialled next when it went, the key's first is dialled next again; the
+   * key's only address, the key goes with its backoff and last error (as UnregisterEndpoint; a link it has stays);
+   * else the backoff stays. One that is the key's own (registered, proved by a dial of this host's, taken among the
+   * peer's own addresses where this host takes them, or kept) stays where it stands. True: a hold was dropped; false:
+   * none held it.
    */
   bool RemoveEndpoint(const DialKey& peer_key, const std::string& multiaddr);
   /**
-   * Keep an address AppendEndpoint added (v10.3) as the key's own, in whichever form it is named: RemoveEndpoint takes
-   * it back no more, and HeldMultiaddr answers it as any other. Where it stands in the key's candidates, the address
-   * dialled next and the backoff stay. For a host that finds the peer's own link at an address it appended. True:
-   * kept; false: nothing appended there to keep (registered or proved since, taken back, or never appended).
+   * Keep an address AppendEndpoint holds (v10.3) as the key's own, in whichever form it is named, and drop the hold:
+   * RemoveEndpoint finds it no more, and HeldMultiaddr answers it as any other. Where it stands in the key's
+   * candidates, the address dialled next and the backoff stay. For a host that finds the peer's own link at an
+   * address it appended. True: a hold was there (held only, or the key's own and held, v10.4); false: none (taken
+   * back, kept already, or never appended).
    */
   bool KeepEndpoint(const DialKey& peer_key, const std::string& multiaddr);
-  /** Forget the key's addresses, backoff and last error (a link it has stays). */
+  /**
+   * Forget the key's own addresses, its proofs and last error (a link it has stays). An address AppendEndpoint holds
+   * stays (v10.4), the key's own or not, held only from then on, in its order, the first dialled next (a dial waiting
+   * on a name's address goes on to it at once), with the key's backoff as it is: only RemoveEndpoint, a full book
+   * letting the key go, or the stop takes it. With none held, the key goes with its backoff.
+   */
   void UnregisterEndpoint(const DialKey& peer_key);
   /**
    * The address a dial of `peer_id` tries now, which may be one another peer stated (AppendEndpoint): HeldMultiaddr

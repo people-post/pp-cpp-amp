@@ -290,6 +290,35 @@ an appended address as the key's own, where it stands (the host finds the peer's
 takes it back no more. Each appended address's mark that goes raises the book's generation, so a published view
 shows it. Additive.
 
+**v10.4: a booked address leaves only by its own end.** `AppendEndpoint` sets a hold on an address; the address is
+booked while one holds it. A booked address leaves the key's candidates only by its `RemoveEndpoint`, by a full book
+letting the key go, or by the stop; what is registered or forgotten for the key meanwhile goes ahead of it or around
+it. The calls' answers:
+
+- **`AppendEndpoint(key, addr)`**: true when it sets the hold, on an address new to the key (behind its candidates)
+  or on one the key holds as its own (where it stands, still the key's own); false when an append holds it already.
+  A new address is refused when the key has 16 candidates; a hold on one it has takes no room.
+- **`RemoveEndpoint(key, addr)`**: drops the hold. An address held only by the append leaves; one that is the key's
+  own (registered, proved, taken among the peer's own or kept) stays where it stands. True: a hold was dropped;
+  false: none held it.
+- **`KeepEndpoint(key, addr)`**: makes a held address the key's own and drops its hold. True: a hold was there
+  (held only, or the key's own and held); false: none.
+- **`UnregisterEndpoint(key)`**: forgets the key's own addresses, its proved ones and its last error. A booked
+  address stays, the key's own or not, held only from then on, in its order, the first dialled next; a dial waiting
+  on a name's address goes on at once to it. The key's backoff stays as it is. With none booked, the key goes with
+  its backoff.
+- **`RegisterEndpoint` / `RegisterEndpoints`**: the addresses named are the key's own, and a hold on one stays. A
+  booked address `RegisterEndpoints` does not name stays behind the list, held only, in its order. A list naming
+  another PeerId than the key holds keeps none of its booked addresses: they leave with their holds.
+- **Room, for both registrations and a proof:** a key holds 16 candidates. Past that the last held-only address
+  goes first, then the last of the key's own; a hold goes with its address, and `RemoveEndpoint` finds nothing of
+  it.
+
+A registration that changes the address dialled first clears the key's backoff, booked addresses or not, so a booked
+address may be dialled at once after a registration forgotten again. `HeldMultiaddr` and `has_own_endpoint` answer
+over the key's own addresses through each. Changed answers of `AppendEndpoint`, `RemoveEndpoint` and `KeepEndpoint`,
+and changed contracts of `UnregisterEndpoint` and both registrations; no new name.
+
 The order: these docs (#69); the verbs above (#70); the driver (`AmpDriver`, #71, with the host's pump thread as the
 internal `DriverThread` and its tests); the port (`ProtocolPort`); then v7.2.0. Each is additive.
 
