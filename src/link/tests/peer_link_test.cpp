@@ -559,6 +559,36 @@ TEST(PeerLinkTest, AnUnregisterWhileTheNameResolvesDialsTheHeldAddress) {
   EXPECT_EQ(fixture->mgr_a->PreferredMultiaddr("bob"), std::optional<std::string>(booked));
 }
 
+// An unregister while a name resolves and no dial waits on it begins no dial: the key stays at its held address, and
+// the name's answer later dials nothing. (A key's waiting dial ends at an unregister that finds nothing held, and its
+// name goes on resolving; an append then keeps the key.)
+TEST(PeerLinkTest, AnUnregisterWhileTheNameResolvesWithNoDialWaitingBeginsNone) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("QmBob", "/dns4/bob.test/udp/2000/adp/2/p2p/QmBob")));
+  std::optional<LinkRoe> ended;
+  fixture->mgr_a->EnsureAssociation("QmBob", [&](LinkRoe r) { ended = std::move(r); });
+  ASSERT_EQ(resolver.requests.size(), 1u);
+  fixture->mgr_a->UnregisterEndpoint("QmBob"); // nothing held: the dial ends, the name goes on resolving
+  fixture->PumpUntil([&] { return ended.has_value(); }, 50);
+  ASSERT_TRUE(ended.has_value());
+
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("QmBob", "/dns4/bob.test/udp/2000/adp/2/p2p/QmBob")));
+  const auto formatted = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
+  ASSERT_TRUE(static_cast<bool>(formatted));
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->AppendEndpoint("QmBob", *formatted)));
+  fixture->mgr_a->UnregisterEndpoint("QmBob"); // the key stays, held, its name still resolving
+  fixture->PumpUntil([] { return false; }, 50);
+  EXPECT_FALSE(fixture->mgr_a->IsConnected("QmBob")) << "no dial waits: none begins";
+  resolver.answer(fixture->addr_b);
+  fixture->PumpUntil([] { return false; }, 20);
+  EXPECT_FALSE(fixture->mgr_a->IsConnected("QmBob")) << "the name's answer dials nothing";
+  EXPECT_EQ(fixture->mgr_a->PreferredMultiaddr("QmBob"), std::optional<std::string>(*formatted));
+}
+
 // A dial to the key after that, with no new registration, is answered when the name's address comes: no record, so
 // "not registered".
 TEST(PeerLinkTest, ADialToAnUnregisteredKeyStillResolvingIsAnsweredNotRegistered) {
@@ -5399,6 +5429,40 @@ TEST(DialBookTest, AnAddressHeldByAnAppendAgainstEachWriterAndRemover) {
       EXPECT_FALSE(book.IsProvedAddress(peer, x)) << "the proof goes with the key's own";
     }
   }
+}
+
+// A hold on an address the key has takes no room: with 16 candidates, an append on one of them sets the hold there,
+// and the address stays the key's own.
+TEST(DialBookTest, AHoldOnAnAddressTheKeyHasTakesNoRoom) {
+  DialBook book({});
+  const std::string peer = "QmCand";
+  const auto at = [&](const int i) { return "/ip4/10.0.4." + std::to_string(i) + "/udp/1/adp/2/p2p/" + peer; };
+  for (int i = 0; i < static_cast<int>(DialBook::kMaxCandidatesPerKey); ++i) {
+    ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint(peer, at(i), AddressProof::Unproven))) << i;
+  }
+  ASSERT_EQ(book.Find(peer)->candidates.size(), DialBook::kMaxCandidatesPerKey);
+  const auto held = book.AppendEndpoint(peer, at(3));
+  ASSERT_TRUE(static_cast<bool>(held)) << held.error().message;
+  EXPECT_TRUE(*held);
+  EXPECT_EQ(book.Find(peer)->holds, std::vector<std::string>{at(3)});
+  EXPECT_TRUE(book.Find(peer)->appended.empty()) << "still the key's own";
+  EXPECT_FALSE(static_cast<bool>(book.AppendEndpoint(peer, at(100)))) << "a new address finds no room";
+}
+
+// The forget drops the key's own name's resolution, as the whole key's forget does: the name registered again is
+// resolved again, though the key stayed for a held address.
+TEST(DialBookTest, AForgetDropsTheNamesResolution) {
+  DialBook book({});
+  const std::string peer = "QmBob";
+  const std::string name = "/dns4/bob.test/udp/2000/adp/2/p2p/" + peer;
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint(peer, name, AddressProof::Unproven)));
+  ASSERT_TRUE(book.NeedsResolution(peer));
+  book.SetResolution(name, adp::IpEndpoint::V4(10, 0, 5, 1, 2000));
+  ASSERT_FALSE(book.NeedsResolution(peer));
+  ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint(peer, "/ip4/10.0.5.2/udp/2000/adp/2/p2p/" + peer)));
+  ASSERT_TRUE(book.ForgetOwn(peer));
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint(peer, name, AddressProof::Unproven)));
+  EXPECT_TRUE(book.NeedsResolution(peer)) << "resolved again";
 }
 
 // A registration or a proof past the key's 16 candidates cuts the last held-only address first, then the last of the
