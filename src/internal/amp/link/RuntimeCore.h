@@ -361,6 +361,10 @@ private:
    */
   std::atomic<bool> closing_{false};
   bool Closing() const { return closing_.load(std::memory_order_acquire); }
+  /** Set while Stop drops the lane's queues: posts, timers and ticks are refused then, as when closing. */
+  std::atomic<bool> stopping_{false};
+  /** A post, a timer or a tick is refused: closing, or Stop dropping the queues. */
+  bool Refusing() const { return Closing() || stopping_.load(std::memory_order_acquire); }
   adp::Endpoint& endpoint_;
   mutable IoLaneMutex io_mu_;
   PeerLinkManager links_;

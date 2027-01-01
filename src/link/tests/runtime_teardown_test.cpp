@@ -65,5 +65,127 @@ TEST(RuntimeTeardownTest, ATaskDestroyedWithItsRuntimeMayPostToIt) {
   EXPECT_EQ(*destroyed, 6) << "each held task went with its runtime, and what it posted then was dropped";
 }
 
+/** Counts its own destruction. */
+struct Counted {
+  explicit Counted(std::shared_ptr<int> count) : gone(std::move(count)) {}
+  Counted(const Counted&) = delete;
+  Counted& operator=(const Counted&) = delete;
+  ~Counted() { ++*gone; }
+  std::shared_ptr<int> gone;
+};
+
+/**
+ * When destroyed, posts five tasks to `rt` (queue, first, deferred, a timer after a delay and one at a time) and adds
+ * two ticks (plain, due), each holding a Counted and counting a run; counts a tick taken (a nonzero id).
+ */
+struct PostsCountedWhenDestroyed {
+  PostsCountedWhenDestroyed(AmpRuntime& runtime, std::shared_ptr<int> count_gone, std::shared_ptr<int> count_ran,
+                            std::shared_ptr<int> count_ticks)
+      : rt(&runtime), gone(std::move(count_gone)), ran(std::move(count_ran)), ticks(std::move(count_ticks)) {}
+  PostsCountedWhenDestroyed(const PostsCountedWhenDestroyed&) = delete;
+  PostsCountedWhenDestroyed& operator=(const PostsCountedWhenDestroyed&) = delete;
+  AmpRuntime* rt;
+  std::shared_ptr<int> gone;
+  std::shared_ptr<int> ran;
+  std::shared_ptr<int> ticks;
+  ~PostsCountedWhenDestroyed() {
+    const auto task = [this] { return [held = std::make_shared<Counted>(gone), count = ran] { ++*count; }; };
+    rt->PostToIo(task());
+    rt->PostToIo(task(), pp::amp::TrafficTier::Immediate);
+    rt->PostDeferred(task());
+    rt->PostAfter(milliseconds{1}, task());
+    rt->PostAt(rt->NowMs() + 1, task());
+    *ticks += rt->AddIoTick(task()) != 0 ? 1 : 0;
+    *ticks += rt->AddIoDueTick([held = std::make_shared<Counted>(gone), count = ran] {
+      ++*count;
+      return AmpRuntime::kIoTickIdle;
+    }) != 0
+                  ? 1
+                  : 0;
+  }
+};
+
+// A stop drops what is queued on the lane, and refuses what a dropped task posts as it goes (a callback holding a job
+// whose end is posted): none of it is lost undestroyed, none of it runs after a restart, and later posts run.
+TEST(RuntimeTeardownTest, AStopDropsWhatItsDroppedTasksPostAsTheyGo) {
+  ASSERT_GE(sodium_init(), 0);
+  auto created = AmpTestHarness::Create();
+  ASSERT_TRUE(created.isOk());
+  auto h = std::move(created.value());
+  AmpRuntime& rt = *h->runtime_a;
+  const auto gone = std::make_shared<int>(0);
+  const auto ran = std::make_shared<int>(0);
+  const auto ticks = std::make_shared<int>(0);
+  const auto holding = [&]() -> AmpRuntime::IoTask {
+    auto held = std::make_shared<PostsCountedWhenDestroyed>(rt, gone, ran, ticks);
+    return [held] {};
+  };
+
+  rt.WithIoLock([&] {
+    rt.PostToIo(holding());
+    rt.PostToIo(holding(), pp::amp::TrafficTier::Immediate);
+    rt.PostDeferred(holding());
+    rt.PostAfter(hours{1}, holding());
+    rt.AddIoTick(holding());
+  });
+  rt.PostToIo(holding()); // off the lane
+  rt.Stop();
+  EXPECT_EQ(*gone, 6 * 7) << "each task a dropped one posted or added as it went was dropped too";
+  EXPECT_EQ(*ticks, 0) << "a tick added while stopping is refused";
+
+  rt.Start();
+  bool posted_after = false;
+  rt.PostToIo([&posted_after] { posted_after = true; });
+  h->clock->Advance(10);
+  (void)rt.Drive();
+  EXPECT_EQ(*ran, 0);
+  EXPECT_TRUE(posted_after) << "after the stop, posts are taken again";
+}
+
+/** When destroyed, cancels a timer and removes a tick of `rt`, named after it was made. */
+struct CancelsWhenDestroyed {
+  explicit CancelsWhenDestroyed(AmpRuntime& runtime) : rt(&runtime) {}
+  CancelsWhenDestroyed(const CancelsWhenDestroyed&) = delete;
+  CancelsWhenDestroyed& operator=(const CancelsWhenDestroyed&) = delete;
+  AmpRuntime* rt;
+  AmpRuntime::TimerId timer = 0;
+  AmpRuntime::IoTickId tick = 0;
+  ~CancelsWhenDestroyed() {
+    rt->CancelTimer(timer);
+    rt->RemoveIoTick(tick);
+  }
+};
+
+// A task a stop drops may cancel a timer or remove a tick as it goes, one the stop is dropping too: each goes once.
+TEST(RuntimeTeardownTest, ADroppedTaskMayCancelATimerOrRemoveATickTheStopDrops) {
+  ASSERT_GE(sodium_init(), 0);
+  auto created = AmpTestHarness::Create();
+  ASSERT_TRUE(created.isOk());
+  auto h = std::move(created.value());
+  AmpRuntime& rt = *h->runtime_a;
+  const auto gone = std::make_shared<int>(0);
+  const auto ran = std::make_shared<int>(0);
+  const auto counted = [&] { return [held = std::make_shared<Counted>(gone), count = ran] { ++*count; }; };
+
+  rt.WithIoLock([&] {
+    auto in_timer = std::make_shared<CancelsWhenDestroyed>(rt);
+    auto in_tick = std::make_shared<CancelsWhenDestroyed>(rt);
+    rt.PostAfter(hours{1}, [in_timer] {}); // first: dropped before the timer it cancels
+    in_timer->timer = rt.PostAfter(hours{1}, counted());
+    rt.AddIoTick([in_tick] {}); // first: dropped before the tick it removes
+    in_tick->tick = rt.AddIoTick(counted());
+    ASSERT_NE(in_timer->timer, 0U);
+    ASSERT_NE(in_tick->tick, 0U);
+  });
+  rt.Stop();
+  EXPECT_EQ(*gone, 2) << "the cancelled timer and the removed tick, each once";
+
+  rt.Start();
+  h->clock->Advance(10);
+  (void)rt.Drive();
+  EXPECT_EQ(*ran, 0);
+  EXPECT_EQ(*gone, 2);
+}
+
 } // namespace
 } // namespace amp_test
