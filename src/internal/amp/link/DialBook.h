@@ -155,7 +155,8 @@ public:
   }
   /**
    * Rises with each change a published view shows (LinkStateView): a key booked or gone, a record's active address or
-   * peer id, a backoff of the host's own dials armed or ended. Not a resolution or a yielding backoff.
+   * peer id, an appended address's mark gone, a backoff of the host's own dials armed or ended. Not a resolution or a
+   * yielding backoff.
    */
   uint64_t Generation() const { return generation_; }
   /**
@@ -200,8 +201,10 @@ public:
 
 private:
   EndpointRecord* FindMutable(const DialKey& peer_key);
-  /** Add `multiaddr` to `rec.proved` (newest last; the oldest goes past kMaxCandidatesPerKey). */
-  static void MarkProved(EndpointRecord& rec, const std::string& multiaddr);
+  /** Add `multiaddr` to `rec.proved` (newest last; the oldest goes past kMaxCandidatesPerKey); its mark goes. */
+  void MarkProved(EndpointRecord& rec, const std::string& multiaddr);
+  /** `multiaddr`'s mark in `rec.appended` goes, in whichever form, the generation rising. True: it was marked. */
+  bool DropMark(EndpointRecord& rec, const std::string& multiaddr);
   bool ApplyParsed(EndpointRecord& rec, const std::string& multiaddr, const DialKey& peer_key);
   void SyncActiveFromIndex(EndpointRecord& rec);
   /**

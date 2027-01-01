@@ -202,7 +202,23 @@ std::optional<std::string> PeerLinkManager::PreferredMultiaddr(const std::string
 }
 
 std::optional<std::string> PeerLinkManager::HeldMultiaddr(const std::string& peer_id) const {
-  return PreferredMultiaddr(peer_id);
+  std::lock_guard lock(strand_mu_);
+  if (peer_id.empty()) {
+    return std::nullopt;
+  }
+  if (const auto it = book_.Endpoints().find(peer_id); it != book_.Endpoints().end()) {
+    if (auto held = DialBook::HeldAddress(it->second)) {
+      return held;
+    }
+  }
+  for (const auto& [_, rec] : book_.Endpoints()) {
+    if (rec.peer_id == peer_id) {
+      if (auto held = DialBook::HeldAddress(rec)) {
+        return held;
+      }
+    }
+  }
+  return std::nullopt;
 }
 
 void PeerLinkManager::InstallAcceptHandler() {
@@ -311,7 +327,11 @@ bool PeerLinkManager::RemoveEndpoint(const std::string& peer_key, const std::str
 
 bool PeerLinkManager::KeepEndpoint(const std::string& peer_key, const std::string& multiaddr) {
   std::lock_guard lock(strand_mu_);
-  return book_.KeepEndpoint(peer_key, multiaddr);
+  if (!book_.KeepEndpoint(peer_key, multiaddr)) {
+    return false;
+  }
+  link_state_changed_ = true;
+  return true;
 }
 
 void PeerLinkManager::UnregisterEndpoint(const std::string& peer_key) {
@@ -943,7 +963,20 @@ std::shared_ptr<const LinkStateView::BookPart> PeerLinkManager::BookPartLocked(
   for (const auto& [key, rec] : book_.Endpoints()) {
     part->preferred_multiaddrs.insert_or_assign(key, rec.multiaddr);
   }
-  part->held_multiaddrs = part->preferred_multiaddrs;
+  // HeldMultiaddr's the same way, over the addresses each record holds as its own: a dial key whose record has none
+  // answers as a peer id.
+  for (const auto& [key, rec] : book_.Endpoints()) {
+    if (!rec.peer_id.empty()) {
+      if (auto held = DialBook::HeldAddress(rec)) {
+        part->held_multiaddrs.try_emplace(rec.peer_id, std::move(*held));
+      }
+    }
+  }
+  for (const auto& [key, rec] : book_.Endpoints()) {
+    if (auto held = DialBook::HeldAddress(rec)) {
+      part->held_multiaddrs.insert_or_assign(key, std::move(*held));
+    }
+  }
   book_part_ = std::move(part);
   book_part_book_generation_ = book_.Generation();
   book_part_error_generation_ = last_error_generation_;
