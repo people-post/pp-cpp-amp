@@ -285,9 +285,9 @@ active address when it is its own, else its first own one; a dial key whose reco
 the first record naming it that has one. An append changes nothing it answers. A host that registers, puts back or
 looks up a peer by an address of its own reads this one. **`PeerLinkSnapshot::has_own_endpoint`** (live and as
 published) says the same of the key's own record alone, with no peer-id answer: a gate that asks whether the key has an
-address of its own reads it, not `has_endpoint`. False by default. **`AmpRuntime::KeepEndpoint(key, multiaddr)`** keeps an
-appended address as the key's own, where it stands (the host finds the peer's own link at it): `RemoveEndpoint` takes
-it back no more. Each appended address's mark that goes raises the book's generation, so a published view shows it.
+address of its own reads it, not `has_endpoint`. False by default. **`AmpRuntime::KeepEndpoint(key, multiaddr)`** keeps
+an appended address as the key's own, where it stands (the host finds the peer's own link at it): `RemoveEndpoint`
+takes it back no more. Each appended address's mark that goes raises the book's generation, so a published view shows it.
 Additive.
 
 The order: these docs (#69); the verbs above (#70); the driver (`AmpDriver`, #71, with the host's pump thread as the
