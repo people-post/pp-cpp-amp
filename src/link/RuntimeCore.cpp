@@ -1503,6 +1503,31 @@ void RuntimeCore::BurstDial(const std::vector<std::string>& multiaddrs, const st
   });
 }
 
+namespace {
+
+/**
+ * Of the addresses a burst was given, the one naming `peer_id` whose endpoint is where the peer's direct link stands
+ * (an IPv4-mapped address read as its IPv4 address); empty when the link stands at none of them.
+ */
+std::string GivenAddressOfLink(const LinkSnapshotEx& link, const std::string& peer_id,
+                               const std::vector<std::string>& given) {
+  // The peer's direct link only: a carrier link stands at no address of the peer's (its remote is unset).
+  if (link.transport != TransportClass::Adp || link.path_kind == LinkPathKind::Carrier ||
+      link.base.phase != PeerLinkPhase::Connected || !link.remote) {
+    return {};
+  }
+  const adp::IpEndpoint remote = adp::Unmapped(*link.remote);
+  for (const std::string& ma : given) {
+    if (auto parsed = ParseAdpMultiaddr(ma);
+        parsed && !parsed->IsHostname() && parsed->peer_id == peer_id && adp::Unmapped(parsed->endpoint) == remote) {
+      return ma;
+    }
+  }
+  return {};
+}
+
+} // namespace
+
 void RuntimeCore::StartBurstDial(const std::vector<std::string>& multiaddrs, const std::chrono::milliseconds window,
                                  BurstDialCb on_done) {
   constexpr size_t kMaxAddrs = 8;
@@ -1596,7 +1621,7 @@ void RuntimeCore::StartBurstDial(const std::vector<std::string>& multiaddrs, con
     if (IsConnectedToPeerId(peer_id)) {
       BurstDialResult ok;
       ok.ok = true;
-      ok.dialed = ma;
+      ok.dialed = GivenAddressOfLink(SnapshotByPeerId(peer_id), peer_id, addrs);
       finish(std::move(ok));
       return;
     }
@@ -1607,7 +1632,7 @@ void RuntimeCore::StartBurstDial(const std::vector<std::string>& multiaddrs, con
       if (IsConnectedToPeerId(peer_id)) {
         BurstDialResult ok;
         ok.ok = true;
-        ok.dialed = ma;
+        ok.dialed = GivenAddressOfLink(SnapshotByPeerId(peer_id), peer_id, addrs);
         finish(std::move(ok));
         return;
       }
@@ -1652,7 +1677,7 @@ void RuntimeCore::StartBurstDial(const std::vector<std::string>& multiaddrs, con
   // The poll reposts itself: the posted task owns it, and it reaches itself only weakly. A strong
   // self-capture was a cycle that leaked every burst's state and callbacks (LeakSanitizer).
   auto poll = std::make_shared<std::function<void()>>();
-  *poll = [this, state, finish, weak_poll = std::weak_ptr<std::function<void()>>(poll)]() {
+  *poll = [this, state, finish, addrs, weak_poll = std::weak_ptr<std::function<void()>>(poll)]() {
     if (state->settled.load(std::memory_order_acquire)) {
       return;
     }
@@ -1660,7 +1685,7 @@ void RuntimeCore::StartBurstDial(const std::vector<std::string>& multiaddrs, con
       if (IsConnectedToPeerId(state->peer_ids[i])) {
         BurstDialResult ok;
         ok.ok = true;
-        ok.dialed = state->multiaddrs[i];
+        ok.dialed = GivenAddressOfLink(SnapshotByPeerId(state->peer_ids[i]), state->peer_ids[i], addrs);
         finish(std::move(ok));
         return;
       }

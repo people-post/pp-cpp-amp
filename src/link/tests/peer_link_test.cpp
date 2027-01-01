@@ -5139,6 +5139,7 @@ TEST(AmpRuntimeDriveTest, BurstDialConnectsPeer) {
   }
   ASSERT_TRUE(done.has_value()) << "BurstDial did not settle";
   EXPECT_TRUE(done->ok) << done->error;
+  EXPECT_EQ(done->dialed, harness->ma_b) << "one address given, and the link came up at it";
   EXPECT_TRUE(harness->runtime_a->IsConnectedToPeerId(harness->peer_id_b));
   // The burst key is forgotten; the link it brought up stays.
   const std::string key = std::string(kBurstDialKeyPrefix) + "0:" + pp::logging::LogId(harness->peer_id_b);
@@ -5148,6 +5149,147 @@ TEST(AmpRuntimeDriveTest, BurstDialConnectsPeer) {
   EXPECT_EQ(snap.path_kind, LinkPathKind::Punched);
   EXPECT_TRUE(snap.remote.has_value());
   EXPECT_GE(snap.last_rx_age_ms, 0);
+}
+
+/** An address naming B where nobody answers (port `port` of 127.0.0.1). */
+std::string NobodyThere(const amp_test::AmpTestHarness& harness, const int port = 1) {
+  return "/ip4/127.0.0.1/udp/" + std::to_string(port) + "/adp/2/p2p/" + harness.peer_id_b;
+}
+
+/** A bursts `addrs` at B (a 2 s window) and pumps until it settles; `meanwhile` runs once after it starts. */
+std::optional<BurstDialResult> BurstAtB(amp_test::AmpTestHarness& harness, const std::vector<std::string>& addrs,
+                                        const std::function<void()>& meanwhile = {}) {
+  std::optional<BurstDialResult> done;
+  harness.runtime_a->BurstDial(addrs, std::chrono::milliseconds(2000), [&](BurstDialResult r) { done = std::move(r); });
+  if (meanwhile) {
+    meanwhile();
+  }
+  for (size_t i = 0; i < 1000 && !done; ++i) {
+    harness.PumpBoth();
+    harness.clock->Advance(5);
+  }
+  return done;
+}
+
+/** A's link to B, dialled at B's own address under key "b", up. */
+void ConnectAToB(amp_test::AmpTestHarness& harness) {
+  ASSERT_TRUE(static_cast<bool>(harness.runtime_a->RegisterEndpoint("b", harness.ma_b)));
+  harness.runtime_a->EnsureAssociation("b", [](LinkRoe) {});
+  harness.PumpUntil([&] { return harness.runtime_a->IsConnectedToPeerId(harness.peer_id_b); });
+  ASSERT_TRUE(harness.runtime_a->IsConnectedToPeerId(harness.peer_id_b));
+}
+
+// A burst at several addresses of one peer reports the address its link came up at, not the first it was given.
+TEST(AmpRuntimeDriveTest, ABurstReportsTheAddressItsLinkCameUpAt) {
+  ASSERT_GE(sodium_init(), 0);
+  auto created = amp_test::AmpTestHarness::Create();
+  ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
+  auto harness = std::move(*created);
+  const std::optional<BurstDialResult> done = BurstAtB(*harness, {NobodyThere(*harness), harness->ma_b});
+  ASSERT_TRUE(done.has_value()) << "BurstDial did not settle";
+  ASSERT_TRUE(done->ok) << done->error;
+  EXPECT_EQ(done->dialed, harness->ma_b);
+}
+
+// A link that comes up from an address the burst was not given (B dials A meanwhile) lands the burst, and names none.
+TEST(AmpRuntimeDriveTest, ABurstLandedByALinkAtNoGivenAddressNamesNone) {
+  ASSERT_GE(sodium_init(), 0);
+  auto created = amp_test::AmpTestHarness::Create();
+  ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
+  auto harness = std::move(*created);
+  harness->ep_a->SetAcceptEnabled(true);
+  const std::optional<BurstDialResult> done = BurstAtB(*harness, {NobodyThere(*harness)}, [&] {
+    ASSERT_TRUE(static_cast<bool>(harness->runtime_b->RegisterEndpoint("a", harness->ma_a)));
+    harness->runtime_b->EnsureAssociation("a", [](LinkRoe) {});
+  });
+  ASSERT_TRUE(done.has_value()) << "BurstDial did not settle";
+  ASSERT_TRUE(done->ok) << done->error;
+  EXPECT_TRUE(harness->runtime_a->IsConnectedToPeerId(harness->peer_id_b));
+  EXPECT_EQ(done->dialed, "") << "the link stands at an address the burst was not given";
+}
+
+// A burst at a peer already linked reports the given address that link stands at, or none when it stands at none.
+TEST(AmpRuntimeDriveTest, ABurstAtAPeerAlreadyLinkedNamesTheGivenAddressTheLinkStandsAt) {
+  ASSERT_GE(sodium_init(), 0);
+  auto created = amp_test::AmpTestHarness::Create();
+  ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
+  auto harness = std::move(*created);
+  ConnectAToB(*harness);
+  std::optional<BurstDialResult> done = BurstAtB(*harness, {NobodyThere(*harness), harness->ma_b});
+  ASSERT_TRUE(done.has_value() && done->ok);
+  EXPECT_EQ(done->dialed, harness->ma_b) << "at a given one";
+  done = BurstAtB(*harness, {NobodyThere(*harness)});
+  ASSERT_TRUE(done.has_value() && done->ok);
+  EXPECT_EQ(done->dialed, "") << "at none of them";
+}
+
+// Of the given addresses at the link's endpoint, the one naming the peer is reported: one naming another PeerId there
+// (given first) is not.
+TEST(AmpRuntimeDriveTest, ABurstNamesOnlyAnAddressNamingItsPeer) {
+  ASSERT_GE(sodium_init(), 0);
+  auto created = amp_test::AmpTestHarness::Create();
+  ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
+  auto harness = std::move(*created);
+  std::string other_named = harness->ma_b;
+  other_named.replace(other_named.find(harness->peer_id_b), harness->peer_id_b.size(), harness->peer_id_a);
+  const std::optional<BurstDialResult> done = BurstAtB(*harness, {other_named, harness->ma_b});
+  ASSERT_TRUE(done.has_value() && done->ok) << (done ? done->error : "not settled");
+  EXPECT_EQ(done->dialed, harness->ma_b);
+}
+
+// An IPv4-mapped IPv6 address is read as its IPv4 address: a link standing at B's IPv4 address is at it.
+TEST(AmpRuntimeDriveTest, ABurstReadsAnIPv4MappedAddressAsItsIPv4Address) {
+  ASSERT_GE(sodium_init(), 0);
+  auto created = amp_test::AmpTestHarness::Create();
+  ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
+  auto harness = std::move(*created);
+  ConnectAToB(*harness);
+  const auto b = ParseAdpMultiaddr(harness->ma_b);
+  ASSERT_TRUE(static_cast<bool>(b) && b->endpoint.family == pp::adp::IpEndpoint::Family::V4);
+  const std::string mapped = "/ip6/::ffff:" + std::to_string(b->endpoint.addr[0]) + "." +
+                             std::to_string(b->endpoint.addr[1]) + "." + std::to_string(b->endpoint.addr[2]) + "." +
+                             std::to_string(b->endpoint.addr[3]) + "/udp/" + std::to_string(b->endpoint.port) +
+                             "/adp/2/p2p/" + harness->peer_id_b;
+  ASSERT_TRUE(static_cast<bool>(ParseAdpMultiaddr(mapped))) << mapped;
+  const std::optional<BurstDialResult> done = BurstAtB(*harness, {mapped});
+  ASSERT_TRUE(done.has_value() && done->ok) << (done ? done->error : "not settled");
+  EXPECT_EQ(done->dialed, mapped);
+}
+
+/** A harness whose runtimes may run `dials` dials at once. */
+std::unique_ptr<amp_test::AmpTestHarness> HarnessDialingAtOnce(const size_t dials) {
+  auto harness = std::make_unique<amp_test::AmpTestHarness>();
+  pp::amp::PeerLinkConfig config = amp_test::AmpTestLinkConfig();
+  config.max_concurrent_dials = dials;
+  const auto built = amp_test::AmpTestHarness::Build(*harness, config);
+  EXPECT_TRUE(static_cast<bool>(built)) << built.error().message;
+  return harness;
+}
+
+// A burst takes eight addresses: the eighth can be the one it reports; a ninth is not dialled. (Room for eight dials
+// at once: past max_concurrent_dials, a burst's later addresses are refused as any dial is.)
+TEST(AmpRuntimeDriveTest, ABurstTakesEightAddressesAndReportsTheLast) {
+  ASSERT_GE(sodium_init(), 0);
+  auto harness = HarnessDialingAtOnce(8);
+  std::vector<std::string> addrs;
+  for (int port = 1; port <= 7; ++port) {
+    addrs.push_back(NobodyThere(*harness, port));
+  }
+  addrs.push_back(harness->ma_b);
+  std::optional<BurstDialResult> done = BurstAtB(*harness, addrs);
+  ASSERT_TRUE(done.has_value() && done->ok) << (done ? done->error : "not settled");
+  EXPECT_EQ(done->dialed, harness->ma_b);
+
+  auto other = HarnessDialingAtOnce(9);
+  addrs.clear();
+  for (int port = 1; port <= 8; ++port) {
+    addrs.push_back(NobodyThere(*other, port));
+  }
+  addrs.push_back(other->ma_b);
+  done = BurstAtB(*other, addrs);
+  ASSERT_TRUE(done.has_value());
+  EXPECT_FALSE(done->ok) << "the ninth, " << other->ma_b << ", was dialled";
+  EXPECT_FALSE(other->runtime_a->IsConnectedToPeerId(other->peer_id_b));
 }
 
 // A burst dial's address is proved for the dial only as it is for the peer: under the peer's own key.

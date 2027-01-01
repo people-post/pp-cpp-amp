@@ -40,6 +40,12 @@ struct RuntimeAccess;
 /** Result of AmpRuntime::BurstDial (parallel ephemeral ADP dials). */
 struct BurstDialResult {
   bool ok = false;
+  /**
+   * When ok: of the addresses dialled (the first eight distinct ADP addresses given), the one the peer's direct link
+   * stands at (its endpoint, an IPv4-mapped address read as its IPv4 address); empty when the link stands at none of
+   * them (it came up from another address) (v10.1).
+   * A given host-name address is never the one named. Else: the last address dialled, empty when none was.
+   */
   std::string dialed;
   std::string error;
   /**
@@ -626,7 +632,8 @@ public:
   /**
    * Parallel ephemeral dials to ADP multiaddrs within an Amp-clock window.
    * Registers under DialKeys `amp:burst:N:…` so inbound PeerId adopt can own the
-   * live link (A026). Win = IsConnectedToPeerId (Connected ADP, not carrier).
+   * live link (A026). Win = IsConnectedToPeerId (Connected ADP, not carrier). Dials the first eight distinct ADP
+   * addresses given; the rest are not dialled.
    * Abort losers + on_done settle via PostDeferred. Prefer calling from PostToIo /
    * SM work already off the mux stack — do not start under ChannelMux delivery.
    * An address is proved for its burst dial (AddressProof) only when it is already proved under the peer's own key,
