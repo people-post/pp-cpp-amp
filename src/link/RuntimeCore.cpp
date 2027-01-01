@@ -175,30 +175,40 @@ void RuntimeCore::Stop() {
   links_.CloseAllLinks();
   started_ = false;
   claimed_driver_.store(std::thread::id{}, std::memory_order_release); // a restart claims afresh
-  io_queue_.clear();
-  first_queue_.clear();
-  deferred_queue_.clear();
-  // Taken out under post_mu_, destroyed after it: a task's destructor may post again, and post_mu_ is not recursive.
-  std::deque<IoTask> dropped_posts;
-  std::deque<IoTask> dropped_deferred;
-  std::deque<OffLaneTimer> dropped_timers;
+  // From here to the end of the drops a post, a timer or a tick is refused, as in the destructor: what a dropped task
+  // posts as it goes is destroyed where it was posted. Taken out, then destroyed: a dropped task may also cancel a
+  // timer or remove a tick, and those act on the emptied members.
+  stopping_.store(true, std::memory_order_release);
   {
-    std::lock_guard posts(post_mu_);
-    dropped_posts.swap(off_lane_posts_);
-    for (IoTask& task : off_lane_first_) {
-      dropped_posts.push_back(std::move(task));
+    std::deque<IoTask> dropped_queue;
+    std::deque<IoTask> dropped_deferred;
+    std::vector<TimerEntry> dropped_timers;
+    std::vector<IoTickEntry> dropped_ticks;
+    std::deque<IoTask> dropped_posts;
+    std::deque<IoTask> dropped_off_lane_deferred;
+    std::deque<OffLaneTimer> dropped_off_lane_timers;
+    dropped_queue.swap(io_queue_);
+    for (IoTask& task : first_queue_) {
+      dropped_queue.push_back(std::move(task));
     }
-    off_lane_first_.clear();
-    dropped_deferred.swap(off_lane_deferred_);
-    dropped_timers.swap(off_lane_timers_);
-    off_lane_count_.store(0, std::memory_order_release);
+    first_queue_.clear();
+    dropped_deferred.swap(deferred_queue_);
+    dropped_timers.swap(timers_);
+    dropped_ticks.swap(io_ticks_);
+    {
+      std::lock_guard posts(post_mu_); // not recursive: what these hold is destroyed after it
+      dropped_posts.swap(off_lane_posts_);
+      for (IoTask& task : off_lane_first_) {
+        dropped_posts.push_back(std::move(task));
+      }
+      off_lane_first_.clear();
+      dropped_off_lane_deferred.swap(off_lane_deferred_);
+      dropped_off_lane_timers.swap(off_lane_timers_);
+      off_lane_count_.store(0, std::memory_order_release);
+    }
   }
-  dropped_posts.clear();
-  dropped_deferred.clear();
-  dropped_timers.clear();
+  stopping_.store(false, std::memory_order_release);
   wake_armed_.store(false, std::memory_order_release);
-  timers_.clear();
-  io_ticks_.clear();
   timers_due_ms_ = kNotDue;
   last_sweep_ms_ = std::numeric_limits<int64_t>::min();
   sweep_due_ms_ = std::numeric_limits<int64_t>::min();
@@ -704,7 +714,7 @@ void RuntimeCore::NoteTurnPartLocked(const char* part, const std::chrono::steady
 }
 
 void RuntimeCore::PostToIo(IoTask task) {
-  if (!task || Closing()) {
+  if (!task || Refusing()) {
     return;
   }
   if (io_mu_.HeldByThisThread()) {
@@ -728,7 +738,7 @@ void RuntimeCore::PostToIo(IoTask task, const TrafficTier tier) {
     PostToIo(std::move(task));
     return;
   }
-  if (!task || Closing()) {
+  if (!task || Refusing()) {
     return;
   }
   if (io_mu_.HeldByThisThread()) {
@@ -746,7 +756,7 @@ void RuntimeCore::PostToIo(IoTask task, const TrafficTier tier) {
 }
 
 void RuntimeCore::PostDeferred(IoTask task) {
-  if (!task || Closing()) {
+  if (!task || Refusing()) {
     return;
   }
   if (io_mu_.HeldByThisThread()) {
@@ -764,7 +774,7 @@ void RuntimeCore::PostDeferred(IoTask task) {
 }
 
 RuntimeCore::TimerId RuntimeCore::PostAfter(std::chrono::milliseconds delay, IoTask task) {
-  if (!task || Closing()) {
+  if (!task || Refusing()) {
     return 0;
   }
   const int64_t delay_ms = delay.count() < 0 ? 0 : delay.count();
@@ -772,7 +782,7 @@ RuntimeCore::TimerId RuntimeCore::PostAfter(std::chrono::milliseconds delay, IoT
 }
 
 RuntimeCore::TimerId RuntimeCore::PostAt(int64_t deadline_ms_abs, IoTask task) {
-  if (!task || Closing()) {
+  if (!task || Refusing()) {
     return 0;
   }
   const TimerId id = NextTimerId();
@@ -824,7 +834,7 @@ void RuntimeCore::CancelTimer(TimerId id) {
 
 RuntimeCore::IoTickId RuntimeCore::AddIoTick(IoTask tick) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
-  if (!tick || Closing()) {
+  if (!tick || Refusing()) {
     return 0;
   }
   std::lock_guard lock(io_mu_);
@@ -841,7 +851,7 @@ RuntimeCore::IoTickId RuntimeCore::AddIoTick(IoTask tick) {
 
 RuntimeCore::IoTickId RuntimeCore::AddIoDueTick(IoDueTick tick) {
   IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
-  if (!tick || Closing()) {
+  if (!tick || Refusing()) {
     return 0;
   }
   std::lock_guard lock(io_mu_);
