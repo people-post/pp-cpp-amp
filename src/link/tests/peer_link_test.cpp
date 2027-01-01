@@ -5381,6 +5381,56 @@ TEST(PeerLinkTest, EnsureAssociationFallsBackToSecondCandidate) {
   EXPECT_TRUE(fixture->mgr_a->IsConnected("bob"));
 }
 
+// A dial that completes at an address appended alone proves it: the key holds it as its own from then on.
+TEST(PeerLinkTest, AnAppendedAddressADialProvesIsHeld) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  auto good = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
+  ASSERT_TRUE(static_cast<bool>(good));
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->AppendEndpoint("QmBob", *good)));
+  ASSERT_EQ(fixture->mgr_a->HeldMultiaddr("QmBob"), std::nullopt);
+  std::optional<bool> associated;
+  fixture->mgr_a->EnsureAssociation("QmBob", [&](LinkRoe result) { associated = result.isOk(); });
+  for (size_t i = 0; i < 2000 && !associated; ++i) {
+    fixture->PumpBoth();
+    fixture->clock->Advance(5);
+  }
+  ASSERT_TRUE(associated.value_or(false));
+  EXPECT_EQ(fixture->mgr_a->HeldMultiaddr("QmBob"), std::optional<std::string>(*good)) << "proved";
+  EXPECT_FALSE(fixture->mgr_a->RemoveEndpoint("QmBob", *good)) << "proved: not taken back";
+}
+
+// A dial at an appended address, and one that fails there: HeldMultiaddr answers the key's own address throughout.
+TEST(PeerLinkTest, ADialAtAnAppendedAddressLeavesTheHeldOne) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  const std::string own = "/ip4/203.0.113.1/udp/59999/adp/2/p2p/QmBob";
+  const std::string booked = "/ip4/203.0.113.2/udp/59999/adp/2/p2p/QmBob";
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {own}, AddressProof::Unproven)));
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->AppendEndpoint("bob", booked)));
+  fixture->mgr_a->Book().Config().dial_attempt_timeout = std::chrono::milliseconds(30);
+  fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(300);
+  std::optional<bool> associated;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = result.isOk(); });
+  bool at_booked = false;
+  for (size_t i = 0; i < 2000 && !associated; ++i) {
+    fixture->PumpBoth();
+    fixture->clock->Advance(5);
+    if (!at_booked && fixture->mgr_a->Book().Find("bob")->multiaddr == booked) {
+      at_booked = true;
+      EXPECT_EQ(fixture->mgr_a->PreferredMultiaddr("bob"), std::optional<std::string>(booked)) << "dialled now";
+      EXPECT_EQ(fixture->mgr_a->HeldMultiaddr("bob"), std::optional<std::string>(own)) << "the key's own";
+    }
+  }
+  EXPECT_TRUE(at_booked) << "the dial went on to the appended address";
+  ASSERT_TRUE(associated.has_value());
+  EXPECT_FALSE(*associated);
+  EXPECT_EQ(fixture->mgr_a->HeldMultiaddr("bob"), std::optional<std::string>(own)) << "failed there";
+  EXPECT_FALSE(fixture->mgr_a->IsConnected("bob"));
+}
+
 // The peer's address is replaced while a dial to its old one is under way: when that dial fails, the same association
 // goes on to the new address instead of failing.
 TEST(PeerLinkTest, EnsureAssociationDialsTheAddressRegisteredDuringItsDial) {
