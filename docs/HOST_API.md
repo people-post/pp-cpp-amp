@@ -287,8 +287,8 @@ looks up a peer by an address of its own reads this one. **`PeerLinkSnapshot::ha
 published) says the same of the key's own record alone, with no peer-id answer: a gate that asks whether the key has an
 address of its own reads it, not `has_endpoint`. False by default. **`AmpRuntime::KeepEndpoint(key, multiaddr)`** keeps
 an appended address as the key's own, where it stands (the host finds the peer's own link at it): `RemoveEndpoint`
-takes it back no more. Each appended address's mark that goes raises the book's generation, so a published view shows it.
-Additive.
+takes it back no more. Each appended address's mark that goes raises the book's generation, so a published view
+shows it. Additive.
 
 The order: these docs (#69); the verbs above (#70); the driver (`AmpDriver`, #71, with the host's pump thread as the
 internal `DriverThread` and its tests); the port (`ProtocolPort`); then v7.2.0. Each is additive.
