@@ -961,8 +961,10 @@ TEST(PeerLinkTest, AnAppendToANewKeyInAFullDialBookIsRefused) {
     BookKey(*fixture, "k" + std::to_string(i), i, AddressProof::Unproven);
   }
   const DialBook& book = fixture->mgr_a->Book();
+  (void)fixture->mgr_a->TakeLinkStateChanged();
   const auto refused = fixture->mgr_a->AppendEndpoint("QmK6", BookedAddress(6));
   ASSERT_FALSE(static_cast<bool>(refused));
+  EXPECT_FALSE(fixture->mgr_a->TakeLinkStateChanged()) << "refused: nothing to publish";
   EXPECT_NE(refused.error().message.find("dial book full"), std::string::npos) << refused.error().message;
   EXPECT_EQ(book.Size(), 6u);
   for (size_t i = 0; i < 6; ++i) {
@@ -974,6 +976,13 @@ TEST(PeerLinkTest, AnAppendToANewKeyInAFullDialBookIsRefused) {
   const auto added = fixture->mgr_a->AppendEndpoint("k0", "/ip4/10.9.9.9/udp/2000/adp/2/p2p/QmK0");
   ASSERT_TRUE(static_cast<bool>(added)) << added.error().message;
   EXPECT_TRUE(*added);
+  EXPECT_TRUE(fixture->mgr_a->TakeLinkStateChanged()) << "an address added: the view is published again";
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->AppendEndpoint("k0", "/ip4/10.9.9.9/udp/2000/adp/2/p2p/QmK0")));
+  EXPECT_FALSE(fixture->mgr_a->TakeLinkStateChanged()) << "held already: nothing changed";
+  EXPECT_TRUE(fixture->mgr_a->RemoveEndpoint("k0", "/ip4/10.9.9.9/udp/2000/adp/2/p2p/QmK0"));
+  EXPECT_TRUE(fixture->mgr_a->TakeLinkStateChanged()) << "taken back";
+  EXPECT_FALSE(fixture->mgr_a->RemoveEndpoint("k0", "/ip4/10.9.9.9/udp/2000/adp/2/p2p/QmK0"));
+  EXPECT_FALSE(fixture->mgr_a->TakeLinkStateChanged()) << "nothing taken back";
 }
 
 // Through AmpRuntime: an address appended behind leaves the one dialled first; taken back, the book is as it was.
@@ -1320,6 +1329,18 @@ TEST(DialBookTest, TheGenerationRisesWithEachChangeAViewShows) {
   EXPECT_TRUE(rose()) << "the winner leads";
   ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("k", ma1)));
   EXPECT_TRUE(rose()) << "a new active address";
+  const std::string ma3 = "/ip4/10.0.0.3/udp/2000/adp/2/p2p/QmBob";
+  ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint("k", ma3)));
+  EXPECT_FALSE(rose()) << "an address appended behind";
+  ASSERT_TRUE(book.RemoveEndpoint("k", ma3));
+  EXPECT_FALSE(rose()) << "an appended address taken back, not dialled next";
+  ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint("k", ma3)));
+  ASSERT_TRUE(book.AdvanceDialCandidate("k", ma1));
+  ASSERT_TRUE(book.AdvanceDialCandidate("k", ma2));
+  ASSERT_EQ(book.Find("k")->multiaddr, ma3);
+  (void)rose();
+  ASSERT_TRUE(book.RemoveEndpoint("k", ma3));
+  EXPECT_TRUE(rose()) << "the address dialled next taken back: the first is again";
   book.UnregisterEndpoint("k");
   EXPECT_TRUE(rose()) << "the key gone";
   book.UnregisterEndpoint("k");
@@ -4743,11 +4764,13 @@ TEST(DialBookTest, ARemoveLeavesAnAddressRegisteredSinceAndAProvedOne) {
   ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("k", c, AddressProof::Unproven))); // in front meanwhile
   EXPECT_FALSE(book.RemoveEndpoint("k", c)) << "registered since";
   ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint("k", d)));
-  book.PromoteDialWinner("k", d); // a dial of this host's completed there: proved
+  const std::string mapped_d = "/ip6/::ffff:10.0.0.4/udp/4/adp/2/p2p/" + peer;
+  book.PromoteDialWinner("k", mapped_d); // a dial of this host's completed there, in its mapped form: proved
   ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("k", c, AddressProof::Unproven)));
-  ASSERT_TRUE(book.IsProved("k", d));
-  EXPECT_FALSE(book.RemoveEndpoint("k", d)) << "proved";
-  EXPECT_EQ(book.Find("k")->candidates, (std::vector<std::string>{c, d, a}));
+  ASSERT_TRUE(book.IsProvedAddress("k", d));
+  EXPECT_FALSE(book.RemoveEndpoint("k", d)) << "proved, in another form";
+  EXPECT_FALSE(book.RemoveEndpoint("k", mapped_d)) << "proved";
+  EXPECT_EQ(book.Find("k")->candidates, (std::vector<std::string>{c, mapped_d, a}));
 }
 
 // RemoveEndpoint of the address dialled next: the first is dialled next again. Of the key's only one: the key goes.
