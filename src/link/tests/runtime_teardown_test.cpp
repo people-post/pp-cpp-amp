@@ -75,8 +75,8 @@ struct Counted {
 };
 
 /**
- * When destroyed, posts four tasks to `rt` (queue, first, deferred, timer) and adds two ticks (plain, due), each
- * holding a Counted and counting a run; counts a tick taken (a nonzero id).
+ * When destroyed, posts five tasks to `rt` (queue, first, deferred, a timer after a delay and one at a time) and adds
+ * two ticks (plain, due), each holding a Counted and counting a run; counts a tick taken (a nonzero id).
  */
 struct PostsCountedWhenDestroyed {
   PostsCountedWhenDestroyed(AmpRuntime& runtime, std::shared_ptr<int> count_gone, std::shared_ptr<int> count_ran,
@@ -94,6 +94,7 @@ struct PostsCountedWhenDestroyed {
     rt->PostToIo(task(), pp::amp::TrafficTier::Immediate);
     rt->PostDeferred(task());
     rt->PostAfter(milliseconds{1}, task());
+    rt->PostAt(rt->NowMs() + 1, task());
     *ticks += rt->AddIoTick(task()) != 0 ? 1 : 0;
     *ticks += rt->AddIoDueTick([held = std::make_shared<Counted>(gone), count = ran] {
       ++*count;
@@ -129,7 +130,7 @@ TEST(RuntimeTeardownTest, AStopDropsWhatItsDroppedTasksPostAsTheyGo) {
   });
   rt.PostToIo(holding()); // off the lane
   rt.Stop();
-  EXPECT_EQ(*gone, 6 * 6) << "each task a dropped one posted or added as it went was dropped too";
+  EXPECT_EQ(*gone, 6 * 7) << "each task a dropped one posted or added as it went was dropped too";
   EXPECT_EQ(*ticks, 0) << "a tick added while stopping is refused";
 
   rt.Start();
