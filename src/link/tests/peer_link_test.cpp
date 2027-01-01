@@ -5401,28 +5401,43 @@ TEST(DialBookTest, AnAddressHeldByAnAppendAgainstEachWriterAndRemover) {
   }
 }
 
-// A registration past the key's 16 candidates cuts the last held-only address first, then the last of the key's own;
-// the cut one's hold goes with it, and its RemoveEndpoint finds nothing.
+// A registration or a proof past the key's 16 candidates cuts the last held-only address first, then the last of the
+// key's own; the cut one's hold goes with it, and its RemoveEndpoint finds nothing.
 TEST(DialBookTest, ARegistrationCutsTheLastHeldOnlyAddressFirst) {
-  DialBook book({});
   const std::string peer = "QmCand";
   const auto at = [&](const int i) { return "/ip4/10.0.3." + std::to_string(i) + "/udp/1/adp/2/p2p/" + peer; };
-  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint(peer, at(0), AddressProof::Unproven)));
-  ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint(peer, at(100)))); // held only, second
-  for (int i = 1; i < static_cast<int>(DialBook::kMaxCandidatesPerKey) - 1; ++i) {
-    ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint(peer, at(i), AddressProof::Unproven))) << i;
+  const std::vector<std::pair<std::string, std::function<void(DialBook&, const std::string&)>>> ways = {
+      {"registered",
+       [](DialBook& book, const std::string& ma) {
+         ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("QmCand", ma, AddressProof::Unproven)));
+       }},
+      {"proved", [](DialBook& book, const std::string& ma) { book.PromoteDialWinner("QmCand", ma); }},
+  };
+  for (const auto& [way, add] : ways) {
+    DialBook book({});
+    ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint(peer, at(0), AddressProof::Unproven)));
+    ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint(peer, at(100)))); // held only
+    ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint(peer, at(101))));
+    ASSERT_TRUE(book.KeepEndpoint(peer, at(101))); // the key's own, behind the held-only one
+    for (int i = 1; i < static_cast<int>(DialBook::kMaxCandidatesPerKey) - 2; ++i) {
+      ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint(peer, at(i), AddressProof::Unproven))) << way << i;
+    }
+    ASSERT_EQ(book.Find(peer)->candidates.size(), DialBook::kMaxCandidatesPerKey) << way;
+    ASSERT_EQ(book.Find(peer)->candidates[DialBook::kMaxCandidatesPerKey - 2], at(100)) << way;
+    add(book, at(50));
+    const auto& candidates = book.Find(peer)->candidates;
+    EXPECT_EQ(candidates.size(), DialBook::kMaxCandidatesPerKey) << way;
+    EXPECT_EQ(candidates.front(), at(50)) << way;
+    EXPECT_EQ(std::find(candidates.begin(), candidates.end(), at(100)), candidates.end())
+        << way << ": the held-only went";
+    EXPECT_EQ(candidates.back(), at(101)) << way << ": the key's own stayed";
+    EXPECT_TRUE(book.Find(peer)->holds.empty()) << way << ": its hold with it";
+    EXPECT_TRUE(book.Find(peer)->appended.empty()) << way;
+    EXPECT_FALSE(book.RemoveEndpoint(peer, at(100))) << way;
+    add(book, at(51));
+    EXPECT_EQ(book.Find(peer)->candidates.size(), DialBook::kMaxCandidatesPerKey) << way;
+    EXPECT_EQ(book.Find(peer)->candidates.back(), at(0)) << way << ": none held only: the last of the key's own went";
   }
-  ASSERT_EQ(book.Find(peer)->candidates.size(), DialBook::kMaxCandidatesPerKey);
-  ASSERT_EQ(book.Find(peer)->candidates.back(), at(100)) << "behind the own ones registered since";
-  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint(peer, at(50), AddressProof::Unproven)));
-  EXPECT_EQ(book.Find(peer)->candidates.size(), DialBook::kMaxCandidatesPerKey);
-  EXPECT_EQ(book.Find(peer)->candidates.front(), at(50));
-  EXPECT_EQ(book.Find(peer)->candidates.back(), at(0)) << "the held-only one went, the key's own stayed";
-  EXPECT_TRUE(book.Find(peer)->holds.empty()) << "its hold with it";
-  EXPECT_TRUE(book.Find(peer)->appended.empty());
-  EXPECT_FALSE(book.RemoveEndpoint(peer, at(100)));
-  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint(peer, at(51), AddressProof::Unproven)));
-  EXPECT_EQ(book.Find(peer)->candidates.back(), at(1)) << "none held only: the last of the key's own went";
 }
 
 // ForgetOwn of a key with nothing held, or whose appended address was kept since (the hold went), takes the key with
