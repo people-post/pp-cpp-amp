@@ -336,7 +336,7 @@ bool PeerLinkManager::KeepEndpoint(const std::string& peer_key, const std::strin
 
 void PeerLinkManager::UnregisterEndpoint(const std::string& peer_key) {
   std::lock_guard lock(strand_mu_);
-  // The key's own addresses go; what AppendEndpoint added stays, with the backoff (DialBook::ForgetOwn).
+  // The key's own addresses go; an address an append holds stays, with the backoff (DialBook::ForgetOwn).
   link_state_changed_ = true;
   const bool stays = book_.ForgetOwn(peer_key);
   EraseLastErrorLocked(peer_key);
