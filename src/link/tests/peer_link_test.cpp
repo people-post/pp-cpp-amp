@@ -4875,6 +4875,24 @@ TEST(DialBookTest, TheAppendedMarksStayWithinTheList) {
   EXPECT_FALSE(book.RemoveEndpoint(peer, y)) << "not held";
 }
 
+// The peer's own addresses take an appended address's mark only where the ingest takes that address as the peer's
+// word: one it refuses there (link-local, loopback) is still taken back.
+TEST(DialBookTest, AnAppendedAddressTheIngestRefusesIsStillTakenBack) {
+  DialBook book({});
+  const std::string peer = "QmCand";
+  const std::string held = "/ip4/10.0.0.1/udp/1/adp/2/p2p/" + peer;
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint(peer, held, AddressProof::Unproven)));
+  for (const std::string& refused :
+       {"/ip4/169.254.1.1/udp/1/adp/2/p2p/" + peer, "/ip4/127.0.0.1/udp/2/adp/2/p2p/" + peer}) {
+    ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint(peer, refused))) << refused;
+    book.IngestRemoteAddrs(peer, {refused});
+    const auto& candidates = book.Find(peer)->candidates;
+    ASSERT_NE(std::find(candidates.begin(), candidates.end(), refused), candidates.end()) << "still held: " << refused;
+    EXPECT_TRUE(book.RemoveEndpoint(peer, refused)) << "not the peer's word the ingest takes: " << refused;
+  }
+  EXPECT_EQ(book.Find(peer)->candidates, (std::vector<std::string>{held}));
+}
+
 // A key the book has not takes an appended address only as the PeerId that address names: another new key is
 // refused, and no record is made for it.
 TEST(DialBookTest, ANewKeyTakesAnAppendOnlyAsThePeerItNames) {
