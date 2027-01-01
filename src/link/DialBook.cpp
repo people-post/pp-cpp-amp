@@ -147,8 +147,24 @@ Roe<void> DialBook::CheckEndpoints(const std::vector<std::string>& multiaddrs) {
   return Error(kNoParseableMultiaddrs);
 }
 
+namespace {
+
+bool HoldsAddress(const std::vector<std::string>& list, const std::string& multiaddr) {
+  return std::any_of(list.begin(), list.end(), [&](const std::string& held) { return SameAddress(held, multiaddr); });
+}
+
+void DropAddress(std::vector<std::string>& list, const std::string& multiaddr) {
+  std::erase_if(list, [&](const std::string& held) { return SameAddress(held, multiaddr); });
+}
+
+} // namespace
+
 void DialBook::MarkProved(EndpointRecord& rec, const std::string& multiaddr) {
-  if (multiaddr.empty() || std::find(rec.proved.begin(), rec.proved.end(), multiaddr) != rec.proved.end()) {
+  if (multiaddr.empty()) {
+    return;
+  }
+  DropAddress(rec.appended, multiaddr); // proved: no longer only another peer's word
+  if (std::find(rec.proved.begin(), rec.proved.end(), multiaddr) != rec.proved.end()) {
     return;
   }
   rec.proved.push_back(multiaddr);
@@ -195,6 +211,7 @@ Roe<void> DialBook::RegisterEndpoint(const DialKey& peer_key, const std::string&
       existing->peer_id = parsed->peer_id;
     }
     InsertCandidateFront(existing->candidates, multiaddr);
+    DropAddress(existing->appended, multiaddr); // registered: the key's owner's word now
     existing->dial_index = 0;
     SyncActiveFromIndex(*existing);
     if (proof == AddressProof::Proved) {
@@ -219,9 +236,13 @@ Roe<bool> DialBook::AppendEndpoint(const DialKey& peer_key, const std::string& m
   }
   EndpointRecord* existing = FindMutable(peer_key);
   if (!existing) {
+    if (peer_key != parsed->peer_id) {
+      return Error("amp dial book: a key the book has not is taken only as the PeerId its address names");
+    }
     EndpointRecord rec;
     rec.peer_id = parsed->peer_id;
     rec.candidates.push_back(multiaddr);
+    rec.appended.push_back(multiaddr);
     rec.dial_index = 0;
     SyncActiveFromIndex(rec);
     endpoints_[peer_key] = std::move(rec);
@@ -238,7 +259,9 @@ Roe<bool> DialBook::AppendEndpoint(const DialKey& peer_key, const std::string& m
   if (existing->candidates.size() >= kMaxCandidatesPerKey) {
     return Error("amp dial book: the key's candidates are full");
   }
+  std::erase_if(existing->appended, [&](const std::string& mark) { return !HoldsAddress(existing->candidates, mark); });
   existing->candidates.push_back(multiaddr); // behind: the dial index and the address dialled stay
+  existing->appended.push_back(multiaddr);
   if (existing->candidates.size() == 1) {
     existing->dial_index = 0;
     SyncActiveNotingChange(*existing);
@@ -248,23 +271,22 @@ Roe<bool> DialBook::AppendEndpoint(const DialKey& peer_key, const std::string& m
 
 bool DialBook::RemoveEndpoint(const DialKey& peer_key, const std::string& multiaddr) {
   EndpointRecord* rec = FindMutable(peer_key);
-  if (!rec || multiaddr.empty()) {
-    return false;
+  if (!rec || multiaddr.empty() || !HoldsAddress(rec->appended, multiaddr)) {
+    return false; // only what AppendEndpoint added and nobody registered or proved since (MarkProved)
   }
   const auto it = std::find_if(rec->candidates.begin(), rec->candidates.end(),
                                [&](const std::string& candidate) { return SameAddress(candidate, multiaddr); });
-  if (it == rec->candidates.end() || IsProvedAddress(peer_key, multiaddr)) {
+  if (it == rec->candidates.end()) {
+    DropAddress(rec->appended, multiaddr); // gone from the list meanwhile
     return false;
   }
   if (rec->candidates.size() == 1) {
-    UnregisterEndpoint(peer_key);
+    UnregisterEndpoint(peer_key); // the key goes, with its backoff
     return true;
-  }
-  if (it == rec->candidates.begin()) {
-    return false; // the first: put in front since, by whoever registered it
   }
   const auto position = static_cast<size_t>(it - rec->candidates.begin());
   rec->candidates.erase(it);
+  DropAddress(rec->appended, multiaddr);
   if (rec->dial_index == position) {
     rec->dial_index = 0; // it was dialled next: the first is again
   } else if (rec->dial_index > position) {
@@ -561,7 +583,22 @@ void DialBook::IngestRemoteAddrs(const std::string& peer_id, const std::vector<s
   if (merged.empty()) {
     return;
   }
+  std::vector<std::string> still_appended; // what the peer's own addresses do not name stays another peer's word
+  if (const auto* existing = Find(target_key)) {
+    for (const std::string& mark : existing->appended) {
+      if (!HoldsAddress(addrs, mark)) {
+        still_appended.push_back(mark);
+      }
+    }
+  }
   (void)RegisterEndpoints(target_key, merged, AddressProof::Unproven); // the peer's word, not proved
+  if (auto* rec = FindMutable(target_key)) {
+    for (const std::string& mark : still_appended) {
+      if (HoldsAddress(rec->candidates, mark)) {
+        rec->appended.push_back(mark);
+      }
+    }
+  }
 }
 
 } // namespace pp::amp

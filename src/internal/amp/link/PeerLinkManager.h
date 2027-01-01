@@ -119,7 +119,7 @@ public:
                               AddressProof proof = AddressProof::Proved);
   /** AmpRuntime::AppendEndpoint: a new key in a full book is refused, taking no other key's place. */
   Roe<bool> AppendEndpoint(const std::string& peer_key, const std::string& multiaddr);
-  /** AmpRuntime::RemoveEndpoint: as UnregisterEndpoint when the address was the key's only one. */
+  /** AmpRuntime::RemoveEndpoint: the key's only address goes as UnregisterEndpoint (backoff, last error, dial). */
   bool RemoveEndpoint(const std::string& peer_key, const std::string& multiaddr);
   /**
    * Register `multiaddr` under `key`, proved only when it is already proved for `peer_key`, the peer's own key
