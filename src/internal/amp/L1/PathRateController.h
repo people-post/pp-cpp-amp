@@ -33,12 +33,11 @@ struct PathEstimate {
  *
  * It reads the queueing delay as the latest delay over the lowest of the last ten seconds — one way, from receiver
  * reports on best-effort packets, or round trip, from reliable acks — up to kMaxQueueDelayMs, and the loss reports
- * show. It acts only when
- * that says the path is congested: until then it sets no limit, and behaviour is as without it. Past kHighDelayMs (or
- * kHighLoss) it limits the path to a share of what arrived (the receive rate reports show: what the bottleneck
- * carries), else of what it sent, and makes no further cut until the queue had time to drain; below kLowDelayMs it
- * grows the limit again, and lets it go once the path sends well under it. Tier 3 stands back from kLeftoverDelayMs. It budgets; it never judges:
- * nothing here says a path failed.
+ * show. It acts only when that says the path is congested: until then it sets no limit, and behaviour is as without
+ * it. Past kHighDelayMs (or kHighLoss) it limits the path to a share of what arrived (the receive rate reports show:
+ * what the bottleneck carries), else of what it sent, and makes no further cut until the queue had time to drain;
+ * below kLowDelayMs it grows the limit again, and lets it go once the path sends well under it. Tier 3 stands back
+ * from kLeftoverDelayMs. It budgets; it never judges: nothing here says a path failed.
  *
  * Owns its samples and its rate; nothing else. Io-thread affine, like its Connection.
  */

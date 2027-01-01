@@ -149,6 +149,21 @@ TEST(PathRateControllerTest, StepsAreSpacedOut) {
   EXPECT_EQ(c.Estimate(last_step + 10).bytes_per_s, first);
 }
 
+// By our clock, a report's samples are held for a second and no longer.
+TEST(PathRateControllerTest, AReportsSamplesAreHeldASecondByOurClock) {
+  PathRateController c;
+  const auto report = [&](const uint32_t seq, const int64_t now) {
+    ReportFeedback f;
+    f.samples.push_back(DelaySample{seq, now, 5'000'000, 1000}); // the receiver's clock stands still
+    c.OnReport(f, now);
+  };
+  report(1, 0);
+  report(2, 1'000);
+  EXPECT_EQ(c.DeliveredHeld(), 2u) << "a second on";
+  report(3, 1'001);
+  EXPECT_EQ(c.DeliveredHeld(), 2u) << "past a second: the first goes";
+}
+
 // A report's arrival times are the receiver's word: ones that stand still or go back do not keep every sample.
 TEST(PathRateControllerTest, ArrivalTimesThatStandStillOrGoBackDoNotPileUp) {
   for (const int64_t step : {int64_t{0}, int64_t{-1}}) {
