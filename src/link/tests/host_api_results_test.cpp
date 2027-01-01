@@ -196,6 +196,7 @@ TEST(HostApiResultsTest, ABurstDialWithNoAddressSaysEndpointNotRegistered) {
   EXPECT_FALSE((*result)->ok);
   EXPECT_EQ((*result)->code, std::optional(LinkErr::EndpointNotRegistered));
   EXPECT_FALSE((*result)->error.empty()) << "the text stays";
+  EXPECT_EQ((*result)->dialed, "") << "none dialled";
 }
 
 TEST(HostApiResultsTest, ABurstDialNobodyAnswersSaysDialTimeoutWhenTheWindowEnds) {
