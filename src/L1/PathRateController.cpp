@@ -56,13 +56,13 @@ uint64_t PathRateController::DeliveredPerSecond() const {
   if (delivered_.size() < 2) {
     return 0;
   }
-  const auto span = static_cast<int32_t>(delivered_.back().first - delivered_.front().first);
+  const auto span = static_cast<int32_t>(delivered_.back().arrival_ms - delivered_.front().arrival_ms);
   if (span < 100) {
     return 0; // too short to say
   }
   uint64_t bytes = 0;
   for (size_t i = 1; i < delivered_.size(); ++i) { // the first marks the start
-    bytes += delivered_[i].second;
+    bytes += delivered_[i].bytes;
   }
   return bytes * 1000 / static_cast<uint64_t>(span);
 }
@@ -88,7 +88,7 @@ void PathRateController::OnRttSample(const int64_t rtt_ms, const int64_t now_ms)
 
 void PathRateController::OnReport(const ReportFeedback& feedback, const int64_t now_ms) {
   for (const DelaySample& s : feedback.samples) {
-    delivered_.emplace_back(s.arrival_ms, s.bytes);
+    delivered_.push_back(Delivered{s.arrival_ms, s.bytes, now_ms});
     // The two clocks' offset is in every sample alike: only differences against the base count. The receiver's clock
     // is ms mod 2^32; so is the difference, read back as signed.
     const auto owd = static_cast<int64_t>(static_cast<int32_t>(s.arrival_ms - static_cast<uint32_t>(s.sent_ms)));
@@ -96,8 +96,11 @@ void PathRateController::OnReport(const ReportFeedback& feedback, const int64_t 
     owd_ = Ewma(owd_, owd);
     owd_ms_ = now_ms;
   }
-  // The last second by the receiver's clock (its arrivals come in order within reports).
-  while (delivered_.size() > 1 && static_cast<int32_t>(delivered_.back().first - delivered_.front().first) > 1000) {
+  // The last second by the receiver's clock (its arrivals come in order within reports), and by ours: arrival times
+  // that stand still or go back keep no more than a second of reports.
+  while (delivered_.size() > 1 &&
+         (static_cast<int32_t>(delivered_.back().arrival_ms - delivered_.front().arrival_ms) > 1000 ||
+          now_ms - delivered_.front().reported_ms > 1000)) {
     delivered_.pop_front();
   }
   const double total = static_cast<double>(feedback.samples.size() + feedback.lost);
@@ -111,12 +114,12 @@ std::optional<int64_t> PathRateController::QueueDelay(const int64_t now_ms) cons
   // One way when reports are coming (fresher, and only this direction's queue); else the round trip.
   if (owd_ && now_ms - owd_ms_ < 1000) {
     if (const auto base = owd_base_.Base(now_ms)) {
-      return std::max<int64_t>(0, *owd_ - *base);
+      return std::clamp<int64_t>(*owd_ - *base, 0, kMaxQueueDelayMs);
     }
   }
   if (rtt_ && now_ms - rtt_ms_ < 1000) {
     if (const auto base = rtt_base_.Base(now_ms)) {
-      return std::max<int64_t>(0, *rtt_ - *base);
+      return std::clamp<int64_t>(*rtt_ - *base, 0, kMaxQueueDelayMs);
     }
   }
   return std::nullopt;

@@ -2,6 +2,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 // A path's congestion controller (pp-specs traffic-classes TC006): delay-based, loss as a backstop; it acts only on
 // congestion, and lets its limit go once the path is clear and sends well under it.
 
@@ -145,6 +147,113 @@ TEST(PathRateControllerTest, StepsAreSpacedOut) {
   ASSERT_GT(first, 0u);
   c.Update(last_step + 10); // within a step of the last
   EXPECT_EQ(c.Estimate(last_step + 10).bytes_per_s, first);
+}
+
+// By our clock, a report's samples are held for a second and no longer.
+TEST(PathRateControllerTest, AReportsSamplesAreHeldASecondByOurClock) {
+  PathRateController c;
+  const auto report = [&](const uint32_t seq, const int64_t now) {
+    ReportFeedback f;
+    f.samples.push_back(DelaySample{seq, now, 5'000'000, 1000}); // the receiver's clock stands still
+    c.OnReport(f, now);
+  };
+  report(1, 0);
+  report(2, 1'000);
+  EXPECT_EQ(c.DeliveredHeld(), 2u) << "a second on";
+  report(3, 1'001);
+  EXPECT_EQ(c.DeliveredHeld(), 2u) << "past a second: the first goes";
+}
+
+// A report's arrival times are the receiver's word: ones that stand still or go back do not keep every sample.
+TEST(PathRateControllerTest, ArrivalTimesThatStandStillOrGoBackDoNotPileUp) {
+  for (const int64_t step : {int64_t{0}, int64_t{-1}}) {
+    PathRateController c;
+    uint32_t seq = 1;
+    int64_t now = 0;
+    for (; now < 20'000; now += 100) {
+      c.OnSent(10'000, now);
+      ReportFeedback f;
+      for (int i = 0; i < 10; ++i, ++seq) {
+        f.samples.push_back(DelaySample{seq, now, static_cast<uint32_t>(5'000'000 + step * seq), 1000});
+      }
+      c.OnReport(f, now);
+    }
+    EXPECT_LE(c.DeliveredHeld(), 120u) << "step " << step << ": at most about a second of reports by our clock";
+  }
+}
+
+// A queue delay from arrival times far off (the receiver's clock is its own) is read as deep, not as months: a cut
+// it makes holds the next one back for seconds at most.
+TEST(PathRateControllerTest, AnArrivalTimeFarOffHoldsCutsBackForSecondsAtMost) {
+  PathRateController c;
+  uint32_t seq = 1;
+  int64_t now = Drive(c, 0, 2'000, 400'000, [](int64_t) { return 20; }, seq); // the base: 20 ms
+  ReportFeedback far;
+  far.samples.push_back(DelaySample{seq++, now, static_cast<uint32_t>(now + 7'000'000 + 2'000'000'000), 1000});
+  c.OnSent(40'000, now);
+  c.OnReport(far, now);
+  const PathEstimate after = c.Estimate(now);
+  ASSERT_GT(after.bytes_per_s, 0u) << "cut";
+  EXPECT_LE(after.queue_delay_ms, PathRateController::kMaxQueueDelayMs);
+  // The path runs clear past that hold and sends well under the limit: the limit goes. Then a real queue (120 ms
+  // over the base) is cut again.
+  now = Drive(c, now + 100, 12'000, 20'000, [](int64_t) { return 20; }, seq);
+  ASSERT_EQ(c.Estimate(now).bytes_per_s, 0u);
+  now = Drive(c, now, 300, 400'000, [](int64_t) { return 140; }, seq);
+  EXPECT_GT(c.Estimate(now).bytes_per_s, 0u) << "cut again";
+}
+
+// One report that shows more than a second of arrivals: the receive rate is the last second's, by the receiver's clock.
+TEST(PathRateControllerTest, TheReceiveRateIsTheLastSecondsByTheReceiversClock) {
+  PathRateController c;
+  ReportFeedback f;
+  uint32_t seq = 1;
+  for (int64_t t = 0; t < 3'000; t += 10, ++seq) {
+    const size_t bytes = t < 2'000 ? 100 : 1000; // 10 kB/s, then 100 kB/s in the last second
+    f.samples.push_back(DelaySample{seq, t, static_cast<uint32_t>(t + 20), bytes});
+  }
+  c.OnSent(1000, 3'000);
+  c.OnReport(f, 3'000);
+  EXPECT_NEAR(static_cast<double>(c.Estimate(3'000).delivered_bytes_per_s), 100'000.0, 5'000.0);
+}
+
+// The deepest queue reads as itself; one more reads as the deepest.
+TEST(PathRateControllerTest, TheDeepestQueueReadsAsItselfAndOneMoreAsTheDeepest) {
+  for (const int64_t queue : {PathRateController::kMaxQueueDelayMs - 1, PathRateController::kMaxQueueDelayMs,
+                              PathRateController::kMaxQueueDelayMs + 1}) {
+    PathRateController c;
+    const auto report = [&](const uint32_t seq, const int64_t sent, const int64_t owd) {
+      ReportFeedback f;
+      f.samples.push_back(DelaySample{seq, sent, static_cast<uint32_t>(sent + owd + 7'000'000), 1000});
+      c.OnReport(f, sent);
+    };
+    report(1, 0, 40);              // the base
+    report(2, 50, 40 + 4 * queue); // the smoothed delay moves a quarter of the way: 40 + queue
+    EXPECT_EQ(c.Estimate(50).queue_delay_ms, std::min(queue, PathRateController::kMaxQueueDelayMs)) << queue;
+  }
+}
+
+// A round trip far above its base (an ack held back long) reads as the deepest queue, no deeper.
+TEST(PathRateControllerTest, ARoundTripFarAboveItsBaseReadsAsTheDeepestQueue) {
+  PathRateController c;
+  int64_t now = 0;
+  for (; now < 2'000; now += 50) {
+    c.OnRttSample(40, now);
+  }
+  c.OnRttSample(4'000'000, now);
+  EXPECT_EQ(c.Estimate(now).queue_delay_ms, PathRateController::kMaxQueueDelayMs);
+}
+
+// Delay samples far apart: the smoothed delay may lag below the lowest recent one; the queue then reads as none.
+TEST(PathRateControllerTest, AQueueNeverReadsBelowNone) {
+  PathRateController c;
+  ReportFeedback low;
+  low.samples.push_back(DelaySample{1, 0, 7'000'010, 1000});
+  c.OnReport(low, 0);
+  ReportFeedback high;
+  high.samples.push_back(DelaySample{2, 11'000, 7'011'100, 1000});
+  c.OnReport(high, 11'000);
+  EXPECT_EQ(c.Estimate(11'000).queue_delay_ms, 0);
 }
 
 } // namespace
