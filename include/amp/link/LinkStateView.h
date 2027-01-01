@@ -55,6 +55,8 @@ struct LinkStateView {
     std::unordered_map<DialKey, KeyState> keys;
     /** PreferredMultiaddr for every key it answers for (a dial key, or a peer id in the dial book). */
     std::unordered_map<std::string, std::string> preferred_multiaddrs;
+    /** HeldMultiaddr for every key it answers for (v10.3). */
+    std::unordered_map<std::string, std::string> held_multiaddrs;
     /** The booked keys whose record names each peer id: a link to that peer can speak for them. */
     std::unordered_map<std::string, std::vector<DialKey>> keys_by_peer_id;
     bool operator==(const BookPart&) const = default;
@@ -132,6 +134,14 @@ struct LinkStateView {
   std::optional<std::string> PreferredMultiaddr(const std::string& peer) const {
     const auto it = book->preferred_multiaddrs.find(peer);
     if (it == book->preferred_multiaddrs.end()) {
+      return std::nullopt;
+    }
+    return it->second;
+  }
+  /** AmpRuntime::HeldMultiaddr as published (v10.3). */
+  std::optional<std::string> HeldMultiaddr(const std::string& peer) const {
+    const auto it = book->held_multiaddrs.find(peer);
+    if (it == book->held_multiaddrs.end()) {
       return std::nullopt;
     }
     return it->second;

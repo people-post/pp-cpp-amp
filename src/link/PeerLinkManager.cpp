@@ -201,6 +201,10 @@ std::optional<std::string> PeerLinkManager::PreferredMultiaddr(const std::string
   return std::nullopt;
 }
 
+std::optional<std::string> PeerLinkManager::HeldMultiaddr(const std::string& peer_id) const {
+  return PreferredMultiaddr(peer_id);
+}
+
 void PeerLinkManager::InstallAcceptHandler() {
   endpoint_.SetAcceptHandler([this](std::shared_ptr<adp::Connection> connection) {
     std::lock_guard lock(strand_mu_);
@@ -303,6 +307,11 @@ bool PeerLinkManager::RemoveEndpoint(const std::string& peer_key, const std::str
     }
   }
   return true;
+}
+
+bool PeerLinkManager::KeepEndpoint(const std::string& peer_key, const std::string& multiaddr) {
+  std::lock_guard lock(strand_mu_);
+  return book_.KeepEndpoint(peer_key, multiaddr);
 }
 
 void PeerLinkManager::UnregisterEndpoint(const std::string& peer_key) {
@@ -934,6 +943,7 @@ std::shared_ptr<const LinkStateView::BookPart> PeerLinkManager::BookPartLocked(
   for (const auto& [key, rec] : book_.Endpoints()) {
     part->preferred_multiaddrs.insert_or_assign(key, rec.multiaddr);
   }
+  part->held_multiaddrs = part->preferred_multiaddrs;
   book_part_ = std::move(part);
   book_part_book_generation_ = book_.Generation();
   book_part_error_generation_ = last_error_generation_;

@@ -112,6 +112,8 @@ public:
   void SetListenAddrDisclosure(ListenAddrDisclosure disclosure);
 
   std::optional<std::string> PreferredMultiaddr(const std::string& peer_id) const;
+  /** AmpRuntime::HeldMultiaddr: PreferredMultiaddr's rule over the addresses each record holds as its own. */
+  std::optional<std::string> HeldMultiaddr(const std::string& peer_id) const;
   Roe<void> RegisterEndpoint(const std::string& peer_key, const std::string& multiaddr,
                              AddressProof proof = AddressProof::Proved);
   /** Best-first candidate list. Preferred = first entry. */
@@ -121,6 +123,8 @@ public:
   Roe<bool> AppendEndpoint(const std::string& peer_key, const std::string& multiaddr);
   /** AmpRuntime::RemoveEndpoint: the key's only address goes as UnregisterEndpoint (backoff, last error, dial). */
   bool RemoveEndpoint(const std::string& peer_key, const std::string& multiaddr);
+  /** AmpRuntime::KeepEndpoint. */
+  bool KeepEndpoint(const std::string& peer_key, const std::string& multiaddr);
   /**
    * Register `multiaddr` under `key`, proved only when it is already proved for `peer_key`, the peer's own key
    * (DialBook::IsProvedAddress); unproven otherwise. Read and registered under one lock.

@@ -1284,6 +1284,10 @@ bool RuntimeCore::RemoveEndpoint(const DialKey& peer_key, const std::string& mul
   return links_.RemoveEndpoint(peer_key, multiaddr);
 }
 
+bool RuntimeCore::KeepEndpoint(const DialKey& peer_key, const std::string& multiaddr) {
+  return links_.KeepEndpoint(peer_key, multiaddr);
+}
+
 void RuntimeCore::UnregisterEndpoint(const DialKey& peer_key) {
   links_.UnregisterEndpoint(peer_key);
 }
@@ -1296,6 +1300,11 @@ Roe<void> RuntimeCore::RegisterEndpoints(const DialKey& peer_key, const std::vec
 std::optional<std::string> RuntimeCore::PreferredMultiaddr(const std::string& peer_id) const {
   return ReadAnyThread<LinkStateView>([&] { return links_.PreferredMultiaddr(peer_id); },
                                       [&](const LinkStateView& view) { return view.PreferredMultiaddr(peer_id); });
+}
+
+std::optional<std::string> RuntimeCore::HeldMultiaddr(const std::string& peer_id) const {
+  return ReadAnyThread<LinkStateView>([&] { return links_.HeldMultiaddr(peer_id); },
+                                      [&](const LinkStateView& view) { return view.HeldMultiaddr(peer_id); });
 }
 
 void RuntimeCore::SetProtocolHandler(const std::string& protocol_id, ProtocolHandler handler) {

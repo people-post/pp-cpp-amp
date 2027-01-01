@@ -221,6 +221,8 @@ TEST(SupportedReadsTest, TheGuestReadsTheLinkStateAsTheRuntime) {
   EXPECT_TRUE(guest.IsReachable(h->peer_id_b));
   EXPECT_EQ(guest.PreferredMultiaddr("b"), rt.PreferredMultiaddr("b"));
   EXPECT_EQ(guest.PreferredMultiaddr("b"), std::optional<std::string>(h->ma_b));
+  EXPECT_EQ(guest.HeldMultiaddr("b"), rt.HeldMultiaddr("b"));
+  EXPECT_EQ(guest.HeldMultiaddr(h->peer_id_b), std::optional<std::string>(h->ma_b));
   EXPECT_EQ(guest.GetLinkSnapshot("b").phase, PeerLinkPhase::Connected);
   EXPECT_EQ(guest.SnapshotByPeerId(h->peer_id_b).base.phase, PeerLinkPhase::Connected);
   EXPECT_EQ(guest.SnapshotByPeerId(h->peer_id_b, TransportClass::Carrier).transport, TransportClass::Adp)

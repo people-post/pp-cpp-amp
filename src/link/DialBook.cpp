@@ -292,6 +292,17 @@ bool DialBook::RemoveEndpoint(const DialKey& peer_key, const std::string& multia
   return true;
 }
 
+bool DialBook::KeepEndpoint(const DialKey& /*peer_key*/, const std::string& /*multiaddr*/) {
+  return false;
+}
+
+std::optional<std::string> DialBook::HeldAddress(const EndpointRecord& rec) {
+  if (rec.multiaddr.empty()) {
+    return std::nullopt;
+  }
+  return rec.multiaddr;
+}
+
 void DialBook::UnregisterEndpoint(const DialKey& peer_key) {
   ForgetResolution(peer_key);
   if (endpoints_.erase(peer_key) > 0) {

@@ -88,6 +88,16 @@ public:
    * (UnregisterEndpoint). Else the backoff and the key's last use stay. True: dropped.
    */
   bool RemoveEndpoint(const DialKey& peer_key, const std::string& multiaddr);
+  /**
+   * Keep `multiaddr`, in whichever form, as `peer_key`'s own while it is marked as appended: the mark goes
+   * (RemoveEndpoint takes it back no more) and the list, the dial index and the backoff stay. True: kept.
+   */
+  bool KeepEndpoint(const DialKey& peer_key, const std::string& multiaddr);
+  /**
+   * The address `rec` holds as its own, not there by AppendEndpoint alone (EndpointRecord::appended): the active one
+   * when it is such, else the first such in the list. None: every address is an appended one.
+   */
+  static std::optional<std::string> HeldAddress(const EndpointRecord& rec);
   /** `multiaddr` is one of `peer_key`'s proved addresses. */
   bool IsProved(const DialKey& peer_key, const std::string& multiaddr) const;
   /**

@@ -221,8 +221,10 @@ public:
                               AddressProof proof = AddressProof::Proved);
   Roe<bool> AppendEndpoint(const DialKey& peer_key, const std::string& multiaddr);
   bool RemoveEndpoint(const DialKey& peer_key, const std::string& multiaddr);
+  bool KeepEndpoint(const DialKey& peer_key, const std::string& multiaddr);
   void UnregisterEndpoint(const DialKey& peer_key);
   std::optional<std::string> PreferredMultiaddr(const std::string& peer_id) const;
+  std::optional<std::string> HeldMultiaddr(const std::string& peer_id) const;
 
   void SetProtocolHandler(const std::string& protocol_id, ProtocolHandler handler);
   void SetRefuseUnhandledOpens(bool refuse);

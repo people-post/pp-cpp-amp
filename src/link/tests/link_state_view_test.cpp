@@ -78,11 +78,13 @@ void ExpectSameAnswers(const AmpRuntime& rt, const LinkStateView& view, const st
     EXPECT_EQ(published.detail, direct.detail) << key;
     EXPECT_EQ(view.IsConnected(key), rt.IsConnected(key)) << key;
     EXPECT_EQ(view.PreferredMultiaddr(key), rt.PreferredMultiaddr(key)) << key;
+    EXPECT_EQ(view.HeldMultiaddr(key), rt.HeldMultiaddr(key)) << key;
   }
   for (const auto& peer : peers) {
     EXPECT_EQ(view.IsConnectedToPeerId(peer), rt.IsConnectedToPeerId(peer)) << peer;
     EXPECT_EQ(view.IsReachable(peer), rt.IsReachable(peer)) << peer;
     EXPECT_EQ(view.PreferredMultiaddr(peer), rt.PreferredMultiaddr(peer)) << peer;
+    EXPECT_EQ(view.HeldMultiaddr(peer), rt.HeldMultiaddr(peer)) << peer;
     const auto adp = rt.SnapshotByPeerId(peer, pp::amp::TransportClass::Adp);
     EXPECT_EQ(view.SnapshotAdpConnected(peer),
               adp.transport == pp::amp::TransportClass::Adp && adp.base.phase == PeerLinkPhase::Connected)
@@ -130,6 +132,37 @@ TEST(LinkStateViewTest, ThePublishedViewAnswersAsTheRuntimeDoes) {
   h->runtime_b->PublishLinkState();
   Walks(*h);
   ExpectSameAnswers(*h->runtime_b, *h->runtime_b->LinkState(), {h->peer_id_a, "a"}, {h->peer_id_a});
+}
+
+// The published HeldMultiaddr: none for a key with an appended address alone; another key's that names the peer; the
+// address once it is the key's own (kept, or registered), the address dialled the same.
+TEST(LinkStateViewTest, ThePublishedHeldAddressFollowsTheMarks) {
+  auto h = Harness();
+  auto& rt = *h->runtime_a;
+  rt.PublishLinkState();
+  const std::string& peer = h->peer_id_b;
+  const std::string booked = "/ip4/192.0.2.1/udp/1/adp/2/p2p/" + peer;
+  ASSERT_TRUE(static_cast<bool>(rt.AppendEndpoint(peer, booked)));
+  Walks(*h);
+  EXPECT_EQ(rt.LinkState()->PreferredMultiaddr(peer), std::optional<std::string>(booked));
+  EXPECT_EQ(rt.LinkState()->HeldMultiaddr(peer), std::nullopt);
+  ASSERT_TRUE(static_cast<bool>(rt.RegisterEndpoint("b", h->ma_b)));
+  Walks(*h);
+  EXPECT_EQ(rt.LinkState()->HeldMultiaddr(peer), std::optional<std::string>(h->ma_b)) << "another key's";
+  EXPECT_EQ(rt.LinkState()->PreferredMultiaddr(peer), std::optional<std::string>(booked)) << "the peer id's own key";
+  ExpectSameAnswers(rt, *rt.LinkState(), {peer, "b"}, {peer});
+  ASSERT_TRUE(rt.KeepEndpoint(peer, booked));
+  Walks(*h);
+  EXPECT_EQ(rt.LinkState()->HeldMultiaddr(peer), std::optional<std::string>(booked)) << "kept";
+
+  const std::string other = "/ip4/192.0.2.2/udp/1/adp/2/p2p/QmOther";
+  ASSERT_TRUE(static_cast<bool>(rt.AppendEndpoint("QmOther", other)));
+  Walks(*h);
+  EXPECT_EQ(rt.LinkState()->HeldMultiaddr("QmOther"), std::nullopt);
+  ASSERT_TRUE(static_cast<bool>(rt.RegisterEndpoints("QmOther", {other}, pp::amp::AddressProof::Unproven)));
+  Walks(*h);
+  EXPECT_EQ(rt.LinkState()->HeldMultiaddr("QmOther"), std::optional<std::string>(other)) << "registered";
+  ExpectSameAnswers(rt, *rt.LinkState(), {peer, "QmOther", "nobody"}, {peer, "QmOther", "nobody"});
 }
 
 TEST(LinkStateViewTest, TheListenerIsToldOfAChangeAndNotOfAWalkThatChangedNothing) {
