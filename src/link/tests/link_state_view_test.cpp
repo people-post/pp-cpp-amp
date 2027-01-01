@@ -73,6 +73,7 @@ void ExpectSameAnswers(const AmpRuntime& rt, const LinkStateView& view, const st
     const auto published = view.GetLinkSnapshot(key, now);
     EXPECT_EQ(published.phase, direct.phase) << key;
     EXPECT_EQ(published.has_endpoint, direct.has_endpoint) << key;
+    EXPECT_EQ(published.has_own_endpoint, direct.has_own_endpoint) << key;
     EXPECT_EQ(published.carrier_backed, direct.carrier_backed) << key;
     EXPECT_EQ(published.multiaddr, direct.multiaddr) << key;
     EXPECT_EQ(published.detail, direct.detail) << key;
@@ -146,14 +147,19 @@ TEST(LinkStateViewTest, ThePublishedHeldAddressFollowsTheMarks) {
   Walks(*h);
   EXPECT_EQ(rt.LinkState()->PreferredMultiaddr(peer), std::optional<std::string>(booked));
   EXPECT_EQ(rt.LinkState()->HeldMultiaddr(peer), std::nullopt);
+  EXPECT_TRUE(rt.LinkState()->GetLinkSnapshot(peer).has_endpoint);
+  EXPECT_FALSE(rt.LinkState()->GetLinkSnapshot(peer).has_own_endpoint) << "appended alone";
   ASSERT_TRUE(static_cast<bool>(rt.RegisterEndpoint("b", h->ma_b)));
   Walks(*h);
   EXPECT_EQ(rt.LinkState()->HeldMultiaddr(peer), std::optional<std::string>(h->ma_b)) << "another key's";
+  EXPECT_FALSE(rt.LinkState()->GetLinkSnapshot(peer).has_own_endpoint) << "the key's own record alone";
+  EXPECT_TRUE(rt.LinkState()->GetLinkSnapshot("b").has_own_endpoint);
   EXPECT_EQ(rt.LinkState()->PreferredMultiaddr(peer), std::optional<std::string>(booked)) << "the peer id's own key";
   ExpectSameAnswers(rt, *rt.LinkState(), {peer, "b"}, {peer});
   ASSERT_TRUE(rt.KeepEndpoint(peer, booked));
   Walks(*h);
   EXPECT_EQ(rt.LinkState()->HeldMultiaddr(peer), std::optional<std::string>(booked)) << "kept";
+  EXPECT_TRUE(rt.LinkState()->GetLinkSnapshot(peer).has_own_endpoint) << "kept";
 
   const std::string other = "/ip4/192.0.2.2/udp/1/adp/2/p2p/QmOther";
   ASSERT_TRUE(static_cast<bool>(rt.AppendEndpoint("QmOther", other)));

@@ -1099,6 +1099,35 @@ TEST(AmpRuntimeDriveTest, TheHeldAddressIsNeverOneAppendedAlone) {
   EXPECT_EQ(rt.HeldMultiaddr(""), std::nullopt);
 }
 
+// has_own_endpoint reads the key's own record alone: a PeerId key with an address appended alone says false, though an
+// alias key naming the peer holds one of its own (HeldMultiaddr answers that one); a kept address makes it true.
+TEST(AmpRuntimeDriveTest, AKeyHoldsItsOwnEndpointOnlyByItsOwnRecord) {
+  ASSERT_GE(sodium_init(), 0);
+  auto created = amp_test::AmpTestHarness::Create();
+  ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
+  auto harness = std::move(*created);
+  AmpRuntime& rt = *harness->runtime_a;
+  const std::string& peer = harness->peer_id_b;
+  const std::string booked = "/ip4/192.0.2.1/udp/1/adp/2/p2p/" + peer;
+  ASSERT_TRUE(static_cast<bool>(rt.AppendEndpoint(peer, booked)));
+  ASSERT_TRUE(static_cast<bool>(rt.RegisterEndpoint("b", harness->ma_b)));
+  EXPECT_EQ(rt.HeldMultiaddr(peer), std::optional<std::string>(harness->ma_b)) << "the alias's";
+  EXPECT_TRUE(rt.GetLinkSnapshot(peer).has_endpoint) << "booked";
+  EXPECT_FALSE(rt.GetLinkSnapshot(peer).has_own_endpoint) << "appended alone";
+  EXPECT_FALSE(rt.SnapshotByDialKey(peer).base.has_own_endpoint);
+  EXPECT_FALSE(rt.Guest().GetLinkSnapshot(peer).has_own_endpoint);
+  EXPECT_TRUE(rt.GetLinkSnapshot("b").has_own_endpoint);
+  EXPECT_TRUE(rt.SnapshotByDialKey("b").base.has_own_endpoint);
+  ASSERT_TRUE(static_cast<bool>(rt.AppendEndpoint("b", "/ip4/192.0.2.3/udp/1/adp/2/p2p/" + peer)));
+  EXPECT_TRUE(rt.GetLinkSnapshot("b").has_own_endpoint) << "its own address and an appended one";
+  EXPECT_FALSE(rt.GetLinkSnapshot("nobody").has_own_endpoint);
+  EXPECT_FALSE(rt.GetLinkSnapshot("nobody").has_endpoint);
+
+  ASSERT_TRUE(rt.KeepEndpoint(peer, booked));
+  EXPECT_TRUE(rt.GetLinkSnapshot(peer).has_own_endpoint) << "kept";
+  EXPECT_TRUE(rt.SnapshotByDialKey(peer).base.has_own_endpoint);
+}
+
 // A key with no proved address goes before one with: of each kind, the one used least recently.
 TEST(PeerLinkTest, AFullDialBookLetsAKeyWithNoProvedAddressGoFirst) {
   ASSERT_GE(sodium_init(), 0);
@@ -5432,6 +5461,7 @@ TEST(PeerLinkTest, AnAppendedAddressADialProvesIsHeld) {
   ASSERT_TRUE(static_cast<bool>(good));
   ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->AppendEndpoint("QmBob", *good)));
   ASSERT_EQ(fixture->mgr_a->HeldMultiaddr("QmBob"), std::nullopt);
+  EXPECT_FALSE(fixture->mgr_a->GetLinkSnapshot("QmBob").has_own_endpoint) << "appended alone";
   std::optional<bool> associated;
   fixture->mgr_a->EnsureAssociation("QmBob", [&](LinkRoe result) { associated = result.isOk(); });
   for (size_t i = 0; i < 2000 && !associated; ++i) {
@@ -5440,6 +5470,8 @@ TEST(PeerLinkTest, AnAppendedAddressADialProvesIsHeld) {
   }
   ASSERT_TRUE(associated.value_or(false));
   EXPECT_EQ(fixture->mgr_a->HeldMultiaddr("QmBob"), std::optional<std::string>(*good)) << "proved";
+  EXPECT_TRUE(fixture->mgr_a->GetLinkSnapshot("QmBob").has_own_endpoint) << "proved";
+  EXPECT_TRUE(fixture->mgr_a->GetSnapshotByPeerId("QmBob").base.has_own_endpoint) << "its link's key";
   EXPECT_FALSE(fixture->mgr_a->RemoveEndpoint("QmBob", *good)) << "proved: not taken back";
 }
 
@@ -5464,6 +5496,7 @@ TEST(PeerLinkTest, ADialAtAnAppendedAddressLeavesTheHeldOne) {
       at_booked = true;
       EXPECT_EQ(fixture->mgr_a->PreferredMultiaddr("bob"), std::optional<std::string>(booked)) << "dialled now";
       EXPECT_EQ(fixture->mgr_a->HeldMultiaddr("bob"), std::optional<std::string>(own)) << "the key's own";
+      EXPECT_TRUE(fixture->mgr_a->GetLinkSnapshot("bob").has_own_endpoint);
     }
   }
   EXPECT_TRUE(at_booked) << "the dial went on to the appended address";

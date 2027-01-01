@@ -33,6 +33,8 @@ struct LinkStateView {
     std::string multiaddr;
     /** ConnectedLinkFor's link when Connected (v7.7.1); invalid otherwise. */
     LinkHandle connected_link;
+    /** PeerLinkSnapshot::has_own_endpoint (v10.3). */
+    bool has_own_endpoint = false;
     bool operator==(const KeyState&) const = default;
   };
   /** One peer's IsConnectedToPeerId and IsReachable, and its connected link by GetSnapshotByPeerId per transport. */
@@ -99,6 +101,7 @@ struct LinkStateView {
     snap.phase = state.phase;
     snap.detail = state.detail;
     snap.has_endpoint = state.has_endpoint;
+    snap.has_own_endpoint = state.has_own_endpoint;
     snap.carrier_backed = state.carrier_backed;
     snap.multiaddr = state.multiaddr;
     if (state.phase == PeerLinkPhase::Backoff) {

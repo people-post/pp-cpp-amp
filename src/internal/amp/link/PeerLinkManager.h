@@ -543,8 +543,10 @@ private:
   void RefreshPresence(PeerLink& link);
   /** Carriers riding carrier links, followed at most this deep (LinkSnapshotEx::carrier_remote). */
   static constexpr int kMaxCarrierDepth = 4;
-  LinkSnapshotEx SnapshotOf(const PeerLink* link, const DialKey& dial_key, bool has_endpoint,
-                            const std::string& multiaddr) const;
+  /** A snapshot of `link` under `dial_key`, whose dial-book record is `ep` (none: not booked). */
+  LinkSnapshotEx SnapshotOf(const PeerLink* link, const DialKey& dial_key, const DialBook::EndpointRecord* ep) const;
+  /** PeerLinkSnapshot::has_own_endpoint for a key whose record is `rec` (none: not booked). */
+  static bool HasOwnEndpoint(const DialBook::EndpointRecord* rec);
 
   static LinkFailure WrapPeerLinkFailure(const PeerLink::Failure& child);
   static LinkDropReason DropReasonFor(const LinkFailure& failure);

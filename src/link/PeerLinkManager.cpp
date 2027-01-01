@@ -709,7 +709,7 @@ std::vector<LinkSnapshotEx> PeerLinkManager::LinksOfPeer(const std::string& peer
   table_.ForEach([&](const PeerLink& link) {
     if (link.Phase() == PeerLinkPhase::Connected && link.RemotePeerId() == peer_id) {
       const auto* ep = book_.Find(link.PeerKey());
-      links.push_back(SnapshotOf(&link, link.PeerKey(), ep != nullptr, ep ? ep->multiaddr : std::string{}));
+      links.push_back(SnapshotOf(&link, link.PeerKey(), ep));
     }
   });
   return links;
@@ -886,6 +886,7 @@ PeerLinkSnapshot PeerLinkManager::GetLinkSnapshot(const std::string& peer_key) c
   snap.phase = state.phase;
   snap.detail = state.detail;
   snap.has_endpoint = state.has_endpoint;
+  snap.has_own_endpoint = state.has_own_endpoint;
   snap.carrier_backed = state.carrier_backed;
   snap.multiaddr = state.multiaddr;
   if (state.phase == PeerLinkPhase::Backoff) {
@@ -898,6 +899,7 @@ LinkStateView::KeyState PeerLinkManager::KeyStateLocked(const std::string& peer_
                                                         const std::chrono::steady_clock::time_point now) const {
   LinkStateView::KeyState state;
   state.has_endpoint = book_.Contains(peer_key);
+  state.has_own_endpoint = HasOwnEndpoint(book_.Find(peer_key));
   if (const auto* link = ResolveConnectedLink(peer_key)) {
     state.phase = PeerLinkPhase::Connected;
     state.connected_link = link->Handle();
@@ -938,6 +940,7 @@ std::shared_ptr<const LinkStateView::BookPart> PeerLinkManager::BookPartLocked(
     // As KeyStateLocked says for a key no link speaks for: booked, its address, backing off or idle.
     LinkStateView::KeyState state;
     state.has_endpoint = true;
+    state.has_own_endpoint = HasOwnEndpoint(&rec);
     state.multiaddr = rec.multiaddr;
     if (const auto until = book_.BackoffUntil(key, now)) {
       state.phase = PeerLinkPhase::Backoff;
@@ -3032,8 +3035,7 @@ LinkStatsView PeerLinkManager::BuildLinkStatsView() {
     }
     if (link.Phase() == PeerLinkPhase::Connected) { // LinksOfPeer's, in its order
       const auto* ep = book_.Find(link.PeerKey());
-      it->second.connected.push_back(
-          SnapshotOf(&link, link.PeerKey(), ep != nullptr, ep ? ep->multiaddr : std::string{}));
+      it->second.connected.push_back(SnapshotOf(&link, link.PeerKey(), ep));
     }
   });
   return view;
@@ -3307,14 +3309,19 @@ void PeerLinkManager::RefreshPresence(PeerLink& link) {
   table_.SetPresence(link.RemotePeerId(), link.Transport(), link.Id());
 }
 
-LinkSnapshotEx PeerLinkManager::SnapshotOf(const PeerLink* link, const DialKey& dial_key, bool has_endpoint,
-                                           const std::string& multiaddr) const {
+bool PeerLinkManager::HasOwnEndpoint(const DialBook::EndpointRecord* rec) {
+  return rec != nullptr;
+}
+
+LinkSnapshotEx PeerLinkManager::SnapshotOf(const PeerLink* link, const DialKey& dial_key,
+                                           const DialBook::EndpointRecord* ep) const {
   LinkSnapshotEx out;
   out.dial_key = dial_key;
-  out.base.has_endpoint = has_endpoint;
-  out.base.multiaddr = multiaddr;
+  out.base.has_endpoint = ep != nullptr;
+  out.base.has_own_endpoint = HasOwnEndpoint(ep);
+  out.base.multiaddr = ep ? ep->multiaddr : std::string{};
   if (!link) {
-    out.base.phase = has_endpoint ? PeerLinkPhase::Idle : PeerLinkPhase::Unavailable;
+    out.base.phase = ep != nullptr ? PeerLinkPhase::Idle : PeerLinkPhase::Unavailable;
     return out;
   }
   out.handle = link->Handle();
@@ -3348,7 +3355,7 @@ LinkSnapshotEx PeerLinkManager::GetSnapshotByDialKey(const DialKey& key) const {
   std::lock_guard lock(strand_mu_);
   const auto* ep = book_.Find(key);
   const auto* link = FindLink(key);
-  return SnapshotOf(link, key, ep != nullptr, ep ? ep->multiaddr : std::string{});
+  return SnapshotOf(link, key, ep);
 }
 
 std::optional<LinkSnapshotEx> PeerLinkManager::GetSnapshotByHandle(const LinkHandle handle) const {
@@ -3358,7 +3365,7 @@ std::optional<LinkSnapshotEx> PeerLinkManager::GetSnapshotByHandle(const LinkHan
     return std::nullopt;
   }
   const auto* ep = book_.Find(link->PeerKey());
-  return SnapshotOf(link, link->PeerKey(), ep != nullptr, ep ? ep->multiaddr : std::string{});
+  return SnapshotOf(link, link->PeerKey(), ep);
 }
 
 LinkSnapshotEx PeerLinkManager::GetSnapshotByPeerId(const std::string& peer_id, TransportClass prefer) const {
@@ -3380,7 +3387,7 @@ LinkSnapshotEx PeerLinkManager::GetSnapshotByPeerId(const std::string& peer_id, 
   if (!id.valid()) {
     if (auto* link = table_.FindByPeerId(peer_id)) {
       const auto* ep = book_.Find(link->PeerKey());
-      return SnapshotOf(link, link->PeerKey(), ep != nullptr, ep ? ep->multiaddr : std::string{});
+      return SnapshotOf(link, link->PeerKey(), ep);
     }
     return empty;
   }
@@ -3389,7 +3396,7 @@ LinkSnapshotEx PeerLinkManager::GetSnapshotByPeerId(const std::string& peer_id, 
     return empty;
   }
   const auto* ep = book_.Find(link->PeerKey());
-  return SnapshotOf(link, link->PeerKey(), ep != nullptr, ep ? ep->multiaddr : std::string{});
+  return SnapshotOf(link, link->PeerKey(), ep);
 }
 
 bool PeerLinkManager::IsConnectedToPeerId(const std::string& peer_id) const {
