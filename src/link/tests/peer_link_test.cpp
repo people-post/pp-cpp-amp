@@ -4687,6 +4687,10 @@ TEST(DialBookTest, AnAppendRefusesWhatItCannotBookBehind) {
   ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("k", a)));
   EXPECT_FALSE(static_cast<bool>(book.AppendEndpoint("", a))) << "an empty key";
   EXPECT_EQ(book.Find(""), nullptr);
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("", a))); // the book itself holds one; a caller refuses it
+  EXPECT_FALSE(static_cast<bool>(book.AppendEndpoint("", "/ip4/10.0.0.5/udp/5/adp/2/p2p/QmCand"))) << "held, empty";
+  EXPECT_EQ(book.Find("")->candidates, (std::vector<std::string>{a}));
+  book.UnregisterEndpoint("");
   EXPECT_FALSE(static_cast<bool>(book.AppendEndpoint("k", ""))) << "an empty address";
   EXPECT_FALSE(static_cast<bool>(book.AppendEndpoint("k", "not a multiaddr")));
   EXPECT_FALSE(static_cast<bool>(book.AppendEndpoint("k", "/ip4/10.0.0.2/udp/2/adp/2"))) << "names no peer id";
@@ -4846,6 +4850,29 @@ TEST(DialBookTest, AnAppendedAddressRegisteredSinceIsNotTakenBack) {
   ASSERT_EQ(book.Find(peer)->candidates, (std::vector<std::string>{at(1), at(3), at(4), at(5), at(6)}));
   EXPECT_FALSE(book.RemoveEndpoint(peer, at(5))) << "named in the peer's own addresses";
   EXPECT_TRUE(book.RemoveEndpoint(peer, at(4))) << "appended, and the peer did not name it";
+}
+
+// The marks stay within the list: an appended address a registration pushes off the end of the key's candidates
+// leaves no mark once the next append comes.
+TEST(DialBookTest, TheAppendedMarksStayWithinTheList) {
+  DialBook book({});
+  const std::string peer = "QmCand";
+  const auto at = [&](const int i) { return "/ip4/10.1.0." + std::to_string(i) + "/udp/1/adp/2/p2p/" + peer; };
+  std::vector<std::string> registered;
+  for (int i = 0; i < static_cast<int>(DialBook::kMaxCandidatesPerKey) - 2; ++i) {
+    registered.push_back(at(i));
+  }
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints(peer, registered, AddressProof::Unproven)));
+  const std::string x = at(100);
+  const std::string y = at(101);
+  ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint(peer, x)));
+  ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint(peer, y)));                                 // the list is full
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint(peer, at(102), AddressProof::Unproven))); // pushes y off
+  ASSERT_EQ(book.Find(peer)->candidates.back(), x);
+  ASSERT_TRUE(book.RemoveEndpoint(peer, x));
+  ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint(peer, at(103))));
+  EXPECT_EQ(book.Find(peer)->appended, (std::vector<std::string>{at(103)})) << "y's mark went with it";
+  EXPECT_FALSE(book.RemoveEndpoint(peer, y)) << "not held";
 }
 
 // A key the book has not takes an appended address only as the PeerId that address names: another new key is
