@@ -554,6 +554,7 @@ void DialBook::IngestRemoteAddrs(const std::string& peer_id, const std::vector<s
   if (const auto* existing = Find(target_key)) {
     merged = existing->candidates;
   }
+  std::vector<std::string> taken; // the addresses taken as the peer's word: an appended one among them loses its mark
   for (const auto& ma : addrs) {
     auto parsed = ParseAdpMultiaddr(ma);
     if (!parsed) {
@@ -572,6 +573,7 @@ void DialBook::IngestRemoteAddrs(const std::string& peer_id, const std::vector<s
     if (!IsRemotelyDialable(parsed->endpoint)) {
       continue;
     }
+    taken.push_back(ma);
     if (std::find(merged.begin(), merged.end(), ma) != merged.end()) {
       continue;
     }
@@ -583,10 +585,10 @@ void DialBook::IngestRemoteAddrs(const std::string& peer_id, const std::vector<s
   if (merged.empty()) {
     return;
   }
-  std::vector<std::string> still_appended; // what the peer's own addresses do not name stays another peer's word
+  std::vector<std::string> still_appended; // what the ingest did not take from the peer stays another peer's word
   if (const auto* existing = Find(target_key)) {
     for (const std::string& mark : existing->appended) {
-      if (!HoldsAddress(addrs, mark)) {
+      if (!HoldsAddress(taken, mark)) {
         still_appended.push_back(mark);
       }
     }

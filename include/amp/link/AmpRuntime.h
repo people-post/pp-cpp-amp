@@ -585,6 +585,8 @@ public:
    * backoff stay as they are. True: added; false: the key holds it already. Refused: an empty key; an address that
    * does not parse, or names another PeerId than the key's; a new key other than the PeerId the address names; the
    * key's candidates full (16); a new key in a full book, which takes no other key's place (unlike RegisterEndpoint).
+   * As RegisterEndpoint, it does not judge whether the address is dialable from here (a loopback or link-local one is
+   * taken): a caller booking another peer's word refuses those itself.
    */
   Roe<bool> AppendEndpoint(const DialKey& peer_key, const std::string& multiaddr);
   /**

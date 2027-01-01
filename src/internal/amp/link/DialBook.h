@@ -42,8 +42,9 @@ public:
      */
     std::vector<std::string> proved;
     /**
-     * The candidates AppendEndpoint added that nobody has registered or proved since: RemoveEndpoint takes back only
-     * these. An entry whose address the list no longer holds is dropped at the next append.
+     * The candidates AppendEndpoint added that nobody has registered or proved since (the peer's own addresses count
+     * only where IngestRemoteAddrs takes them): RemoveEndpoint takes back only these. An entry whose address the list
+     * no longer holds is dropped at the next append.
      */
     std::vector<std::string> appended;
     /** When the key was last registered or connected by a dial of this host's (the book's own count): the oldest
