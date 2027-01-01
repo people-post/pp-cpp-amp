@@ -531,6 +531,34 @@ TEST(PeerLinkTest, AKeyUnregisteredWhileItsNameResolvesEndsItsDial) {
   EXPECT_FALSE(fixture->mgr_a->IsConnected("bob"));
 }
 
+// A key whose address an append holds stays through an unregister while its name resolves: the waiting dial goes on at
+// once to the held address, and the name's answer that comes later dials nothing.
+TEST(PeerLinkTest, AnUnregisterWhileTheNameResolvesDialsTheHeldAddress) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint("bob", "/dns4/bob.test/udp/2000/adp/2/p2p/QmBob")));
+  const auto formatted = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
+  ASSERT_TRUE(static_cast<bool>(formatted));
+  const std::string booked = *formatted;
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->AppendEndpoint("bob", booked)));
+  std::optional<LinkRoe> outcome;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe r) { outcome = std::move(r); });
+  ASSERT_EQ(resolver.requests.size(), 1u) << "the key's own name is dialled first";
+
+  fixture->mgr_a->UnregisterEndpoint("bob");
+  fixture->PumpUntil([&] { return outcome.has_value(); });
+  ASSERT_TRUE(outcome.has_value()) << "the dial's waiter was not answered";
+  EXPECT_TRUE(outcome->isOk()) << outcome->error().message;
+  EXPECT_TRUE(fixture->mgr_a->IsConnected("bob"));
+  resolver.answer(fixture->addr_b);
+  fixture->PumpUntil([] { return false; }, 20);
+  EXPECT_TRUE(resolver.requests.empty());
+  EXPECT_EQ(fixture->mgr_a->PreferredMultiaddr("bob"), std::optional<std::string>(booked));
+}
+
 // A dial to the key after that, with no new registration, is answered when the name's address comes: no record, so
 // "not registered".
 TEST(PeerLinkTest, ADialToAnUnregisteredKeyStillResolvingIsAnsweredNotRegistered) {
@@ -4885,8 +4913,9 @@ TEST(DialBookTest, AnAddressAppendedToNoKeyIsItsOnlyOne) {
   EXPECT_FALSE(book.IsProved("QmCand", c));
 }
 
-// AppendEndpoint of an address the key holds, in whichever form: nothing added.
-TEST(DialBookTest, AnAddressTheKeyHoldsIsNotAppendedAgain) {
+// AppendEndpoint of an address the key holds as its own, in whichever form: held once, where it stands, still its own;
+// nothing added to the candidates.
+TEST(DialBookTest, AnAddressTheKeyHoldsAsItsOwnIsHeldOnceWhereItStands) {
   DialBook book({});
   const std::string a = "/ip4/10.0.0.1/udp/1/adp/2/p2p/QmCand";
   const std::string mapped = "/ip6/::ffff:10.0.0.1/udp/1/adp/2/p2p/QmCand";
@@ -4894,9 +4923,11 @@ TEST(DialBookTest, AnAddressTheKeyHoldsIsNotAppendedAgain) {
   for (const std::string& again : {a, mapped}) {
     const auto added = book.AppendEndpoint("k", again);
     ASSERT_TRUE(static_cast<bool>(added)) << again;
-    EXPECT_FALSE(*added) << again;
+    EXPECT_EQ(*added, again == a) << again << ": held by the first, in either form";
   }
   EXPECT_EQ(book.Find("k")->candidates, (std::vector<std::string>{a}));
+  EXPECT_EQ(book.Find("k")->holds, (std::vector<std::string>{a}));
+  EXPECT_TRUE(book.Find("k")->appended.empty()) << "the key's own";
 }
 
 // What AppendEndpoint refuses, changing nothing: an empty key or address, one that does not parse, names no peer id or
@@ -4951,8 +4982,9 @@ TEST(DialBookTest, ARemovedAddressLeavesTheListAsItWas) {
   EXPECT_EQ(book.Find("k")->used, used);
 }
 
-// RemoveEndpoint leaves an appended address registered since (put in front meanwhile), and a proved one.
-TEST(DialBookTest, ARemoveLeavesAnAddressRegisteredSinceAndAProvedOne) {
+// RemoveEndpoint of an appended address registered since (put in front meanwhile), or proved since, drops its hold and
+// leaves it, the key's own; a second finds no hold.
+TEST(DialBookTest, ARemoveOfAnAddressRegisteredOrProvedSinceDropsItsHoldAndLeavesIt) {
   DialBook book({});
   const std::string peer = "QmCand";
   const std::string a = "/ip4/10.0.0.1/udp/1/adp/2/p2p/" + peer;
@@ -4961,14 +4993,15 @@ TEST(DialBookTest, ARemoveLeavesAnAddressRegisteredSinceAndAProvedOne) {
   ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("k", a, AddressProof::Unproven)));
   ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint("k", c)));
   ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("k", c, AddressProof::Unproven))); // in front meanwhile
-  EXPECT_FALSE(book.RemoveEndpoint("k", c)) << "registered since";
+  EXPECT_TRUE(book.RemoveEndpoint("k", c)) << "registered since: its hold dropped";
+  EXPECT_FALSE(book.RemoveEndpoint("k", c)) << "no hold left";
   ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint("k", d)));
   const std::string mapped_d = "/ip6/::ffff:10.0.0.4/udp/4/adp/2/p2p/" + peer;
   book.PromoteDialWinner("k", mapped_d); // a dial of this host's completed there, in its mapped form: proved
   ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("k", c, AddressProof::Unproven)));
   ASSERT_TRUE(book.IsProvedAddress("k", d));
-  EXPECT_FALSE(book.RemoveEndpoint("k", d)) << "proved, in another form";
-  EXPECT_FALSE(book.RemoveEndpoint("k", mapped_d)) << "proved";
+  EXPECT_TRUE(book.RemoveEndpoint("k", d)) << "proved, in another form: its hold dropped";
+  EXPECT_FALSE(book.RemoveEndpoint("k", mapped_d)) << "no hold left";
   EXPECT_EQ(book.Find("k")->candidates, (std::vector<std::string>{c, mapped_d, a}));
 }
 
@@ -5143,8 +5176,257 @@ TEST(DialBookTest, AForgetOfTheKeysOwnKeepsItsAppendedAddresses) {
   }
 }
 
-// ForgetOwn of a key with nothing appended, or whose appended address was kept or registered since, takes the key
-// with its backoff, as UnregisterEndpoint.
+// One address both booked and registered, in either order: a forget of the key's own leaves it, held by its append,
+// and its RemoveEndpoint then takes it and the key.
+TEST(DialBookTest, AnAddressBookedAndRegisteredStaysThroughAForget) {
+  const std::string peer = "QmCand";
+  const std::string x = "/ip4/10.0.0.9/udp/9/adp/2/p2p/" + peer;
+  for (const bool booked_first : {true, false}) {
+    DialBook book({});
+    if (booked_first) {
+      ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint(peer, x)));
+      ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint(peer, x, AddressProof::Unproven)));
+    } else {
+      ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint(peer, x, AddressProof::Unproven)));
+      ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint(peer, x)));
+    }
+    EXPECT_EQ(DialBook::HeldAddress(*book.Find(peer)), x) << booked_first << ": the key's own";
+    (void)book.ForgetOwn(peer);
+    EXPECT_TRUE(book.Contains(peer)) << booked_first << ": still held by its append";
+    if (!book.Contains(peer)) {
+      continue;
+    }
+    EXPECT_EQ(book.Find(peer)->multiaddr, x) << booked_first;
+    EXPECT_EQ(DialBook::HeldAddress(*book.Find(peer)), std::nullopt) << booked_first << ": no longer the key's own";
+    EXPECT_TRUE(book.RemoveEndpoint(peer, x)) << booked_first;
+    EXPECT_FALSE(book.Contains(peer)) << booked_first;
+  }
+}
+
+// One address X, held by an append, against each writer and remover of the book, in both orders where both exist
+// (v10.4): whether X is a candidate, the key's own, held, where it stands, and what each call answers. The key holds
+// its own address O first; `O2` is another of its own. Eviction: PeerLinkTest.AFullDialBookLetsAKeyGoWithItsAppended-
+// Addresses. The 16-cut and the other-PeerId list: DialBookTest.AListKeepsAppendedAddressesOnlyWhileThereIsRoom and
+// DialBookTest.ARegistrationCutsTheLastHeldOnlyAddressFirst.
+TEST(DialBookTest, AnAddressHeldByAnAppendAgainstEachWriterAndRemover) {
+  const std::string peer = "QmCand";
+  const std::string o = "/ip4/10.0.0.1/udp/1/adp/2/p2p/" + peer;
+  const std::string o2 = "/ip4/10.0.0.2/udp/2/adp/2/p2p/" + peer;
+  const std::string x = "/ip4/10.0.0.9/udp/9/adp/2/p2p/" + peer;
+  struct Want {
+    bool candidate = true;
+    bool own = false;
+    bool held = true;
+    int place = -1; // -1: not a candidate
+    std::vector<bool> answers;
+  };
+  struct Cell {
+    std::string name;
+    std::function<std::vector<bool>(DialBook&)> calls; // the answers of the calls the cell names
+    Want want;
+  };
+  const auto append = [&](DialBook& book) { return book.AppendEndpoint(peer, x).valueOr(false); };
+  const auto registered = [&](DialBook& book) { (void)book.RegisterEndpoint(peer, x, AddressProof::Unproven); };
+  const std::vector<Cell> cells = {
+      {"append", [&](DialBook& b) { return std::vector<bool>{append(b)}; }, {true, false, true, 1, {true}}},
+      {"append, register",
+       [&](DialBook& b) {
+         const bool a = append(b);
+         registered(b);
+         return std::vector<bool>{a};
+       },
+       {true, true, true, 0, {true}}},
+      {"register, append",
+       [&](DialBook& b) {
+         registered(b);
+         return std::vector<bool>{append(b)};
+       },
+       {true, true, true, 0, {true}}},
+      {"append, list naming it",
+       [&](DialBook& b) {
+         const bool a = append(b);
+         (void)b.RegisterEndpoints(peer, {x, o2}, AddressProof::Unproven);
+         return std::vector<bool>{a};
+       },
+       {true, true, true, 0, {true}}},
+      {"list naming it, append",
+       [&](DialBook& b) {
+         (void)b.RegisterEndpoints(peer, {x, o2}, AddressProof::Unproven);
+         return std::vector<bool>{append(b)};
+       },
+       {true, true, true, 0, {true}}},
+      {"append, list not naming it",
+       [&](DialBook& b) {
+         const bool a = append(b);
+         (void)b.RegisterEndpoints(peer, {o2}, AddressProof::Unproven);
+         return std::vector<bool>{a};
+       },
+       {true, false, true, 1, {true}}},
+      {"append, the peer names it",
+       [&](DialBook& b) {
+         const bool a = append(b);
+         b.IngestRemoteAddrs(peer, {x});
+         return std::vector<bool>{a};
+       },
+       {true, true, true, 1, {true}}},
+      {"append, the peer names another",
+       [&](DialBook& b) {
+         const bool a = append(b);
+         b.IngestRemoteAddrs(peer, {o2});
+         return std::vector<bool>{a};
+       },
+       {true, false, true, 2, {true}}},
+      {"the peer names it, append",
+       [&](DialBook& b) {
+         b.IngestRemoteAddrs(peer, {x});
+         return std::vector<bool>{append(b)};
+       },
+       {true, true, true, 1, {true}}},
+      {"append, proved",
+       [&](DialBook& b) {
+         const bool a = append(b);
+         b.PromoteDialWinner(peer, x);
+         return std::vector<bool>{a};
+       },
+       {true, true, true, 0, {true}}},
+      {"proved, append",
+       [&](DialBook& b) {
+         b.PromoteDialWinner(peer, x);
+         return std::vector<bool>{append(b)};
+       },
+       {true, true, true, 0, {true}}},
+      {"append, keep",
+       [&](DialBook& b) {
+         const bool a = append(b);
+         return std::vector<bool>{a, b.KeepEndpoint(peer, x)};
+       },
+       {true, true, false, 1, {true, true}}},
+      {"register, append, keep",
+       [&](DialBook& b) {
+         registered(b);
+         const bool a = append(b);
+         return std::vector<bool>{a, b.KeepEndpoint(peer, x)};
+       },
+       {true, true, false, 0, {true, true}}},
+      {"register, keep (no hold)",
+       [&](DialBook& b) {
+         registered(b);
+         return std::vector<bool>{b.KeepEndpoint(peer, x)};
+       },
+       {true, true, false, 0, {false}}},
+      {"append, remove",
+       [&](DialBook& b) {
+         const bool a = append(b);
+         return std::vector<bool>{a, b.RemoveEndpoint(peer, x)};
+       },
+       {false, false, false, -1, {true, true}}},
+      {"append, remove, remove",
+       [&](DialBook& b) {
+         const bool a = append(b);
+         const bool r = b.RemoveEndpoint(peer, x);
+         return std::vector<bool>{a, r, b.RemoveEndpoint(peer, x)};
+       },
+       {false, false, false, -1, {true, true, false}}},
+      {"register, append, remove",
+       [&](DialBook& b) {
+         registered(b);
+         const bool a = append(b);
+         return std::vector<bool>{a, b.RemoveEndpoint(peer, x)};
+       },
+       {true, true, false, 0, {true, true}}},
+      {"append, register, remove",
+       [&](DialBook& b) {
+         const bool a = append(b);
+         registered(b);
+         return std::vector<bool>{a, b.RemoveEndpoint(peer, x)};
+       },
+       {true, true, false, 0, {true, true}}},
+      {"append, forget",
+       [&](DialBook& b) {
+         const bool a = append(b);
+         return std::vector<bool>{a, b.ForgetOwn(peer)};
+       },
+       {true, false, true, 0, {true, true}}},
+      {"append, register, forget",
+       [&](DialBook& b) {
+         const bool a = append(b);
+         registered(b);
+         return std::vector<bool>{a, b.ForgetOwn(peer)};
+       },
+       {true, false, true, 0, {true, true}}},
+      {"register, append, forget",
+       [&](DialBook& b) {
+         registered(b);
+         const bool a = append(b);
+         return std::vector<bool>{a, b.ForgetOwn(peer)};
+       },
+       {true, false, true, 0, {true, true}}},
+      {"append, proved, forget",
+       [&](DialBook& b) {
+         const bool a = append(b);
+         b.PromoteDialWinner(peer, x);
+         return std::vector<bool>{a, b.ForgetOwn(peer)};
+       },
+       {true, false, true, 0, {true, true}}},
+      {"append, forget, remove",
+       [&](DialBook& b) {
+         const bool a = append(b);
+         const bool f = b.ForgetOwn(peer);
+         return std::vector<bool>{a, f, b.RemoveEndpoint(peer, x)};
+       },
+       {false, false, false, -1, {true, true, true}}},
+  };
+  for (const Cell& cell : cells) {
+    DialBook book({});
+    ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint(peer, o, AddressProof::Unproven))) << cell.name;
+    EXPECT_EQ(cell.calls(book), cell.want.answers) << cell.name;
+    const auto* rec = book.Find(peer);
+    const auto& candidates = rec ? rec->candidates : std::vector<std::string>{};
+    const auto at = std::find(candidates.begin(), candidates.end(), x);
+    const bool candidate = at != candidates.end();
+    EXPECT_EQ(candidate, cell.want.candidate) << cell.name;
+    EXPECT_EQ(candidate ? static_cast<int>(at - candidates.begin()) : -1, cell.want.place) << cell.name;
+    const auto has = [&](const std::vector<std::string>& list) {
+      return rec && std::find(list.begin(), list.end(), x) != list.end();
+    };
+    EXPECT_EQ(candidate && !has(rec->appended), cell.want.own) << cell.name;
+    EXPECT_EQ(rec && has(rec->holds), cell.want.held) << cell.name;
+    if (rec && candidate) {
+      EXPECT_EQ(DialBook::HeldAddress(*rec) == x, cell.want.own && (rec->multiaddr == x || at == candidates.begin()))
+          << cell.name << ": HeldAddress reads the key's own only";
+    }
+    if (cell.name == "append, proved, forget") {
+      EXPECT_FALSE(book.IsProvedAddress(peer, x)) << "the proof goes with the key's own";
+    }
+  }
+}
+
+// A registration past the key's 16 candidates cuts the last held-only address first, then the last of the key's own;
+// the cut one's hold goes with it, and its RemoveEndpoint finds nothing.
+TEST(DialBookTest, ARegistrationCutsTheLastHeldOnlyAddressFirst) {
+  DialBook book({});
+  const std::string peer = "QmCand";
+  const auto at = [&](const int i) { return "/ip4/10.0.3." + std::to_string(i) + "/udp/1/adp/2/p2p/" + peer; };
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint(peer, at(0), AddressProof::Unproven)));
+  ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint(peer, at(100)))); // held only, second
+  for (int i = 1; i < static_cast<int>(DialBook::kMaxCandidatesPerKey) - 1; ++i) {
+    ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint(peer, at(i), AddressProof::Unproven))) << i;
+  }
+  ASSERT_EQ(book.Find(peer)->candidates.size(), DialBook::kMaxCandidatesPerKey);
+  ASSERT_EQ(book.Find(peer)->candidates.back(), at(100)) << "behind the own ones registered since";
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint(peer, at(50), AddressProof::Unproven)));
+  EXPECT_EQ(book.Find(peer)->candidates.size(), DialBook::kMaxCandidatesPerKey);
+  EXPECT_EQ(book.Find(peer)->candidates.front(), at(50));
+  EXPECT_EQ(book.Find(peer)->candidates.back(), at(0)) << "the held-only one went, the key's own stayed";
+  EXPECT_TRUE(book.Find(peer)->holds.empty()) << "its hold with it";
+  EXPECT_TRUE(book.Find(peer)->appended.empty());
+  EXPECT_FALSE(book.RemoveEndpoint(peer, at(100)));
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint(peer, at(51), AddressProof::Unproven)));
+  EXPECT_EQ(book.Find(peer)->candidates.back(), at(1)) << "none held only: the last of the key's own went";
+}
+
+// ForgetOwn of a key with nothing held, or whose appended address was kept since (the hold went), takes the key with
+// its backoff, as UnregisterEndpoint.
 TEST(DialBookTest, AForgetOfAKeyWithNothingAppendedTakesTheKey) {
   const std::string peer = "QmCand";
   const std::string a = "/ip4/10.0.0.1/udp/1/adp/2/p2p/" + peer;
@@ -5152,7 +5434,6 @@ TEST(DialBookTest, AForgetOfAKeyWithNothingAppendedTakesTheKey) {
   const std::vector<std::pair<std::string, std::function<void(DialBook&)>>> ways = {
       {"nothing appended", [](DialBook&) {}},
       {"kept", [&](DialBook& book) { ASSERT_TRUE(book.KeepEndpoint(peer, c)); }},
-      {"registered", [&](DialBook& book) { (void)book.RegisterEndpoint(peer, c, AddressProof::Unproven); }},
   };
   for (const auto& [way, then] : ways) {
     DialBook book({});
@@ -5183,18 +5464,19 @@ TEST(DialBookTest, AListKeepsTheAppendedAddressesItDoesNotNameBehindIt) {
   EXPECT_EQ(book.Find(peer)->appended, (std::vector<std::string>{at(3), at(5)}));
   EXPECT_EQ(book.Find(peer)->multiaddr, at(2)) << "the list's first dialled first";
   EXPECT_EQ(DialBook::HeldAddress(*book.Find(peer)), at(2));
-  EXPECT_FALSE(book.RemoveEndpoint(peer, at(4))) << "named by the list: the key's own";
+  EXPECT_EQ(book.Find(peer)->holds, (std::vector<std::string>{at(3), at(4), at(5)})) << "each still held";
   EXPECT_TRUE(book.RemoveEndpoint(peer, at(5)));
   EXPECT_EQ(book.Find(peer)->candidates, (std::vector<std::string>{at(2), at(4), at(3)}));
   EXPECT_TRUE(book.ForgetOwn(peer));
-  EXPECT_EQ(book.Find(peer)->candidates, (std::vector<std::string>{at(3)}));
+  EXPECT_EQ(book.Find(peer)->candidates, (std::vector<std::string>{at(4), at(3)})) << "the held ones, in their order";
+  EXPECT_TRUE(book.RemoveEndpoint(peer, at(4)));
   EXPECT_TRUE(book.RemoveEndpoint(peer, at(3)));
   EXPECT_FALSE(book.Contains(peer));
 }
 
-// The candidates' limit (kMaxCandidatesPerKey) puts the list first: appended addresses stay behind it in their order
-// while there is room, and one that finds none goes with its mark. One naming another peer than the list's is not
-// kept.
+// The candidates' limit (kMaxCandidatesPerKey) puts the list first: held-only addresses stay behind it in their order
+// while there is room, and one that finds none goes with its hold. A list naming another peer than the one held keeps
+// none: the held address goes, and its RemoveEndpoint finds nothing.
 TEST(DialBookTest, AListKeepsAppendedAddressesOnlyWhileThereIsRoom) {
   DialBook book({});
   const std::string peer = "QmCand";
@@ -5212,7 +5494,8 @@ TEST(DialBookTest, AListKeepsAppendedAddressesOnlyWhileThereIsRoom) {
   EXPECT_EQ(book.Find(peer)->candidates[DialBook::kMaxCandidatesPerKey - 2], at(100));
   EXPECT_EQ(book.Find(peer)->candidates.back(), at(101));
   EXPECT_EQ(book.Find(peer)->appended, (std::vector<std::string>{at(100), at(101)}));
-  EXPECT_FALSE(book.RemoveEndpoint(peer, at(102))) << "no room: it went with its mark";
+  EXPECT_EQ(book.Find(peer)->holds, (std::vector<std::string>{at(100), at(101)}));
+  EXPECT_FALSE(book.RemoveEndpoint(peer, at(102))) << "no room: it went with its hold";
   EXPECT_TRUE(book.RemoveEndpoint(peer, at(101)));
 
   DialBook alias({});
@@ -5222,6 +5505,8 @@ TEST(DialBookTest, AListKeepsAppendedAddressesOnlyWhileThereIsRoom) {
   ASSERT_TRUE(static_cast<bool>(alias.RegisterEndpoints("k", {other}, AddressProof::Unproven)));
   EXPECT_EQ(alias.Find("k")->candidates, std::vector<std::string>{other}) << "another peer's list";
   EXPECT_TRUE(alias.Find("k")->appended.empty());
+  EXPECT_TRUE(alias.Find("k")->holds.empty());
+  EXPECT_FALSE(alias.RemoveEndpoint("k", at(100)));
 }
 
 // Each way an appended address's mark goes with the address dialled unchanged raises the book's generation: a
@@ -5267,9 +5552,10 @@ TEST(DialBookTest, AnAppendedAddressIsTakenBackWhereverItStands) {
   }
 }
 
-// An appended address the key's owner registers since is its owner's word, not taken back: by RegisterEndpoint, by a
-// list, or named in the peer's own addresses. One the peer's addresses do not name is still taken back.
-TEST(DialBookTest, AnAppendedAddressRegisteredSinceIsNotTakenBack) {
+// An appended address the key's owner registers since is its owner's word: by RegisterEndpoint, by a list, or named in
+// the peer's own addresses, its RemoveEndpoint drops the hold and the address stays. One the peer's addresses do not
+// name stays held only, behind them, and its RemoveEndpoint takes it.
+TEST(DialBookTest, AnAppendedAddressRegisteredSinceStaysAtItsRemove) {
   DialBook book({});
   const std::string peer = "QmCand";
   const auto at = [&](const int i) {
@@ -5279,17 +5565,20 @@ TEST(DialBookTest, AnAppendedAddressRegisteredSinceIsNotTakenBack) {
   ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint(peer, at(2))));
   ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint(peer, at(3))));
   ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint(peer, at(2), AddressProof::Unproven)));
-  EXPECT_FALSE(book.RemoveEndpoint(peer, at(2))) << "registered by RegisterEndpoint";
+  EXPECT_TRUE(book.RemoveEndpoint(peer, at(2))) << "registered by RegisterEndpoint: its hold dropped";
   ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints(peer, {at(1), at(3)}, AddressProof::Unproven)));
-  EXPECT_FALSE(book.RemoveEndpoint(peer, at(3))) << "registered in a list";
+  EXPECT_TRUE(book.RemoveEndpoint(peer, at(3))) << "registered in a list: its hold dropped";
   EXPECT_FALSE(book.RemoveEndpoint(peer, at(1))) << "registered, never appended";
+  ASSERT_EQ(book.Find(peer)->candidates, (std::vector<std::string>{at(1), at(3)})) << "both stay, the key's own";
 
   ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint(peer, at(4))));
   ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint(peer, at(5))));
   book.IngestRemoteAddrs(peer, {at(5), at(6)});
-  ASSERT_EQ(book.Find(peer)->candidates, (std::vector<std::string>{at(1), at(3), at(4), at(5), at(6)}));
-  EXPECT_FALSE(book.RemoveEndpoint(peer, at(5))) << "named in the peer's own addresses";
-  EXPECT_TRUE(book.RemoveEndpoint(peer, at(4))) << "appended, and the peer did not name it";
+  ASSERT_EQ(book.Find(peer)->candidates, (std::vector<std::string>{at(1), at(3), at(5), at(6), at(4)}))
+      << "the key's own and the peer's, then the one held only";
+  EXPECT_TRUE(book.RemoveEndpoint(peer, at(5))) << "named in the peer's own addresses: its hold dropped";
+  EXPECT_TRUE(book.RemoveEndpoint(peer, at(4))) << "held only, and the peer did not name it";
+  EXPECT_EQ(book.Find(peer)->candidates, (std::vector<std::string>{at(1), at(3), at(5), at(6)}));
 }
 
 // The marks stay within the list: an appended address a registration pushes off the end of the key's candidates
@@ -5676,7 +5965,8 @@ TEST(PeerLinkTest, AnAppendedAddressADialProvesIsHeld) {
   EXPECT_EQ(fixture->mgr_a->HeldMultiaddr("QmBob"), std::optional<std::string>(*good)) << "proved";
   EXPECT_TRUE(fixture->mgr_a->GetLinkSnapshot("QmBob").has_own_endpoint) << "proved";
   EXPECT_TRUE(fixture->mgr_a->GetSnapshotByPeerId("QmBob").base.has_own_endpoint) << "its link's key";
-  EXPECT_FALSE(fixture->mgr_a->RemoveEndpoint("QmBob", *good)) << "proved: not taken back";
+  EXPECT_TRUE(fixture->mgr_a->RemoveEndpoint("QmBob", *good)) << "proved: its hold dropped";
+  EXPECT_EQ(fixture->mgr_a->HeldMultiaddr("QmBob"), std::optional<std::string>(*good)) << "the key's own: it stays";
 }
 
 // A dial at an appended address, and one that fails there: HeldMultiaddr answers the key's own address throughout.

@@ -86,7 +86,7 @@ public:
                              AddressProof proof = AddressProof::Proved) const;
   Roe<void> RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs,
                               AddressProof proof = AddressProof::Proved) const;
-  /** AmpRuntime::UnregisterEndpoint: the key's own addresses; what AppendEndpoint added stays (v10.4). */
+  /** AmpRuntime::UnregisterEndpoint: the key's own addresses; an address AppendEndpoint holds stays (v10.4). */
   void UnregisterEndpoint(const DialKey& peer_key) const;
 
   /**

@@ -42,10 +42,16 @@ public:
      */
     std::vector<std::string> proved;
     /**
-     * The candidates AppendEndpoint added that nobody has registered or proved since (the peer's own addresses count
-     * only where IngestRemoteAddrs takes them): RemoveEndpoint takes back only these. An entry whose address the list
-     * no longer holds is dropped at the next append.
+     * Two facts about a candidate (v10.4): the key's own (registered, proved, taken among the peer's own addresses, or
+     * kept), and held by an append (AppendEndpoint). A candidate stays while either holds.
+     *
+     * `holds`: every candidate an append holds, the key's own or not. RemoveEndpoint and KeepEndpoint drop a hold; a
+     * forget of the key's own (ForgetOwn) leaves the held ones.
+     * `appended`: the held candidates that are not the key's own (held only), a subset of `holds`. Every reader of "the
+     * key's own" (HeldAddress, has_own_endpoint) passes over these.
+     * Both name only candidates: a cut (CutToRoom) or a replaced list prunes them.
      */
+    std::vector<std::string> holds;
     std::vector<std::string> appended;
     /** When the key was last registered or connected by a dial of this host's (the book's own count): the oldest
      * key a full book lets go is the one with the lowest. */
@@ -69,31 +75,33 @@ public:
                              AddressProof proof = AddressProof::Proved);
   /**
    * Replace candidate list (best-first). Preferred = first parseable entry. The list names each address once: a later
-   * entry naming an address already listed, in whichever form (IsProvedAddress), is left out. The key's addresses
-   * marked as appended that the list does not name stay behind it, in their order, still marked (v10.4), while there
-   * is room (kMaxCandidatesPerKey): the list's first; one that finds no room goes with its mark. One the list names is
-   * the key's own: its mark goes.
+   * entry naming an address already listed, in whichever form (IsProvedAddress), is left out. The list is the key's
+   * own; an address an append holds stays held, named or not (v10.4): one the list does not name stays behind it, held
+   * only, in its order, while there is room (CutToRoom). One naming another PeerId than the list's first goes.
    */
   Roe<void> RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs,
                               AddressProof proof = AddressProof::Proved);
   /**
-   * `multiaddr` behind `peer_key`'s candidates, unproven, marked as appended (EndpointRecord::appended). A key the book
-   * has not is taken only as the PeerId the address names, with this as its only address. The active address, the
-   * dial index, a dial in flight, the backoff and the key's last use stay as they are. True: added; false: the key
-   * holds it already, in whichever form. Refused: an empty key; an address that does not parse or names another peer
-   * id than the key's; a new key other than the address's PeerId; the key's candidates full (kMaxCandidatesPerKey). A
-   * full book is the caller's to check (PeerLinkManager::AppendEndpoint).
+   * Hold `multiaddr` for `peer_key` by an append (EndpointRecord::holds). A new address goes behind the candidates,
+   * unproven, held only (EndpointRecord::appended); one the key holds as its own stays where it is, its own, and held
+   * too (v10.4). A key the book has not is taken only as the PeerId the address names, with this as its only address.
+   * The active address, the dial index, a dial in flight, the backoff and the key's last use stay as they are. True:
+   * the hold is set; false: an append holds it already, in whichever form. Refused: an empty key; an address that does
+   * not parse or names another peer id than the key's; a new key other than the address's PeerId; a new address when
+   * the key's candidates are full (kMaxCandidatesPerKey). A full book is the caller's to check
+   * (PeerLinkManager::AppendEndpoint).
    */
   Roe<bool> AppendEndpoint(const DialKey& peer_key, const std::string& multiaddr);
   /**
-   * Drop `multiaddr`, in whichever form, wherever it stands, while it is still marked as appended and unproven. When it
-   * was the active address the first is again; when it was the only one the key goes with its backoff
-   * (UnregisterEndpoint). Else the backoff and the key's last use stay. True: dropped.
+   * Drop the hold on `multiaddr`, in whichever form. Held only, the address goes wherever it stands: when it was the
+   * active address the first is again; when it was the only one the key goes with its backoff (UnregisterEndpoint).
+   * The key's own, it stays where it is (v10.4). The backoff and the key's last use stay. True: a hold was dropped.
    */
   bool RemoveEndpoint(const DialKey& peer_key, const std::string& multiaddr);
   /**
-   * Keep `multiaddr`, in whichever form, as `peer_key`'s own while it is marked as appended: the mark goes
-   * (RemoveEndpoint takes it back no more) and the list, the dial index and the backoff stay. True: kept.
+   * Keep `multiaddr`, in whichever form, as `peer_key`'s own while an append holds it: the hold goes (RemoveEndpoint
+   * takes it back no more), the address is the key's own, and the list, the dial index and the backoff stay. True: a
+   * hold was there (held only, or the key's own and held, v10.4).
    */
   bool KeepEndpoint(const DialKey& peer_key, const std::string& multiaddr);
   /**
@@ -112,10 +120,9 @@ public:
   /** Forget `peer_key`'s endpoints, backoff and resolved address: the whole key (a full book's choice, its stop). */
   void UnregisterEndpoint(const DialKey& peer_key);
   /**
-   * Forget `peer_key`'s own addresses (PeerLinkManager::UnregisterEndpoint, v10.4): the addresses AppendEndpoint added
-   * and nobody registered or proved since stay, marked, in their order, the first dialled next, with the key's last use
-   * and its backoff as they are. Its proved addresses and its resolved address go. With no such address the key goes
-   * (UnregisterEndpoint). True: the key stays.
+   * Forget `peer_key`'s own addresses (PeerLinkManager::UnregisterEndpoint, v10.4): the ones an append holds stay,
+   * held only, in their order, the first dialled next, with the key's last use and its backoff as they are. Its proved
+   * addresses and its resolved address go. With none held the key goes (UnregisterEndpoint). True: the key stays.
    */
   bool ForgetOwn(const DialKey& peer_key);
   /** Booked keys. */
@@ -213,8 +220,16 @@ private:
   EndpointRecord* FindMutable(const DialKey& peer_key);
   /** Add `multiaddr` to `rec.proved` (newest last; the oldest goes past kMaxCandidatesPerKey); its mark goes. */
   void MarkProved(EndpointRecord& rec, const std::string& multiaddr);
-  /** `multiaddr`'s mark in `rec.appended` goes, in whichever form, the generation rising. True: it was marked. */
+  /**
+   * `multiaddr` is the key's own: it leaves `rec.appended`, in whichever form, the generation rising (a hold stays).
+   * True: it was held only.
+   */
   bool DropMark(EndpointRecord& rec, const std::string& multiaddr);
+  /**
+   * The room rule (v10.4): past kMaxCandidatesPerKey candidates, the last held-only one goes, then the last of the
+   * key's own, until they fit; `holds` and `appended` keep only candidates then.
+   */
+  static void CutToRoom(EndpointRecord& rec);
   bool ApplyParsed(EndpointRecord& rec, const std::string& multiaddr, const DialKey& peer_key);
   void SyncActiveFromIndex(EndpointRecord& rec);
   /**
