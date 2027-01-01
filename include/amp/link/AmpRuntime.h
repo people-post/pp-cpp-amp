@@ -43,7 +43,7 @@ struct BurstDialResult {
   /**
    * When ok: of the addresses given, the one the peer's direct link stands at (its endpoint, an IPv4-mapped address
    * read as its IPv4 address); empty when the link stands at none of them (it came up from another address) (v10.1).
-   * Else: the last address dialled, empty when none was.
+   * A given host-name address is never the one named. Else: the last address dialled, empty when none was.
    */
   std::string dialed;
   std::string error;

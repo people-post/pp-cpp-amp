@@ -1511,7 +1511,9 @@ namespace {
  */
 std::string GivenAddressOfLink(const LinkSnapshotEx& link, const std::string& peer_id,
                                const std::vector<std::string>& given) {
-  if (!link.remote) {
+  // The peer's direct link only: a carrier link stands at no address of the peer's (its remote is unset).
+  if (link.transport != TransportClass::Adp || link.path_kind == LinkPathKind::Carrier ||
+      link.base.phase != PeerLinkPhase::Connected || !link.remote) {
     return {};
   }
   const adp::IpEndpoint remote = adp::Unmapped(*link.remote);
