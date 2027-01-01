@@ -5223,6 +5223,39 @@ TEST(AmpRuntimeDriveTest, ABurstAtAPeerAlreadyLinkedNamesTheGivenAddressTheLinkS
   EXPECT_EQ(done->dialed, "") << "at none of them";
 }
 
+// Of the given addresses at the link's endpoint, the one naming the peer is reported: one naming another PeerId there
+// (given first) is not.
+TEST(AmpRuntimeDriveTest, ABurstNamesOnlyAnAddressNamingItsPeer) {
+  ASSERT_GE(sodium_init(), 0);
+  auto created = amp_test::AmpTestHarness::Create();
+  ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
+  auto harness = std::move(*created);
+  std::string other_named = harness->ma_b;
+  other_named.replace(other_named.find(harness->peer_id_b), harness->peer_id_b.size(), harness->peer_id_a);
+  const std::optional<BurstDialResult> done = BurstAtB(*harness, {other_named, harness->ma_b});
+  ASSERT_TRUE(done.has_value() && done->ok) << (done ? done->error : "not settled");
+  EXPECT_EQ(done->dialed, harness->ma_b);
+}
+
+// An IPv4-mapped IPv6 address is read as its IPv4 address: a link standing at B's IPv4 address is at it.
+TEST(AmpRuntimeDriveTest, ABurstReadsAnIPv4MappedAddressAsItsIPv4Address) {
+  ASSERT_GE(sodium_init(), 0);
+  auto created = amp_test::AmpTestHarness::Create();
+  ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
+  auto harness = std::move(*created);
+  ConnectAToB(*harness);
+  const auto b = ParseAdpMultiaddr(harness->ma_b);
+  ASSERT_TRUE(static_cast<bool>(b) && b->endpoint.family == pp::adp::IpEndpoint::Family::V4);
+  const std::string mapped = "/ip6/::ffff:" + std::to_string(b->endpoint.addr[0]) + "." +
+                             std::to_string(b->endpoint.addr[1]) + "." + std::to_string(b->endpoint.addr[2]) + "." +
+                             std::to_string(b->endpoint.addr[3]) + "/udp/" + std::to_string(b->endpoint.port) +
+                             "/adp/2/p2p/" + harness->peer_id_b;
+  ASSERT_TRUE(static_cast<bool>(ParseAdpMultiaddr(mapped))) << mapped;
+  const std::optional<BurstDialResult> done = BurstAtB(*harness, {mapped});
+  ASSERT_TRUE(done.has_value() && done->ok) << (done ? done->error : "not settled");
+  EXPECT_EQ(done->dialed, mapped);
+}
+
 /** A harness whose runtimes may run `dials` dials at once. */
 std::unique_ptr<amp_test::AmpTestHarness> HarnessDialingAtOnce(const size_t dials) {
   auto harness = std::make_unique<amp_test::AmpTestHarness>();
