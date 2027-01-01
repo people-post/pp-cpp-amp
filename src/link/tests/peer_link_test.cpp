@@ -5150,6 +5150,26 @@ TEST(AmpRuntimeDriveTest, BurstDialConnectsPeer) {
   EXPECT_GE(snap.last_rx_age_ms, 0);
 }
 
+// A burst at several addresses of one peer reports the address its link came up at, not the first it was given.
+TEST(AmpRuntimeDriveTest, ABurstReportsTheAddressItsLinkCameUpAt) {
+  ASSERT_GE(sodium_init(), 0);
+  auto created = amp_test::AmpTestHarness::Create();
+  ASSERT_TRUE(static_cast<bool>(created)) << created.error().message;
+  auto harness = std::move(*created);
+
+  const std::string nobody_there = "/ip4/127.0.0.1/udp/1/adp/2/p2p/" + harness->peer_id_b;
+  std::optional<BurstDialResult> done;
+  harness->runtime_a->BurstDial({nobody_there, harness->ma_b}, std::chrono::milliseconds(2000),
+                                [&](BurstDialResult r) { done = std::move(r); });
+  for (size_t i = 0; i < 500 && !done; ++i) {
+    harness->PumpBoth();
+    harness->clock->Advance(5);
+  }
+  ASSERT_TRUE(done.has_value()) << "BurstDial did not settle";
+  ASSERT_TRUE(done->ok) << done->error;
+  EXPECT_EQ(done->dialed, harness->ma_b);
+}
+
 // A burst dial's address is proved for the dial only as it is for the peer: under the peer's own key.
 struct BurstAnswer {
   std::optional<BurstDialResult> done;
