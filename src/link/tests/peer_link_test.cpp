@@ -985,6 +985,21 @@ TEST(PeerLinkTest, AnAppendToANewKeyInAFullDialBookIsRefused) {
   EXPECT_FALSE(fixture->mgr_a->TakeLinkStateChanged()) << "nothing taken back";
 }
 
+// KeepEndpoint of an appended address publishes the view again at the end of the turn; one that keeps nothing does not.
+TEST(PeerLinkTest, AKeptAddressIsPublishedAndNothingKeptIsNot) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create(false);
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  const std::string booked = "/ip4/10.9.9.9/udp/2000/adp/2/p2p/QmK0";
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->AppendEndpoint("QmK0", booked)));
+  (void)fixture->mgr_a->TakeLinkStateChanged();
+  EXPECT_FALSE(fixture->mgr_a->KeepEndpoint("QmK0", "/ip4/10.9.9.8/udp/2000/adp/2/p2p/QmK0"));
+  EXPECT_FALSE(fixture->mgr_a->TakeLinkStateChanged()) << "nothing kept: nothing to publish";
+  EXPECT_TRUE(fixture->mgr_a->KeepEndpoint("QmK0", booked));
+  EXPECT_TRUE(fixture->mgr_a->TakeLinkStateChanged()) << "kept: the view is published again";
+  EXPECT_EQ(fixture->mgr_a->HeldMultiaddr("QmK0"), std::optional<std::string>(booked));
+}
+
 // Through AmpRuntime: an address appended behind leaves the one dialled first; taken back, the book is as it was.
 TEST(AmpRuntimeDriveTest, AnAddressAppendedBehindAndTakenBackLeavesTheBookAsItWas) {
   ASSERT_GE(sodium_init(), 0);
