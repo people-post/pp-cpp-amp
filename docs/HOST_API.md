@@ -290,6 +290,18 @@ an appended address as the key's own, where it stands (the host finds the peer's
 takes it back no more. Each appended address's mark that goes raises the book's generation, so a published view
 shows it. Additive.
 
+**v10.4: an appended address leaves only by its own end.** What `AppendEndpoint` added and nobody has registered,
+proved, taken among the peer's own or kept since leaves the key's candidates only by `RemoveEndpoint`, by a full book
+letting the key go, or by the stop. **`UnregisterEndpoint(key)`** forgets the key's own addresses, its proved ones and
+its last error: the appended ones stay, marked, in their order, the first dialled next, and the key's backoff stays as
+it is; with none, the key goes with its backoff. **`RegisterEndpoints(key, list)`** puts the list
+first: an appended address the list does not name stays behind it, marked, in its order, while the key has room for
+16 candidates (the list's come first; one that finds no room goes with its mark, and `RemoveEndpoint` then finds
+nothing of it); one the list names is the key's own from then on. A registration that changes the address dialled
+first clears the key's backoff, appended addresses or not, so after a registration forgotten again an appended address
+may be dialled at once. `HeldMultiaddr` and `has_own_endpoint` answer over the key's own addresses through each.
+Changed contracts of two calls; no new name.
+
 The order: these docs (#69); the verbs above (#70); the driver (`AmpDriver`, #71, with the host's pump thread as the
 internal `DriverThread` and its tests); the port (`ProtocolPort`); then v7.2.0. Each is additive.
 

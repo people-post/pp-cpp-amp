@@ -336,7 +336,10 @@ bool PeerLinkManager::KeepEndpoint(const std::string& peer_key, const std::strin
 
 void PeerLinkManager::UnregisterEndpoint(const std::string& peer_key) {
   std::lock_guard lock(strand_mu_);
-  ForgetKeyLocked(peer_key);
+  // The key's own addresses go; what AppendEndpoint added stays, with the backoff (DialBook::ForgetOwn).
+  link_state_changed_ = true;
+  (void)book_.ForgetOwn(peer_key);
+  EraseLastErrorLocked(peer_key);
   // A dial waiting on its name's address ends now: no link answers it, and the answer finds no record. The key stays
   // resolving, so a dial after a new registration joins that answer rather than asking again.
   if (resolving_.contains(peer_key)) {

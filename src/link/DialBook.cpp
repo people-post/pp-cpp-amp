@@ -322,6 +322,31 @@ std::optional<std::string> DialBook::HeldAddress(const EndpointRecord& rec) {
   return std::nullopt;
 }
 
+bool DialBook::ForgetOwn(const DialKey& peer_key) {
+  EndpointRecord* rec = FindMutable(peer_key);
+  if (!rec) {
+    return false;
+  }
+  std::vector<std::string> appended;
+  for (const std::string& candidate : rec->candidates) {
+    if (HoldsAddress(rec->appended, candidate)) {
+      appended.push_back(candidate);
+    }
+  }
+  if (appended.empty()) {
+    UnregisterEndpoint(peer_key);
+    return false;
+  }
+  ForgetResolution(peer_key);
+  rec->candidates = appended;
+  rec->appended = std::move(appended);
+  rec->proved.clear();
+  rec->dial_index = 0;
+  SyncActiveFromIndex(*rec);
+  ++generation_; // the key's own addresses went
+  return true;
+}
+
 void DialBook::UnregisterEndpoint(const DialKey& peer_key) {
   ForgetResolution(peer_key);
   if (endpoints_.erase(peer_key) > 0) {
@@ -342,7 +367,7 @@ Roe<void> DialBook::RegisterEndpoints(const DialKey& peer_key, const std::vector
     prev_peer_id = existing->peer_id;
     rec.proved = existing->proved; // a fact about each address, whatever the list now
     if (!existing->appended.empty()) {
-      ++generation_; // the marks go with the list
+      ++generation_; // a mark may go: named by the list, or finding no room behind it
     }
     if (!existing->peer_id.empty()) {
       rec.peer_id = existing->peer_id;
@@ -371,6 +396,23 @@ Roe<void> DialBook::RegisterEndpoints(const DialKey& peer_key, const std::vector
   if (proof == AddressProof::Proved) {
     for (const std::string& ma : rec.candidates) {
       MarkProved(rec, ma);
+    }
+  }
+  if (existing) {
+    // Another peer's word stays behind the key's own, still marked, while there is room: only its booking's end
+    // (RemoveEndpoint), a full book or the stop takes it. One naming another peer than the list's first is not kept.
+    const auto first = ParseAdpMultiaddr(rec.candidates.front());
+    const std::string list_peer = first && !first->peer_id.empty() ? first->peer_id : rec.peer_id;
+    for (const std::string& candidate : existing->candidates) {
+      if (rec.candidates.size() >= kMaxCandidatesPerKey) {
+        break;
+      }
+      const auto parsed = ParseAdpMultiaddr(candidate);
+      if (HoldsAddress(existing->appended, candidate) && !HoldsAddress(rec.candidates, candidate) && parsed &&
+          parsed->peer_id == list_peer) {
+        rec.candidates.push_back(candidate);
+        rec.appended.push_back(candidate);
+      }
     }
   }
   rec.dial_index = 0;

@@ -69,7 +69,10 @@ public:
                              AddressProof proof = AddressProof::Proved);
   /**
    * Replace candidate list (best-first). Preferred = first parseable entry. The list names each address once: a later
-   * entry naming an address already listed, in whichever form (IsProvedAddress), is left out.
+   * entry naming an address already listed, in whichever form (IsProvedAddress), is left out. The key's addresses
+   * marked as appended that the list does not name stay behind it, in their order, still marked (v10.4), while there
+   * is room (kMaxCandidatesPerKey): the list's first; one that finds no room goes with its mark. One the list names is
+   * the key's own: its mark goes.
    */
   Roe<void> RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs,
                               AddressProof proof = AddressProof::Proved);
@@ -106,8 +109,15 @@ public:
    * (in any letter case), family and port.
    */
   bool IsProvedAddress(const DialKey& peer_key, const std::string& multiaddr) const;
-  /** Forget `peer_key`'s endpoints, backoff and resolved address (see PeerLinkManager::UnregisterEndpoint). */
+  /** Forget `peer_key`'s endpoints, backoff and resolved address: the whole key (a full book's choice, its stop). */
   void UnregisterEndpoint(const DialKey& peer_key);
+  /**
+   * Forget `peer_key`'s own addresses (PeerLinkManager::UnregisterEndpoint, v10.4): the addresses AppendEndpoint added
+   * and nobody registered or proved since stay, marked, in their order, the first dialled next, with the key's last use
+   * and its backoff as they are. Its proved addresses and its resolved address go. With no such address the key goes
+   * (UnregisterEndpoint). True: the key stays.
+   */
+  bool ForgetOwn(const DialKey& peer_key);
   /** Booked keys. */
   size_t Size() const { return endpoints_.size(); }
   /**

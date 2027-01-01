@@ -132,9 +132,9 @@ public:
   Roe<void> RegisterEndpointProvedAsFor(const std::string& key, const std::string& multiaddr,
                                         const std::string& peer_key);
   /**
-   * Forget a dial key registered for one job (probe, punch, bridge target): its endpoints and
-   * backoff. The book otherwise keeps every key ever registered. A dial in flight under the key
-   * completes; a live link stays up but can no longer be redialed under this key.
+   * AmpRuntime::UnregisterEndpoint: forget a dial key's own addresses (DialBook::ForgetOwn), as for one registered for
+   * one job (probe, punch, bridge target). With none appended, the key goes with its backoff; else what AppendEndpoint
+   * added stays, with the backoff. A dial in flight under the key completes; a live link stays up.
    */
   void UnregisterEndpoint(const std::string& peer_key);
 

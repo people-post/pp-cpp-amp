@@ -566,7 +566,12 @@ public:
    */
   Roe<void> RegisterEndpoint(const DialKey& peer_key, const std::string& multiaddr,
                              AddressProof proof = AddressProof::Proved);
-  /** Replace `peer_key`'s candidates, best first; `proof` as RegisterEndpoint (proofs addresses had are kept). */
+  /**
+   * Replace `peer_key`'s candidates, best first; `proof` as RegisterEndpoint (proofs addresses had are kept). What
+   * AppendEndpoint added that the list does not name stays behind the list (v10.4), still marked, in its order, while
+   * the key's candidates have room (16, the list first): one that finds none goes, and RemoveEndpoint finds nothing of
+   * it to take back. One the list names is the key's own from then on.
+   */
   Roe<void> RegisterEndpoints(const DialKey& peer_key, const std::vector<std::string>& multiaddrs,
                               AddressProof proof = AddressProof::Proved);
   /**
@@ -606,7 +611,12 @@ public:
    * kept; false: nothing appended there to keep (registered or proved since, taken back, or never appended).
    */
   bool KeepEndpoint(const DialKey& peer_key, const std::string& multiaddr);
-  /** Forget the key's addresses, backoff and last error (a link it has stays). */
+  /**
+   * Forget the key's own addresses and last error (a link it has stays). What AppendEndpoint added and nobody has
+   * registered or proved since stays (v10.4), marked, in its order, the first dialled next, with the key's backoff
+   * as it is: only RemoveEndpoint, a full book letting the key go, or the stop takes it. With none such, the key goes
+   * with its backoff.
+   */
   void UnregisterEndpoint(const DialKey& peer_key);
   /**
    * The address a dial of `peer_id` tries now, which may be one another peer stated (AppendEndpoint): HeldMultiaddr
