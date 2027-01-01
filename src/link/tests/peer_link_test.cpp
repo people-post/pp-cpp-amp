@@ -1000,6 +1000,48 @@ TEST(PeerLinkTest, AKeptAddressIsPublishedAndNothingKeptIsNot) {
   EXPECT_EQ(fixture->mgr_a->HeldMultiaddr("QmK0"), std::optional<std::string>(booked));
 }
 
+// A peer named by three records: its own id holding an appended address alone, and two alias keys each holding an
+// address of its own, booked in either order. HeldMultiaddr answers an alias's address, the same live and as
+// published, whichever order the book holds the records in (both orders are seen).
+TEST(PeerLinkTest, APeerNamedByManyRecordsIsHeldAtAnAliasLiveAndAsPublished) {
+  ASSERT_GE(sodium_init(), 0);
+  const std::string booked = "/ip4/192.0.2.1/udp/1/adp/2/p2p/QmBob";
+  const std::string first = "/ip4/10.0.3.1/udp/1/adp/2/p2p/QmBob";
+  const std::string second = "/ip4/10.0.3.2/udp/1/adp/2/p2p/QmBob";
+  bool peer_record_before_an_alias = false;
+  bool an_alias_before_peer_record = false;
+  for (int i = 0; i < 16; ++i) {
+    auto fixture = PeerLinkFixture::Create(false);
+    ASSERT_TRUE(static_cast<bool>(fixture));
+    PeerLinkManager& mgr = *fixture->mgr_a;
+    const std::string alias_a = "alias-a" + std::to_string(i);
+    const std::string alias_b = "alias-b" + std::to_string(i);
+    if (i % 2 == 0) {
+      ASSERT_TRUE(static_cast<bool>(mgr.AppendEndpoint("QmBob", booked)));
+    }
+    ASSERT_TRUE(static_cast<bool>(mgr.RegisterEndpoint(alias_a, first, AddressProof::Unproven)));
+    ASSERT_TRUE(static_cast<bool>(mgr.RegisterEndpoint(alias_b, second, AddressProof::Unproven)));
+    if (i % 2 == 1) {
+      ASSERT_TRUE(static_cast<bool>(mgr.AppendEndpoint("QmBob", booked))); // booked last: another place in the book
+    }
+    const auto live = mgr.HeldMultiaddr("QmBob");
+    ASSERT_TRUE(live.has_value()) << i;
+    EXPECT_TRUE(*live == first || *live == second) << i << ": " << *live;
+    EXPECT_EQ(mgr.BuildLinkStateView().HeldMultiaddr("QmBob"), live) << i << ": published as live";
+    EXPECT_EQ(mgr.PreferredMultiaddr("QmBob"), std::optional<std::string>(booked)) << i;
+    bool seen_alias = false;
+    for (const auto& [key, rec] : mgr.Book().Endpoints()) {
+      if (key == "QmBob") {
+        (seen_alias ? an_alias_before_peer_record : peer_record_before_an_alias) = true;
+        break;
+      }
+      seen_alias = seen_alias || key == alias_a || key == alias_b;
+    }
+  }
+  EXPECT_TRUE(peer_record_before_an_alias) << "the order the live read must pass over";
+  EXPECT_TRUE(an_alias_before_peer_record);
+}
+
 // Through AmpRuntime: an address appended behind leaves the one dialled first; taken back, the book is as it was.
 TEST(AmpRuntimeDriveTest, AnAddressAppendedBehindAndTakenBackLeavesTheBookAsItWas) {
   ASSERT_GE(sodium_init(), 0);
