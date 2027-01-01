@@ -3310,7 +3310,7 @@ void PeerLinkManager::RefreshPresence(PeerLink& link) {
 }
 
 bool PeerLinkManager::HasOwnEndpoint(const DialBook::EndpointRecord* rec) {
-  return rec != nullptr;
+  return rec != nullptr && DialBook::HeldAddress(*rec).has_value();
 }
 
 LinkSnapshotEx PeerLinkManager::SnapshotOf(const PeerLink* link, const DialKey& dial_key,
