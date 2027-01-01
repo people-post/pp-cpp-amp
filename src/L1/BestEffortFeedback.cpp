@@ -106,7 +106,9 @@ ReportFeedback BestEffortFeedback::OnReport(const ReceiverReport& report) {
   for (const ReportEntry& e : report.entries) {
     lowest = std::min(lowest, e.seq);
     highest = std::max(highest, e.seq);
-    reported.emplace(e.seq, true);
+    if (!reported.emplace(e.seq, true).second) {
+      continue; // listed again: one packet is one sample
+    }
     if (const auto it = by_seq.find(e.seq); it != by_seq.end()) {
       feedback.samples.push_back(DelaySample{e.seq, it->second->sent_ms, e.arrival_ms, it->second->bytes});
     }

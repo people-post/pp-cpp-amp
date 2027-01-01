@@ -81,6 +81,23 @@ TEST(BestEffortFeedbackTest, AReportGivesSamplesAndLosses) {
   EXPECT_EQ(next.lost, 0u);
 }
 
+// A packet listed more than once in a report is one sample: samples never outnumber the packets sent.
+TEST(BestEffortFeedbackTest, APacketListedOverAndOverIsOneSample) {
+  BestEffortFeedback sender;
+  sender.NoteSent(1, 1'000, 500);
+  sender.NoteSent(2, 1'010, 500);
+  ReceiverReport report;
+  for (size_t i = 0; i + 1 < kMaxReportEntries; ++i) {
+    report.entries.push_back(ReportEntry{1, 5'000});
+  }
+  report.entries.push_back(ReportEntry{2, 5'010});
+  const ReportFeedback feedback = sender.OnReport(report);
+  ASSERT_EQ(feedback.samples.size(), 2u);
+  EXPECT_EQ(feedback.samples[0].seq, 1u);
+  EXPECT_EQ(feedback.samples[1].seq, 2u);
+  EXPECT_EQ(feedback.lost, 0u);
+}
+
 TEST(BestEffortFeedbackTest, LogsAreBounded) {
   BestEffortFeedback f;
   for (uint32_t seq = 0; seq < BestEffortFeedback::kMaxSentKept + 100; ++seq) {
