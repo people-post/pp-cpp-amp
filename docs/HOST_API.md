@@ -277,6 +277,17 @@ only address goes with the key, its backoff and its last error (as `UnregisterEn
 an address is dialable from here: a host booking another peer's word refuses loopback and link-local addresses itself.
 Not on `AmpGuest`. Additive.
 
+**v10.3: the address a key holds as its own.** `PreferredMultiaddr(peer)` answers the address a dial of the key tries
+now, which may be one an append added on another peer's word. **`AmpRuntime::HeldMultiaddr(peer)`** (and `AmpGuest`'s,
+and `LinkStateView`'s as published) answers by the same rule over the addresses each key holds as its own, passing over
+every address an append added that nobody has registered, proved, taken among the peer's own, or kept since: a key's
+active address when it is its own, else its first own one; a dial key whose record has none answers as a peer id, with
+the first record naming it that has one. An append changes nothing it answers. A host that registers, puts back or
+looks up a peer by an address of its own reads this one. **`AmpRuntime::KeepEndpoint(key, multiaddr)`** keeps an
+appended address as the key's own, where it stands (the host finds the peer's own link at it): `RemoveEndpoint` takes
+it back no more. Each appended address's mark that goes raises the book's generation, so a published view shows it.
+Additive.
+
 The order: these docs (#69); the verbs above (#70); the driver (`AmpDriver`, #71, with the host's pump thread as the
 internal `DriverThread` and its tests); the port (`ProtocolPort`); then v7.2.0. Each is additive.
 
