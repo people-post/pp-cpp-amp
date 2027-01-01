@@ -32,7 +32,8 @@ struct PathEstimate {
  * One path's congestion controller (pp-specs traffic-classes TC006, phase 2): delay-based, loss as a backstop.
  *
  * It reads the queueing delay as the latest delay over the lowest of the last ten seconds — one way, from receiver
- * reports on best-effort packets, or round trip, from reliable acks — and the loss reports show. It acts only when
+ * reports on best-effort packets, or round trip, from reliable acks — up to kMaxQueueDelayMs, and the loss reports
+ * show. It acts only when
  * that says the path is congested: until then it sets no limit, and behaviour is as without it. Past kHighDelayMs (or
  * kHighLoss) it limits the path to a share of what arrived (the receive rate reports show: what the bottleneck
  * carries), else of what it sent, and makes no further cut until the queue had time to drain; below kLowDelayMs it
@@ -51,6 +52,8 @@ public:
   static constexpr uint64_t kMinBytesPerS = 16 * 1024;
   /** Steps are this far apart at least (a decrease, an increase). */
   static constexpr int64_t kStepMs = 100;
+  /** The deepest queue it reads: a delay beyond it says the clocks differ, not that the queue is deeper. */
+  static constexpr int64_t kMaxQueueDelayMs = 5'000;
 
   void OnSent(size_t bytes, int64_t now_ms);
   void OnRttSample(int64_t rtt_ms, int64_t now_ms);
@@ -68,6 +71,8 @@ public:
   PathEstimate Estimate(int64_t now_ms) const;
   /** Whether the path sent anything in the last two seconds. */
   bool Active(int64_t now_ms) const { return last_sent_ms_ >= 0 && now_ms - last_sent_ms_ < 2000; }
+  /** How many reported arrivals it holds for the receive rate. */
+  size_t DeliveredHeld() const { return delivered_.size(); }
 
 private:
   /** The lowest of a delay over the last ten seconds, in one-second buckets. */
@@ -102,8 +107,14 @@ private:
   int64_t last_step_ms_ = -1;
   /** No further cut before this: the queue a cut leaves takes time to drain. */
   int64_t hold_cuts_until_ms_ = -1;
-  /** Arrivals the reports showed, (receiver ms, bytes), the last second's by arrival. */
-  std::deque<std::pair<uint32_t, size_t>> delivered_;
+  /** An arrival a report showed: the receiver's ms, its bytes, and when the report came by our clock. */
+  struct Delivered {
+    uint32_t arrival_ms = 0;
+    size_t bytes = 0;
+    int64_t reported_ms = 0;
+  };
+  /** The last second's arrivals, by the receiver's clock and by ours. */
+  std::deque<Delivered> delivered_;
   /** When the path last sent well under its limit; a limit idle that long goes. */
   int64_t under_since_ms_ = -1;
 };
