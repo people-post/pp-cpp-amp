@@ -271,7 +271,8 @@ stays free, and an open or a read by it finds the peer's link by its PeerId (a d
 first, a dial in flight and the backoff stay as they are. A key the book has not is taken only as the PeerId the
 address names, and never in a full book (no other key is let go for it; `CapStats().dial_keys_refused` counts it).
 **`AmpRuntime::RemoveEndpoint(key, multiaddr)`** takes back exactly what an append added, wherever it stands, unless
-it has been registered since, named among the peer's own addresses, or proved by a dial of this host's. The key's
+it has been registered since, taken among the peer's own addresses (one the peer names that is not dialable from
+here, a loopback, link-local or unspecified one, is not), or proved by a dial of this host's. The key's
 only address goes with the key, its backoff and its last error (as `UnregisterEndpoint`). Neither call judges whether
 an address is dialable from here: a host booking another peer's word refuses loopback and link-local addresses itself.
 Not on `AmpGuest`. Additive.

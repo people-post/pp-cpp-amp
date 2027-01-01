@@ -591,10 +591,11 @@ public:
   Roe<bool> AppendEndpoint(const DialKey& peer_key, const std::string& multiaddr);
   /**
    * Take back an address AppendEndpoint added (v10.2), wherever it stands in the key's candidates, while nobody has
-   * registered it since (RegisterEndpoint, RegisterEndpoints, or the peer naming it among its own addresses) and no
-   * dial of this host's has proved it. Dialled next when it went, the key's first is dialled next again. The key's
-   * only address: the key goes with its backoff and last error (as UnregisterEndpoint; a link it has stays); else the
-   * backoff stays. True: taken back; false: nothing to take back.
+   * registered it since (RegisterEndpoint, RegisterEndpoints, or the peer's own addresses where this host takes them:
+   * not a loopback, link-local or unspecified one) and no dial of this host's has proved it. Dialled next when it
+   * went, the key's first is dialled next again. The key's only address: the key goes with its backoff and last error
+   * (as UnregisterEndpoint; a link it has stays); else the backoff stays. True: taken back; false: nothing to take
+   * back.
    */
   bool RemoveEndpoint(const DialKey& peer_key, const std::string& multiaddr);
   /** Forget the key's addresses, backoff and last error (a link it has stays). */
