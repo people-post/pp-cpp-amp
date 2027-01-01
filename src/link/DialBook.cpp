@@ -209,12 +209,69 @@ Roe<void> DialBook::RegisterEndpoint(const DialKey& peer_key, const std::string&
   return {};
 }
 
-Roe<bool> DialBook::AppendEndpoint(const DialKey& /*peer_key*/, const std::string& /*multiaddr*/) {
-  return Error("amp dial book: append not built");
+Roe<bool> DialBook::AppendEndpoint(const DialKey& peer_key, const std::string& multiaddr) {
+  if (peer_key.empty()) {
+    return Error("amp dial book: no key");
+  }
+  auto parsed = ParseAdpMultiaddr(multiaddr);
+  if (!parsed) {
+    return parsed.error();
+  }
+  EndpointRecord* existing = FindMutable(peer_key);
+  if (!existing) {
+    EndpointRecord rec;
+    rec.peer_id = parsed->peer_id;
+    rec.candidates.push_back(multiaddr);
+    rec.dial_index = 0;
+    SyncActiveFromIndex(rec);
+    endpoints_[peer_key] = std::move(rec);
+    NoteRegistered(false, {}, {}, endpoints_.at(peer_key));
+    return true;
+  }
+  if (existing->peer_id != parsed->peer_id) {
+    return Error("amp dial book: the address names another peer than the key's");
+  }
+  if (std::any_of(existing->candidates.begin(), existing->candidates.end(),
+                  [&](const std::string& candidate) { return SameAddress(candidate, multiaddr); })) {
+    return false;
+  }
+  if (existing->candidates.size() >= kMaxCandidatesPerKey) {
+    return Error("amp dial book: the key's candidates are full");
+  }
+  existing->candidates.push_back(multiaddr); // behind: the dial index and the address dialled stay
+  if (existing->candidates.size() == 1) {
+    existing->dial_index = 0;
+    SyncActiveNotingChange(*existing);
+  }
+  return true;
 }
 
-bool DialBook::RemoveEndpoint(const DialKey& /*peer_key*/, const std::string& /*multiaddr*/) {
-  return false;
+bool DialBook::RemoveEndpoint(const DialKey& peer_key, const std::string& multiaddr) {
+  EndpointRecord* rec = FindMutable(peer_key);
+  if (!rec || multiaddr.empty()) {
+    return false;
+  }
+  const auto it = std::find_if(rec->candidates.begin(), rec->candidates.end(),
+                               [&](const std::string& candidate) { return SameAddress(candidate, multiaddr); });
+  if (it == rec->candidates.end() || IsProvedAddress(peer_key, multiaddr)) {
+    return false;
+  }
+  if (rec->candidates.size() == 1) {
+    UnregisterEndpoint(peer_key);
+    return true;
+  }
+  if (it == rec->candidates.begin()) {
+    return false; // the first: put in front since, by whoever registered it
+  }
+  const auto position = static_cast<size_t>(it - rec->candidates.begin());
+  rec->candidates.erase(it);
+  if (rec->dial_index == position) {
+    rec->dial_index = 0; // it was dialled next: the first is again
+  } else if (rec->dial_index > position) {
+    --rec->dial_index;
+  }
+  SyncActiveNotingChange(*rec);
+  return true;
 }
 
 void DialBook::UnregisterEndpoint(const DialKey& peer_key) {
