@@ -812,12 +812,16 @@ Roe<void> ChannelMux::AcceptFrame(ChannelFrame frame) {
       (type == ChannelFrameType::Data || type == ChannelFrameType::Frag)) {
     // A lossy channel we are opening, and the peer sends on it: only the end that took our OPEN can (a refusal is an
     // OpenAck with its result, never data), and our id is never used again. It opens as with the OpenAck, lost on the
-    // way or behind; one that comes later finds it open.
+    // way or behind; one that comes later finds it open. The frame waits with what came ahead of it (a CLOSE sent
+    // after it), so all are read in the peer's order.
     open_resends_.erase(id);
+    if (auto held = HoldFrame(std::move(frame)); !held) {
+      return held;
+    }
     channel->state = ChannelState::Open;
     FlushPendingOpenData(id);
     DrainHeld(id);
-    channel = ChannelById(id);
+    return Roe<void>();
   }
   if (!channel || channel->state == ChannelState::Opening) {
     if (!channel && EndedRecently(id)) {
