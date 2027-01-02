@@ -169,7 +169,8 @@ public:
   void Start();
   /**
    * Ends the runtime's links and work. A wait under way (`AwaitChannelOpen`, `EnsureAssociation`) gets no callback,
-   * then or after a later `Start`; what its callback captured is released by the time Stop returns.
+   * then or after a later `Start`; what its callback captured is released by the time Stop returns. A wait begun once
+   * Stop has dropped those is answered as the lane runs again, as a post made then is run.
    */
   void Stop();
   bool IsStarted() const;

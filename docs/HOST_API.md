@@ -329,7 +329,9 @@ Reliable class's OPEN and OPEN_ACK go once, on the link's reliable path. Nothing
 
 **v10.5.1: an open under way at `Stop` gets no answer.** A wait for a channel's open (`AwaitChannelOpen`) and a wait
 for an association (`EnsureAssociation`) under way when `Stop` is called get no callback, then or after a later
-`Start`, and what their callbacks captured is released by the time `Stop` returns. No new name.
+`Start`, and what their callbacks captured is released by the time `Stop` returns. A wait begun once `Stop` has
+dropped those (after it returned, or from another thread as it runs) is answered as the lane runs again, as a post
+made then is run. No new name.
 
 The order: these docs (#69); the verbs above (#70); the driver (`AmpDriver`, #71, with the host's pump thread as the
 internal `DriverThread` and its tests); the port (`ProtocolPort`); then v7.2.0. Each is additive.

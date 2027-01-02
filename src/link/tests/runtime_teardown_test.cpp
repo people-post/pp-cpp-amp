@@ -7,6 +7,7 @@
 
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <utility>
 
 // A task still queued when its runtime goes is destroyed with it, and what it holds may post to that runtime as it
@@ -223,6 +224,38 @@ TEST(RuntimeTeardownTest, WhatAWaitsCallbackCapturedIsReleasedWhenStopReturns) {
   w->h->runtime_a->Stop();
   EXPECT_EQ(*w->gone, WaitsAtAStop::kWaits * 7) << "each callback went with the stop, and each of its posts too";
   EXPECT_EQ(*w->ran, 0);
+}
+
+// A wait begun once Stop has dropped those under way is answered as the lane runs again, as a post made then is run: an
+// open on a link the stop ended hears LinkGone, one for a key with no link its deadline, a dial nobody answers fails.
+TEST(RuntimeTeardownTest, AWaitBegunAfterAStopIsAnsweredWhenTheLaneRunsAgain) {
+  ASSERT_GE(sodium_init(), 0);
+  auto w = WaitsAtAStop::Make();
+  ASSERT_NE(w, nullptr);
+  AmpTestHarness& h = *w->h;
+  AmpRuntime& rt = *h.runtime_a;
+  const auto link = rt.ConnectedLinkFor("b");
+  ASSERT_TRUE(link.has_value());
+  rt.Stop();
+
+  std::optional<pp::amp::ChannelOpenErr> on_link;
+  std::optional<pp::amp::ChannelOpenErr> no_link;
+  std::optional<bool> dialled;
+  rt.AwaitChannelOpen(*link, 9, hours{1}, [&](pp::amp::ChannelOpenRoe r) { on_link = r.error().GetCode(); });
+  rt.AwaitChannelOpen("nobody", 11, milliseconds{100},
+                      [&](pp::amp::ChannelOpenRoe r) { no_link = r.error().GetCode(); });
+  rt.EnsureAssociation("c", [&](pp::amp::LinkRoe r) { dialled = static_cast<bool>(r); });
+  EXPECT_FALSE(on_link || no_link || dialled) << "not at the call";
+
+  rt.Start();
+  for (int i = 0; i < 120 && !(on_link && no_link && dialled); ++i) {
+    h.clock->Advance(1000); // a dial's timeouts run out within these two minutes
+    h.PumpBoth();
+  }
+  EXPECT_EQ(on_link, pp::amp::ChannelOpenErr::LinkGone);
+  EXPECT_EQ(no_link, pp::amp::ChannelOpenErr::Timeout);
+  EXPECT_EQ(dialled, false);
+  EXPECT_EQ(*w->answered, 0) << "the waits under way at the stop stay unanswered";
 }
 
 /** When destroyed, cancels a timer and removes a tick of `rt`, named after it was made. */
