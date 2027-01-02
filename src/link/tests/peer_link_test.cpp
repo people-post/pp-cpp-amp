@@ -6120,6 +6120,42 @@ TEST(PeerLinkTest, EnsureAssociationDialsTheAddressRegisteredDuringItsDial) {
   EXPECT_TRUE(fixture->mgr_a->IsConnected("bob"));
 }
 
+// A list registered while a dial to bob's silent address is out keeps that address but puts bob's own first: when the
+// silent attempt ends, the dial goes on to bob's own address, untried in this dial, and reaches him. No DialFailed: the
+// dial did not miss every candidate.
+TEST(PeerLinkTest, AListRegisteredDuringADialThatKeepsItsAddressBehindIsWalkedFromItsFirstUntriedCandidate) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  auto good = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
+  ASSERT_TRUE(static_cast<bool>(good));
+  const std::string silent = "/ip4/203.0.113.1/udp/59999/adp/2/p2p/QmBob";
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {silent}, AddressProof::Unproven)));
+  fixture->mgr_a->Book().Config().dial_attempt_timeout = std::chrono::milliseconds(30);
+  fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(300);
+  std::vector<LinkEvent> events;
+  fixture->mgr_a->AddLinkEventListener([&](const LinkEvent& event) { events.push_back(event); });
+  std::optional<bool> associated;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = result.isOk(); });
+  for (int i = 0; i < 2; ++i) {
+    fixture->PumpBoth();
+    fixture->clock->Advance(5);
+  }
+  ASSERT_FALSE(associated.has_value()) << "the dial to the silent address is out";
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {*good, silent}, AddressProof::Unproven)));
+  for (size_t i = 0; i < 2000 && !associated; ++i) {
+    fixture->PumpBoth();
+    fixture->clock->Advance(5);
+  }
+  ASSERT_TRUE(associated.has_value());
+  EXPECT_TRUE(*associated);
+  EXPECT_EQ(fixture->mgr_a->Book().Find("bob")->multiaddr, *good);
+  fixture->PumpBoth();
+  for (const LinkEvent& event : events) {
+    EXPECT_NE(event.kind, LinkEvent::Kind::DialFailed) << "the dial reached bob";
+  }
+}
+
 // A relay listed with its public address first and a dead container address second.
 // The public address answers but its handshake is slow (a distant node, a VPN): it keeps the full dial
 // budget instead of giving way to the fallback at the short per-candidate budget.
