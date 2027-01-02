@@ -1,5 +1,7 @@
 #include "support/amp_test_harness.h"
 
+#include "amp/link/PeerLinkManager.h"
+
 #include <gtest/gtest.h>
 #include <sodium.h>
 
@@ -140,6 +142,45 @@ TEST(RuntimeTeardownTest, AStopDropsWhatItsDroppedTasksPostAsTheyGo) {
   (void)rt.Drive();
   EXPECT_EQ(*ran, 0);
   EXPECT_TRUE(posted_after) << "after the stop, posts are taken again";
+}
+
+// An open awaited at a stop, by key, by link or for a key with no link, gets no answer: the stop ends it, and what its
+// callback held goes by the time Stop returns (what that posts as it goes is dropped too). None answers after a restart.
+TEST(RuntimeTeardownTest, AnOpenAwaitedAtAStopGetsNoAnswerAndWhatItsCallbackHeldGoesWithTheStop) {
+  ASSERT_GE(sodium_init(), 0);
+  auto created = AmpTestHarness::Create();
+  ASSERT_TRUE(created.isOk());
+  auto h = std::move(created.value());
+  AmpRuntime& rt = *h->runtime_a;
+  ASSERT_TRUE(static_cast<bool>(h->mgr_a().RegisterEndpoint("b", h->ma_b)));
+  bool associated = false;
+  h->mgr_a().EnsureAssociation("b", [&](pp::amp::LinkRoe result) { associated = static_cast<bool>(result); });
+  h->PumpUntil([&] { return associated; });
+  const auto link = rt.ConnectedLinkFor("b");
+  ASSERT_TRUE(link.has_value());
+
+  const auto gone = std::make_shared<int>(0);
+  const auto ran = std::make_shared<int>(0);
+  const auto ticks = std::make_shared<int>(0);
+  const auto answered = std::make_shared<int>(0);
+  const auto holding = [&]() -> pp::amp::ChannelOpenCb {
+    auto held = std::make_shared<PostsCountedWhenDestroyed>(rt, gone, ran, ticks);
+    return [held, answered](pp::amp::ChannelOpenRoe) { ++*answered; };
+  };
+  rt.AwaitChannelOpen("b", 7, hours{1}, holding());
+  rt.AwaitChannelOpen(*link, 9, hours{1}, holding());
+  rt.AwaitChannelOpen("nobody", 11, hours{1}, holding());
+  rt.Stop();
+  EXPECT_EQ(*gone, 3 * 7) << "each callback went with the stop, and what it posted as it went was dropped";
+  EXPECT_EQ(*answered, 0);
+
+  rt.Start();
+  for (int i = 0; i < 3; ++i) {
+    h->clock->Advance(2 * 3600 * 1000); // past every wait's hour
+    (void)rt.Drive();
+  }
+  EXPECT_EQ(*answered, 0) << "nothing answers after a restart";
+  EXPECT_EQ(*ran, 0);
 }
 
 /** When destroyed, cancels a timer and removes a tick of `rt`, named after it was made. */
