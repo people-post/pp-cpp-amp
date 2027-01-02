@@ -408,7 +408,7 @@ private:
   std::function<bool(std::span<const uint8_t>)> lose_for_test_;
   std::map<uint32_t, ControlResend> open_resends_;
   std::map<uint32_t, ControlResend> ack_resends_;
-  /** Forget the resends whose channel ended, opened (an OPEN's) or was spoken on by the opener (an OpenAck's). */
+  /** Forget the resends whose channel ended, or opened (an OPEN's), or is not open here (an OpenAck's). */
   void PruneControlResends();
   /** Start a channel's resend when its class is lossy and fewer than kControlResendChannelsAtMost are running. */
   void StartControlResend(std::map<uint32_t, ControlResend>& resends, const ChannelRecord& channel);

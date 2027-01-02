@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <charconv>
-#include <iterator>
 #include <mutex>
 #include <string_view>
 #include <unordered_map>
@@ -803,8 +802,8 @@ Roe<void> ChannelMux::AcceptFrame(ChannelFrame frame) {
       QosForClass(channel->policy.cls) != adp::QosClass::Reliable &&
       (type == ChannelFrameType::Data || type == ChannelFrameType::Frag)) {
     // A lossy channel we are opening, and the peer sends on it: only the end that took our OPEN can (a refusal is an
-    // OpenAck with its result, never data), and our id is never used again. It opens as with the OpenAck, which
-    // may have been lost; one that comes later finds it open.
+    // OpenAck with its result, never data), and our id is never used again. It opens as with the OpenAck, lost on the
+    // way or behind; one that comes later finds it open.
     open_resends_.erase(id);
     channel->state = ChannelState::Open;
     FlushPendingOpenData(id);
