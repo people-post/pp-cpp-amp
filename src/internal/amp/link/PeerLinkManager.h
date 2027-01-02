@@ -298,6 +298,12 @@ public:
    * @return number of links dropped.
    */
   size_t CloseAllLinks();
+  /**
+   * Ends every channel-open wait (AwaitChannelOpen, WhenChannelOpen) with no answer: their callbacks are destroyed
+   * before it returns, outside the strand. AmpRuntime::Stop calls it while it drops its queues, so what a callback
+   * posts as it goes is dropped too.
+   */
+  void DropChannelOpenWaiters();
 
   /**
    * Amp-internal / tests — prefer WithLiveLink / snapshots for product.

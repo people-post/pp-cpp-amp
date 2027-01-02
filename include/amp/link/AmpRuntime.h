@@ -167,6 +167,10 @@ public:
   const std::string& LocalPeerId() const;
 
   void Start();
+  /**
+   * Ends the runtime's links and work. A wait under way (`AwaitChannelOpen`, `EnsureAssociation`) gets no callback,
+   * then or after a later `Start`; what its callback captured is released by the time Stop returns.
+   */
   void Stop();
   bool IsStarted() const;
 
