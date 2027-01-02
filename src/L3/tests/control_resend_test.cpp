@@ -353,22 +353,25 @@ TEST(ControlResendTest, AReliableOpenAndAnOpenAtAFixedIdGoOnce) {
 }
 
 // A channel that ends while its OPEN, or its OpenAck, is in its resends: nothing more is sent, and no timer is left.
+// The receiver's CLOSE (lost here) ends its resends as its RESET does.
 TEST(ControlResendTest, AChannelThatEndsSendsNoMoreOpensOrOpenAcks) {
-  for (const bool opener_ends : {true, false}) {
+  for (const int kind : {0, 1, 2}) { // 0 the opener resets; 1 the receiver resets; 2 the receiver closes
     auto p = Pair::Make();
     ASSERT_TRUE(p);
-    (opener_ends ? p->a : p->b).silent = true;
+    const bool opener = kind == 0;
+    (opener ? p->a : p->b).silent = true;
     auto id = p->A().OpenOutbound(kMedia, Media());
     ASSERT_TRUE(static_cast<bool>(id));
     p->Advance(300);
-    const ChannelFrameType type = opener_ends ? ChannelFrameType::Open : ChannelFrameType::OpenAck;
-    End& end = opener_ends ? p->a : p->b;
-    ASSERT_EQ(end.Count(type, *id), 2U) << opener_ends;
-    ChannelMux& mux = opener_ends ? p->A() : p->B();
-    ASSERT_TRUE(static_cast<bool>(mux.ResetChannel(*id)));
+    const ChannelFrameType type = opener ? ChannelFrameType::Open : ChannelFrameType::OpenAck;
+    End& end = opener ? p->a : p->b;
+    ASSERT_EQ(end.Count(type, *id), 2U) << kind;
+    ChannelMux& mux = opener ? p->A() : p->B();
+    ASSERT_TRUE(static_cast<bool>(kind == 2 ? mux.CloseChannel(*id) : mux.ResetChannel(*id)));
+    p->Advance(10);
+    EXPECT_FALSE(mux.NextTickDueMs(p->now).has_value()) << kind;
     p->Advance(30'000);
-    EXPECT_EQ(end.Count(type, *id), 2U) << opener_ends;
-    EXPECT_FALSE(mux.NextTickDueMs(p->now).has_value()) << opener_ends;
+    EXPECT_EQ(end.Count(type, *id), 2U) << kind;
   }
 }
 
