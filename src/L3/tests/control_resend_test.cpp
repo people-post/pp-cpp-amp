@@ -13,6 +13,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace pp::amp {
@@ -34,6 +35,8 @@ struct End {
   int lose_opens = 0;
   int lose_acks = 0;
   bool silent = false;
+  /** Run once a frame of this end's has been read at the other (within the send: a same-stack answer). */
+  std::function<void(const ChannelFrame&)> after;
 
   size_t Count(const ChannelFrameType type, const std::optional<uint32_t> id = std::nullopt) const {
     size_t n = 0;
@@ -98,6 +101,9 @@ struct Pair {
       return Roe<void>();
     }
     (void)to.OnFrameInbound(wire);
+    if (from.after) {
+      from.after(*frame);
+    }
     return Roe<void>();
   }
 
@@ -400,6 +406,84 @@ TEST(ControlResendTest, ALinkThatGoesSendsNoMoreOpensOrOpenAcks) {
   EXPECT_EQ(p->b.Count(ChannelFrameType::OpenAck, *id), 2U);
   EXPECT_FALSE(p->A().NextTickDueMs(p->now).has_value());
   EXPECT_FALSE(p->B().NextTickDueMs(p->now).has_value());
+}
+
+// The receiver's OpenAck sent again comes after this end closed the channel (its CLOSE lost on the way): the channel
+// stays closing, a DATA after it is not read, and it is not counted open. So too for a channel the peer's frame opened.
+TEST(ControlResendTest, AnOpenAckAfterACloseLeavesTheChannelClosing) {
+  for (const bool by_frame : {false, true}) {
+    auto p = Pair::Make();
+    ASSERT_TRUE(p);
+    if (by_frame) {
+      p->b.lose_acks = 1;
+    }
+    auto id = p->A().OpenOutbound(kMedia, Media());
+    ASSERT_TRUE(static_cast<bool>(id));
+    ASSERT_TRUE(p->b_channel.has_value());
+    p->A().SetDataHandler(*id, [&p](uint32_t, std::vector<uint8_t>) { ++p->a_got; });
+    if (by_frame) {
+      ASSERT_TRUE(static_cast<bool>(p->B().SendData(*p->b_channel, std::vector<uint8_t>(20, 2))));
+      ASSERT_EQ(p->a_got, 1);
+    }
+    ASSERT_EQ(p->A().State(*id), ChannelState::Open) << by_frame;
+    p->a.silent = true; // A's CLOSE is lost: B goes on sending its OpenAck
+    ASSERT_TRUE(static_cast<bool>(p->A().CloseChannel(*id)));
+    p->Advance(300);
+    ASSERT_GE(p->b.Count(ChannelFrameType::OpenAck, *id), 2U) << by_frame;
+    EXPECT_EQ(p->A().State(*id), ChannelState::Closing) << by_frame;
+    ASSERT_TRUE(static_cast<bool>(p->B().SendData(*p->b_channel, std::vector<uint8_t>(20, 3))));
+    EXPECT_EQ(p->a_got, by_frame ? 1 : 0) << by_frame << ": not read";
+    std::unordered_map<std::string, size_t> open;
+    p->A().CountOpenChannels(open);
+    EXPECT_EQ(open[kMedia], 0U) << by_frame;
+  }
+}
+
+// A receiver whose channel ends within its OpenAck's send (a same-stack answer: the opener's RESET) does not tell its
+// protocol handler of it.
+TEST(ControlResendTest, AChannelThatEndsWithinItsOpenAcksSendIsNotHandedOn) {
+  auto p = Pair::Make();
+  ASSERT_TRUE(p);
+  p->b.after = [&p](const ChannelFrame& frame) {
+    if (frame.header.frame_type == ChannelFrameType::OpenAck) {
+      (void)p->A().ResetChannel(frame.header.channel_id);
+    }
+  };
+  auto id = p->A().OpenOutbound(kMedia, Media());
+  ASSERT_TRUE(static_cast<bool>(id));
+  EXPECT_EQ(p->B().State(*id), ChannelState::Closed);
+  EXPECT_EQ(p->b_took, 0);
+  p->Advance(10'000);
+  EXPECT_EQ(p->b.Count(ChannelFrameType::OpenAck, *id), 1U);
+}
+
+// A receiver before v10.5 has no "ended here" guard: a repeat of an OPEN whose channel it ended (its RESET lost on the
+// way) is taken as a new open and answered, as an OPEN the network delivers late is. Both ends then hold the channel
+// open: the opener its first, the receiver a second one at the same id. A receiver of this release takes none.
+TEST(ControlResendTest, ARepeatOfAnOpenAfterItsChannelEndedAtAReceiverOfEachRelease) {
+  for (const bool receiver_new : {true, false}) {
+    auto p = Pair::Make();
+    ASSERT_TRUE(p);
+    p->B().SetControlResendForTest(receiver_new);
+    p->b.lose_acks = receiver_new ? 6 : 1; // every OpenAck of the first channel lost
+    auto id = p->A().OpenOutbound(kMedia, Media());
+    ASSERT_TRUE(static_cast<bool>(id));
+    ASSERT_EQ(p->b_took, 1);
+    p->b.silent = true; // B's RESET is lost
+    ASSERT_TRUE(static_cast<bool>(p->B().ResetChannel(*id)));
+    p->b.silent = false;
+    p->b.lose_acks = 0;
+    p->Advance(10'000);
+    if (receiver_new) {
+      EXPECT_EQ(p->b_took, 1) << "not taken again";
+      EXPECT_EQ(p->B().State(*id), ChannelState::Closed);
+      EXPECT_EQ(p->A().State(*id), ChannelState::Opening);
+    } else {
+      EXPECT_EQ(p->b_took, 2) << "taken as new";
+      EXPECT_EQ(p->B().State(*id), ChannelState::Open);
+      EXPECT_EQ(p->A().State(*id), ChannelState::Open);
+    }
+  }
 }
 
 } // namespace
