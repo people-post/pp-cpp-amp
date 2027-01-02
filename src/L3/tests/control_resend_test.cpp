@@ -247,8 +247,8 @@ TEST(ControlResendTest, OnlyAFrameWithDataOpensAndARefusalAfterItEndsTheChannel)
   }
 }
 
-// OpenAck lost and the receiver sending at once (2000 frames, more than a channel may hold): the first opens the channel
-// and every one is read; nothing waits, and the channel is not reset.
+// OpenAck lost and the receiver sending at once (2000 frames, more than a channel may hold): the first opens the
+// channel and every one is read; nothing waits, and the channel is not reset.
 TEST(ControlResendTest, NothingIsHeldForAChannelThePeersFrameOpened) {
   auto p = Pair::Make();
   ASSERT_TRUE(p);
@@ -352,19 +352,24 @@ TEST(ControlResendTest, AReliableOpenAndAnOpenAtAFixedIdGoOnce) {
   EXPECT_FALSE(p->A().NextTickDueMs(p->now).has_value());
 }
 
-// A channel that ends while its OPEN is in its resends: nothing more is sent, and no timer is left.
-TEST(ControlResendTest, AChannelThatEndsSendsNoMoreOpens) {
-  auto p = Pair::Make();
-  ASSERT_TRUE(p);
-  p->a.silent = true;
-  auto id = p->A().OpenOutbound(kMedia, Media());
-  ASSERT_TRUE(static_cast<bool>(id));
-  p->Advance(300);
-  ASSERT_EQ(p->a.Count(ChannelFrameType::Open, *id), 2U);
-  ASSERT_TRUE(static_cast<bool>(p->A().ResetChannel(*id)));
-  p->Advance(30'000);
-  EXPECT_EQ(p->a.Count(ChannelFrameType::Open, *id), 2U);
-  EXPECT_FALSE(p->A().NextTickDueMs(p->now).has_value());
+// A channel that ends while its OPEN, or its OpenAck, is in its resends: nothing more is sent, and no timer is left.
+TEST(ControlResendTest, AChannelThatEndsSendsNoMoreOpensOrOpenAcks) {
+  for (const bool opener_ends : {true, false}) {
+    auto p = Pair::Make();
+    ASSERT_TRUE(p);
+    (opener_ends ? p->a : p->b).silent = true;
+    auto id = p->A().OpenOutbound(kMedia, Media());
+    ASSERT_TRUE(static_cast<bool>(id));
+    p->Advance(300);
+    const ChannelFrameType type = opener_ends ? ChannelFrameType::Open : ChannelFrameType::OpenAck;
+    End& end = opener_ends ? p->a : p->b;
+    ASSERT_EQ(end.Count(type, *id), 2U) << opener_ends;
+    ChannelMux& mux = opener_ends ? p->A() : p->B();
+    ASSERT_TRUE(static_cast<bool>(mux.ResetChannel(*id)));
+    p->Advance(30'000);
+    EXPECT_EQ(end.Count(type, *id), 2U) << opener_ends;
+    EXPECT_FALSE(mux.NextTickDueMs(p->now).has_value()) << opener_ends;
+  }
 }
 
 // A link that goes (its mux detaches every channel) sends no OPEN and no OpenAck after, at either end, and leaves no
@@ -385,6 +390,8 @@ TEST(ControlResendTest, ALinkThatGoesSendsNoMoreOpensOrOpenAcks) {
   for (auto& notice : p->B().DetachAllChannels()) {
     notice();
   }
+  EXPECT_FALSE(p->A().NextTickDueMs(p->now).has_value()) << "at once";
+  EXPECT_FALSE(p->B().NextTickDueMs(p->now).has_value()) << "at once";
   p->Advance(30'000);
   EXPECT_EQ(p->a.Count(ChannelFrameType::Open, *id), 2U);
   EXPECT_EQ(p->b.Count(ChannelFrameType::OpenAck, *id), 2U);
