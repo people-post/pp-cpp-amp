@@ -459,7 +459,9 @@ private:
    */
   bool AdmitDialLocked(const std::string& peer_key, bool own, LinkCb& on_complete);
   /** Start outbound dial for `peer_key`; waiters must already be queued. Strand-locked. */
-  void BeginOutboundDialLocked(const std::string& peer_key);
+  /** How an attempt begins: a new one (the dial's rules pick its candidate), or a name going on after its own lookup. */
+  enum class AttemptBegin : uint8_t { Next, AfterItsLookup };
+  void BeginOutboundDialLocked(const std::string& peer_key, AttemptBegin begin = AttemptBegin::Next);
   /**
    * The active candidate is a hostname without a fresh address: resolve it, then dial. The resolution holds a place
    * among the dials in flight (max_concurrent_dials) until it is answered or runs past dial_timeout. Locked.
@@ -676,6 +678,10 @@ private:
    * A dial's facts for its DialFailed, from its begin (the first waiter) to its end (EndDialLocked): when it began
    * (Amp clock), the attempt in flight, and the proved addresses its failed attempts went to, each with its family.
    */
+  struct FailedAttempt {
+    LinkEvent event;
+    LinkRoe result;
+  };
   struct DialFacts {
     int64_t started_ms = 0;
     std::optional<DialAttempt> attempt;
@@ -688,7 +694,15 @@ private:
      * first candidate none of them names (DialBook::AdvanceDialCandidate). It goes with the facts, at the dial's end.
      */
     std::vector<std::string> tried;
+    /** An attempt's failure, with its next attempt due at Tick: the dial's end if that attempt cannot begin. */
+    std::optional<FailedAttempt> failed;
   };
+  /** `peer_key`'s DialFailed for its attempt on `handle`, read while that link is live. */
+  LinkEvent DialFailedEventLocked(const std::string& peer_key, LinkHandle handle, LinkDropReason reason) const;
+  /** `peer_key`'s dial ends on an attempt's failure: its backoff armed; `event`, its DialFailed, returned to fire. */
+  LinkEvent EndDialOnFailureLocked(const std::string& peer_key, LinkEvent event);
+  /** `peer_key`'s dial has no candidate to begin: it ends on its last attempt's failure, or with no DialFailed. */
+  void EndDialMissedLocked(const std::string& peer_key);
   /** Make `peer_key`'s next untried candidate the active one; false when none is left or the dial is at its most. */
   bool AdvanceDialLocked(const std::string& peer_key);
   /** A candidate of `peer_key`'s that `tried` does not name is left, and the dial is not at its most attempts. */

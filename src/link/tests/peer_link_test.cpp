@@ -6410,6 +6410,107 @@ TEST(PeerLinkTest, ADialFedNewListsOfAddressesWithNoRouteEndsAtItsMostAttemptsWi
   EXPECT_EQ(failed, 1) << "the dial's end is its DialFailed";
 }
 
+// A list naming only a name the dial tried, registered while a later name's lookup is out: the answer finds the list
+// changed, and with no untried candidate left the dial ends there, not at that name's address again.
+TEST(PeerLinkTest, AListOfATriedNameRegisteredDuringALookupEndsTheDial) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  const auto name = [](const size_t i) { return "/dns4/bob" + std::to_string(i) + ".test/udp/2000/adp/2/p2p/QmBob"; };
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {name(0)})));
+  std::optional<LinkRoe> outcome;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { outcome = std::move(result); });
+  ASSERT_EQ(resolver.requests.size(), 1u);
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {name(1)})));
+  resolver.answer(adp::IpEndpoint::V4(203, 0, 113, 9, 2000)); // bob0: the list changed, the dial goes on to bob1
+  fixture->PumpBoth();
+  ASSERT_EQ(resolver.requests.size(), 1u);
+  EXPECT_EQ(resolver.requests.front().host, "bob1.test");
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {name(0)}))); // tried already
+  resolver.answer(adp::IpEndpoint::V4(203, 0, 113, 10, 2000)); // bob1: the list changed, to one tried name
+  for (int i = 0; i < 20 && !outcome; ++i) {
+    fixture->PumpBoth(); // no time passes: nothing untried is left
+  }
+  ASSERT_TRUE(outcome.has_value()) << "the dial went to an address it had tried";
+  EXPECT_FALSE(outcome->isOk());
+  EXPECT_TRUE(resolver.requests.empty());
+}
+
+// An attempt fails before the dial's end with an untried candidate left; its next attempt is due at the next round,
+// which comes after the end: no attempt begins, and the dial ends on that failure, with its DialFailed.
+TEST(PeerLinkTest, ANextAttemptDueAfterTheDialsEndDoesNotBeginAndTheDialFailsOnce) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  fixture->mgr_a->Book().Config().dial_attempt_timeout = std::chrono::milliseconds(30);
+  fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(300);
+  std::vector<LinkEvent> events;
+  fixture->mgr_a->AddLinkEventListener([&](const LinkEvent& event) { events.push_back(event); });
+  std::vector<std::string> no_route;
+  for (int i = 0; i < 2; ++i) {
+    const auto at = adp::IpEndpoint::V4(203, 0, 113, static_cast<uint8_t>(1 + i), 59999);
+    fixture->io_a->SetUnreachable(at, true);
+    no_route.push_back(*FormatAdpMultiaddr(at, "QmBob"));
+  }
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", no_route, AddressProof::Unproven)));
+  std::optional<LinkRoe> outcome;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { outcome = std::move(result); });
+  const auto attempts = [&] {
+    return std::count_if(events.begin(), events.end(), [](const LinkEvent& event) {
+      return event.kind == LinkEvent::Kind::Dropped && !event.was_connected && event.remote;
+    });
+  };
+  // The first attempt's hello finds no route as it is sent: it fails at once, and its next is due at the next round.
+  ASSERT_EQ(fixture->mgr_a->Book().ConcurrentDials(), 0u);
+  ASSERT_FALSE(outcome.has_value());
+  fixture->clock->Advance(300 + 15 * 30); // the next round comes at the dial's end
+  for (int i = 0; i < 10 && !outcome; ++i) {
+    fixture->pump_a->Pump();
+    fixture->pump_a->Tick();
+  }
+  fixture->PumpBoth();
+  ASSERT_TRUE(outcome.has_value());
+  EXPECT_FALSE(outcome->isOk());
+  EXPECT_EQ(attempts(), 1) << "no attempt at or after the dial's end";
+  EXPECT_EQ(std::count_if(events.begin(), events.end(),
+                          [](const LinkEvent& event) { return event.kind == LinkEvent::Kind::DialFailed; }),
+            1);
+}
+
+// An address fails, the dial goes on to a name, and while its lookup is out a list naming only the tried address
+// comes: the dial ends at the lookup's answer, as one that ends at a name's lookup does, with no DialFailed: the
+// address's failure is not its last attempt's.
+TEST(PeerLinkTest, ADialEndedWhileANamesLookupIsOutFiresNoDialFailedForAnEarlierAttempt) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  std::vector<LinkEvent> events;
+  fixture->mgr_a->AddLinkEventListener([&](const LinkEvent& event) { events.push_back(event); });
+  const auto at = adp::IpEndpoint::V4(203, 0, 113, 1, 59999);
+  fixture->io_a->SetUnreachable(at, true);
+  const std::string no_route = *FormatAdpMultiaddr(at, "QmBob");
+  const std::string name = "/dns4/bob.test/udp/2000/adp/2/p2p/QmBob";
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {no_route, name}, AddressProof::Unproven)));
+  std::optional<LinkRoe> outcome;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { outcome = std::move(result); });
+  for (int i = 0; i < 10 && resolver.requests.empty(); ++i) { // the address fails at once; the name is next
+    fixture->PumpBoth();
+  }
+  ASSERT_EQ(resolver.requests.size(), 1u);
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {no_route}, AddressProof::Unproven)));
+  resolver.answer(adp::IpEndpoint::V4(203, 0, 113, 9, 2000)); // the list changed, to the tried address alone
+  fixture->PumpBoth();
+  ASSERT_TRUE(outcome.has_value());
+  EXPECT_FALSE(outcome->isOk());
+  EXPECT_EQ(std::count_if(events.begin(), events.end(),
+                          [](const LinkEvent& event) { return event.kind == LinkEvent::Kind::DialFailed; }),
+            0);
+}
+
 TEST(PeerLinkTest, AfterAFullMissTheNextDialTriesTheFirstCandidateAgain) {
   ASSERT_GE(sodium_init(), 0);
   auto fixture = PeerLinkFixture::Create();
