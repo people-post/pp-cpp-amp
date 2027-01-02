@@ -136,7 +136,8 @@ none: its resends end with it. An end before v10.5 sends each frame once: a lost
 recovered, and a lost OPEN_ACK to such a receiver opens the channel at the receiver's first frame on it. Such a receiver
 also takes a repeat of an OPEN whose channel it ended (its CLOSE or RESET lost on the way) as a new open, as it takes an
 OPEN the network delivers late: it answers, and both ends hold the channel open, the receiver's a new one at the same
-id.
+id. Such an opener takes an OPEN_ACK in any state: one sent again after it closed its channel opens its record there
+again, as a late first one does, until the receiver's CLOSE or RESET, its read timeout, or the link ends it.
 
 ### Failure propagation
 
