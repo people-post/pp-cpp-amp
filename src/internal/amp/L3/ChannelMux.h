@@ -244,6 +244,14 @@ public:
 
   /** Test hook — send an encoded frame on the mux transport as if `channel_id` sent it. */
   Roe<void> InjectFrameForTest(uint32_t channel_id, std::vector<uint8_t> frame);
+  /**
+   * Tests: off, this mux sends no OPEN again, answers no repeat of one, opens none of its channels on the peer's frame,
+   * and takes a repeat of an OPEN whose channel ended here as a new open, as an end before v10.5 (StartOpenResend,
+   * HandleOpen, AcceptFrame).
+   */
+  void SetControlResendForTest(bool on) { control_resend_ = on; }
+  /** Tests: a frame `lose` returns true for is not sent; the send reports it went (a loss on the way). */
+  void SetLoseForTest(std::function<bool(std::span<const uint8_t> wire)> lose) { lose_for_test_ = std::move(lose); }
 
   /**
    * Sweep expired FRAG partial-assembly state on every channel, reset channels
@@ -286,6 +294,12 @@ private:
     MessageReassembly reassembly;
     /** Tick time the read_timeout clock last (re)started; -1 = restart on the next Tick. */
     int64_t read_clock_ms = -1;
+    /** Opened here at an id of our own range (OpenOutbound without a fixed id): such an id is never used again. */
+    bool dynamic = false;
+    /** Opened by the peer (its OPEN taken here). */
+    bool taken = false;
+    /** OpenAcks sent for repeats of the peer's OPEN (at most kOpenAcksAgainAtMost). */
+    int open_acks_again = 0;
   };
 
   ChannelRecord* ChannelById(uint32_t channel_id);
@@ -379,6 +393,32 @@ private:
   std::deque<uint32_t> ended_recently_;
   static constexpr size_t kEndedKept = 256;
   void NoteEnded(uint32_t channel_id);
+  bool EndedRecently(uint32_t channel_id) const;
+
+  /**
+   * A channel of a class that is not Reliable sends its OPEN as a lossy frame: it is sent again while no word has come
+   * back (docs/contracts/AMP-CHANNEL.md § A lossy channel's open), until the channel opens or ends. 250 ms after the
+   * first send, then twice the last wait, at most 5 times. The receiver keeps no schedule: it answers each repeat.
+   */
+  struct OpenResend {
+    int64_t next_ms = 0;
+    int64_t wait_ms = 0;
+    int sent = 0;
+  };
+  static constexpr int64_t kOpenResendFirstMs = 250;
+  static constexpr int kOpenResendsAtMost = 5;
+  /** OpenAcks a lossy channel the peer opened gets for repeats of its OPEN: what an opener of this release sends. */
+  static constexpr int kOpenAcksAgainAtMost = kOpenResendsAtMost;
+  bool control_resend_ = true;
+  std::function<bool(std::span<const uint8_t>)> lose_for_test_;
+  std::map<uint32_t, OpenResend> open_resends_;
+  /** Forget the resends whose channel ended or opened. */
+  void PruneOpenResends();
+  /** Start a channel's resend when its class is lossy. */
+  void StartOpenResend(const ChannelRecord& channel);
+  void TickOpenResends(int64_t now_ms);
+  Roe<void> SendOpen(ChannelRecord& channel);
+  Roe<void> SendOpenAck(ChannelRecord& channel);
   std::unordered_map<std::string, InboundOpenHandler> protocol_handlers_;
   // Dual-open: initiator uses odd ids, responder even (see ChannelMux ctor).
   uint32_t next_dynamic_id_ = 1;

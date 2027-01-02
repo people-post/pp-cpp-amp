@@ -98,7 +98,8 @@ TC004). A link hands its reliable packets up as they arrive (the handshake's pla
 - a reliable channel's DATA, FRAG and CLOSE are read in its `channel_seq` order — one that arrives early waits for the
   ones before it; one already read is dropped;
 - a frame of a channel whose OPEN has not been read yet (or, on the opener's side, whose OPEN_ACK has not come back)
-  waits until it opens, and is dropped if the open is refused;
+  waits until it opens, and is dropped if the open is refused; on the opener's side of a lossy channel, the peer's
+  DATA or FRAG opens it instead (§ A lossy channel's open);
 - OPEN, OPEN_ACK and RESET are read at once; a RESET drops what its channel held;
 - what waits is bounded (1024 frames a channel, 8192 a link: more and the channel is reset as a bad message) and goes
   after the reassembly timeout when its channel never opened.
@@ -106,6 +107,36 @@ TC004). A link hands its reliable packets up as they arrive (the handshake's pla
 Messages on **different** channels of one link may arrive in another order than sent: a lost packet of one channel no
 longer holds the others back. Nothing changes on the wire: a sender of any version is read the same way, and a reader
 before v9 (in order across the link) is a case of the rule above.
+
+### A lossy channel's open (v10.5)
+
+A channel of a class whose QoS is BestEffort (Realtime) has its OPEN and OPEN_ACK sent as lossy frames, so either can be
+lost on the way. The opener's schedule is the only clock; nothing changes on the wire.
+
+- **The opener** sends the OPEN of such a channel again 250 ms after it first went, then after 500, 1000, 2000 and 4000
+  ms: 5 more at most. It stops when the channel opens or ends. Only a channel opened at an id of the opener's own range
+  is resent; a Reliable class's OPEN, and an open at a fixed id, go once.
+- **The receiver** keeps no schedule. It answers a repeat of an OPEN whose lossy channel the peer opened and which is
+  open here with its OPEN_ACK, one for each repeat, at most 5 times a channel; past that, and while the channel is
+  closing, nothing. A repeat takes nothing from the open budget and is never refused. A repeat of an OPEN whose channel
+  is among the last 256 that ended here on the link opens nothing and is not answered; one that ended before those is
+  a new OPEN. An OPEN refused here leaves no record: its repeat is a new OPEN, refused again, under the open budget as
+  any.
+- **The peer's first DATA or FRAG** on a channel the opener holds as opening opens it: the peer took the OPEN, and its
+  OPEN_ACK is lost on the way. It is read with what the peer sent ahead of it, in the peer's order (a CLOSE sent after
+  it comes after it). A CLOSE first does not open it; a RESET ends it; a refusing OPEN_ACK after it opened ends it.
+- **An OPEN_ACK** that is not a refusal opens only a channel that is opening: one behind the peer's first frame, or an
+  answer that crosses the opener's close, finds the channel open or closing here and changes nothing. A refusing one
+  ends the channel in any state it has here.
+- A link that goes ends every resend on it: nothing is sent after, and no timer is left.
+
+Bounds, toward a peer that answers nothing: one channel's OPEN goes 6 times in 7.75 s; n lossy channels opening at once
+send n + 5n OPENs, n at most the channel cap. A receiver sends at most 6 OPEN_ACKs for a channel: the first, and 5
+answers. A channel opened and ended in a loop sends none again: its resends end with it. An end before v10.5 sends each
+frame once and answers no repeat: a lost OPEN from such an opener is not recovered, nor a lost OPEN_ACK to it; a lost
+OPEN_ACK from such a receiver opens the channel at the receiver's first frame on it. Such a receiver also takes a repeat
+of an OPEN whose channel it ended (its CLOSE or RESET lost on the way) as a new open, as it takes an OPEN the network
+delivers late: it answers, and both ends hold the channel open, the receiver's a new one at the same id.
 
 ### Failure propagation
 
