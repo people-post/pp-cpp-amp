@@ -472,7 +472,8 @@ Roe<uint32_t> ChannelMux::OpenOutbound(const std::string& protocol_id, ChannelPo
   if (!sent) {
     return sent.error();
   }
-  if (channel->dynamic) {
+  // Found again: an answer can come within the send (a refusal ends the record).
+  if (channel = ChannelById(id); channel && channel->dynamic && channel->state == ChannelState::Opening) {
     StartControlResend(open_resends_, *channel);
   }
   return id;
@@ -639,13 +640,14 @@ Roe<void> ChannelMux::HandleOpen(ChannelFrame frame) {
     pending_terminal_handlers_.erase(it);
   }
 
-  ChannelRecord& taken = channels_.at(frame.header.channel_id);
-  auto sent = SendOpenAck(taken);
+  const uint32_t taken_id = frame.header.channel_id;
+  auto sent = SendOpenAck(channels_.at(taken_id));
   if (!sent) {
     return sent;
   }
-  if (taken.id != kCapabilityChannelId) {
-    StartControlResend(ack_resends_, taken);
+  // Found again: the opener's answer can come within the send (a RESET ends the record).
+  if (const auto* taken = ChannelById(taken_id); taken && taken_id != kCapabilityChannelId) {
+    StartControlResend(ack_resends_, *taken);
   }
   if (const auto it = protocol_handlers_.find(frame.open.protocol_id); it != protocol_handlers_.end()) {
     if (it->second) {

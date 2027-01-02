@@ -214,6 +214,7 @@ TEST(ControlResendTest, APeersFragmentOpensAChannelWhoseOpenAckIsLost) {
 // it; a refusing OpenAck after a frame opened it ends it.
 TEST(ControlResendTest, OnlyAFrameWithDataOpensAndARefusalAfterItEndsTheChannel) {
   for (const int kind : {0, 1, 2}) { // 0 CLOSE first; 1 RESET first; 2 DATA, then a refusing OpenAck
+    std::optional<std::string> ended;
     auto p = Pair::Make();
     ASSERT_TRUE(p);
     p->B().SetControlResendForTest(false);
@@ -221,7 +222,6 @@ TEST(ControlResendTest, OnlyAFrameWithDataOpensAndARefusalAfterItEndsTheChannel)
     auto id = p->A().OpenOutbound(kMedia, Media());
     ASSERT_TRUE(static_cast<bool>(id));
     ASSERT_TRUE(p->b_channel.has_value());
-    std::optional<std::string> ended;
     p->A().SetTerminalHandler(*id, [&ended](uint32_t, const std::string& why) { ended = why; });
     if (kind == 0) {
       ASSERT_TRUE(static_cast<bool>(p->B().CloseChannel(*p->b_channel)));
@@ -250,6 +250,7 @@ TEST(ControlResendTest, OnlyAFrameWithDataOpensAndARefusalAfterItEndsTheChannel)
 // OpenAck lost and the receiver sending at once (2000 frames, more than a channel may hold): the first opens the
 // channel and every one is read; nothing waits, and the channel is not reset.
 TEST(ControlResendTest, NothingIsHeldForAChannelThePeersFrameOpened) {
+  std::optional<std::string> ended;
   auto p = Pair::Make();
   ASSERT_TRUE(p);
   p->B().SetControlResendForTest(false);
@@ -257,7 +258,6 @@ TEST(ControlResendTest, NothingIsHeldForAChannelThePeersFrameOpened) {
   auto id = p->A().OpenOutbound(kMedia, Media());
   ASSERT_TRUE(static_cast<bool>(id));
   ASSERT_TRUE(p->b_channel.has_value());
-  std::optional<std::string> ended;
   p->A().SetTerminalHandler(*id, [&ended](uint32_t, const std::string& why) { ended = why; });
   p->A().SetDataHandler(*id, [&p](uint32_t, std::vector<uint8_t>) { ++p->a_got; });
   for (int i = 0; i < 2000; ++i) {
