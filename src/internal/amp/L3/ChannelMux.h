@@ -245,9 +245,9 @@ public:
   /** Test hook — send an encoded frame on the mux transport as if `channel_id` sent it. */
   Roe<void> InjectFrameForTest(uint32_t channel_id, std::vector<uint8_t> frame);
   /**
-   * Tests: off, this mux sends no OPEN or OpenAck again, opens none of its channels on the peer's frame, takes a
-   * repeat of an OPEN whose channel ended here as a new open, and lets an OpenAck open a channel in any state, as an
-   * end before v10.5 (StartControlResend, AcceptFrame, HandleOpen, HandleOpenAck).
+   * Tests: off, this mux sends no OPEN again, answers no repeat of one, opens none of its channels on the peer's frame,
+   * and takes a repeat of an OPEN whose channel ended here as a new open, as an end before v10.5 (StartOpenResend,
+   * HandleOpen, AcceptFrame).
    */
   void SetControlResendForTest(bool on) { control_resend_ = on; }
   /** Tests: a frame `lose` returns true for is not sent; the send reports it went (a loss on the way). */
@@ -296,6 +296,10 @@ private:
     int64_t read_clock_ms = -1;
     /** Opened here at an id of our own range (OpenOutbound without a fixed id): such an id is never used again. */
     bool dynamic = false;
+    /** Opened by the peer (its OPEN taken here). */
+    bool taken = false;
+    /** OpenAcks sent for repeats of the peer's OPEN (at most kOpenAcksAgainAtMost). */
+    int open_acks_again = 0;
   };
 
   ChannelRecord* ChannelById(uint32_t channel_id);
@@ -392,28 +396,27 @@ private:
   bool EndedRecently(uint32_t channel_id) const;
 
   /**
-   * A channel of a class that is not Reliable sends its OPEN, and answers with its OpenAck, as a lossy frame: each is
-   * sent again while no word has come back (docs/contracts/AMP-CHANNEL.md § A lossy channel's open). The OPEN until the
-   * channel opens or ends; the OpenAck until the opener sends anything on the channel, or it ends. 250 ms after the
-   * first send, then twice the last wait, at most 5 times; at most 4 channels of a link at once (past that, once).
+   * A channel of a class that is not Reliable sends its OPEN as a lossy frame: it is sent again while no word has come
+   * back (docs/contracts/AMP-CHANNEL.md § A lossy channel's open), until the channel opens or ends. 250 ms after the
+   * first send, then twice the last wait, at most 5 times. The receiver keeps no schedule: it answers each repeat.
    */
-  struct ControlResend {
+  struct OpenResend {
     int64_t next_ms = 0;
     int64_t wait_ms = 0;
     int sent = 0;
   };
-  static constexpr int64_t kControlResendFirstMs = 250;
-  static constexpr int kControlResendsAtMost = 5;
-  static constexpr size_t kControlResendChannelsAtMost = 4;
+  static constexpr int64_t kOpenResendFirstMs = 250;
+  static constexpr int kOpenResendsAtMost = 5;
+  /** The OpenAcks a lossy channel the peer opened gets for repeats of its OPEN: what an opener of this release sends. */
+  static constexpr int kOpenAcksAgainAtMost = kOpenResendsAtMost;
   bool control_resend_ = true;
   std::function<bool(std::span<const uint8_t>)> lose_for_test_;
-  std::map<uint32_t, ControlResend> open_resends_;
-  std::map<uint32_t, ControlResend> ack_resends_;
-  /** Forget the resends whose channel ended, or opened (an OPEN's), or is not open here (an OpenAck's). */
-  void PruneControlResends();
-  /** Start a channel's resend when its class is lossy and fewer than kControlResendChannelsAtMost are running. */
-  void StartControlResend(std::map<uint32_t, ControlResend>& resends, const ChannelRecord& channel);
-  void TickControlResends(int64_t now_ms);
+  std::map<uint32_t, OpenResend> open_resends_;
+  /** Forget the resends whose channel ended or opened. */
+  void PruneOpenResends();
+  /** Start a channel's resend when its class is lossy. */
+  void StartOpenResend(const ChannelRecord& channel);
+  void TickOpenResends(int64_t now_ms);
   Roe<void> SendOpen(ChannelRecord& channel);
   Roe<void> SendOpenAck(ChannelRecord& channel);
   std::unordered_map<std::string, InboundOpenHandler> protocol_handlers_;

@@ -320,11 +320,12 @@ over the key's own addresses through each. Changed answers of `AppendEndpoint`, 
 and changed contracts of `UnregisterEndpoint` and both registrations; no new name.
 
 **v10.5: a lossy channel opens through a lost OPEN or OPEN_ACK.** A Realtime channel's OPEN and OPEN_ACK go as lossy
-frames; the ends send them again, from 250 ms on at doubling waits, 5 more at most, and the peer's first DATA or FRAG on
-it opens the channel at the opener (docs/contracts/AMP-CHANNEL.md § A lossy channel's open). A host's `AwaitChannelOpen`
-on such a channel answers that it opened when one of the two is lost on the way, where one end is of this release (a
-lost OPEN needs an opener of this release). A Reliable class's OPEN and OPEN_ACK go once, on the link's reliable path.
-Nothing on the wire changes; no new name.
+frames; the opener sends its OPEN again, from 250 ms on at doubling waits, 5 more at most; the receiver answers each
+repeat with its OPEN_ACK, at most 5 times a channel; and the peer's first DATA or FRAG on it opens the channel at the
+opener (docs/contracts/AMP-CHANNEL.md § A lossy channel's open). A host's `AwaitChannelOpen` on such a channel answers
+that it opened when one of the two is lost on the way, where the opener is of this release (or, for a lost OPEN_ACK, the
+receiver sends on the channel). A Reliable class's OPEN and OPEN_ACK go once, on the link's reliable path. Nothing on
+the wire changes; no new name.
 
 The order: these docs (#69); the verbs above (#70); the driver (`AmpDriver`, #71, with the host's pump thread as the
 internal `DriverThread` and its tests); the port (`ProtocolPort`); then v7.2.0. Each is additive.

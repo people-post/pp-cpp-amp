@@ -8122,8 +8122,8 @@ TEST(PeerLinkTest, AMediaChannelWhoseOpenOrOpenAckIsLostOpens) {
         const auto result = OpenWithOneLoss({relayed, lost, released}, kBudgetMs);
         ASSERT_TRUE(result.has_value()) << what;
         EXPECT_EQ(result->lost, 1) << what;
-        if (lost == ChannelFrameType::Open && released == 1) {
-          // The limit: a lost OPEN is sent again only by an opener of this release.
+        if (released == 1) {
+          // The limit: only an opener of this release sends its OPEN again, and the receiver answers only a repeat.
           EXPECT_EQ(result->took_ms, kBudgetMs) << what;
         } else if (lost == ChannelFrameType::OpenAck && released == 2) {
           EXPECT_LT(result->took_ms, 250) << what; // at the receiver's first frame

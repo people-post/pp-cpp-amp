@@ -148,25 +148,32 @@ TEST(ControlResendTest, AnOpenLostOnceIsSentAgainAndTheChannelOpens) {
   }
 }
 
-// One OpenAck lost, and an opener before v10.5 (it sends its OPEN once): the receiver sends its OpenAck again 250 ms
-// on, the channel opens, the opener's first frame on it ends the receiver's resends.
-TEST(ControlResendTest, AnOpenAckLostOnceIsSentAgainAndTheChannelOpens) {
-  auto p = Pair::Make();
-  ASSERT_TRUE(p);
-  p->A().SetControlResendForTest(false);
-  p->b.lose_acks = 1;
-  auto id = p->A().OpenOutbound(kMedia, Media());
-  ASSERT_TRUE(static_cast<bool>(id));
-  EXPECT_EQ(p->b_took, 1);
-  EXPECT_EQ(p->A().State(*id), ChannelState::Opening) << "lost";
-  const auto took = p->UntilOpen(*id, 15'000);
-  ASSERT_TRUE(took.has_value());
-  EXPECT_EQ(*took, 250);
-  ASSERT_TRUE(static_cast<bool>(p->A().SendData(*id, std::vector<uint8_t>(20, 1))));
-  p->Advance(10'000);
-  EXPECT_EQ(p->b_got, 1);
-  EXPECT_EQ(p->b.Count(ChannelFrameType::OpenAck, *id), 2U) << "no more once the opener spoke";
-  EXPECT_EQ(p->a.Count(ChannelFrameType::Open, *id), 1U);
+// One OpenAck lost: the opener's OPEN sent again 250 ms on meets the receiver's answer, and the channel opens. The
+// receiver keeps no schedule: an opener before v10.5 (it sends its OPEN once) gets no second OpenAck, and its channel
+// stays opening.
+TEST(ControlResendTest, AnOpenAckLostOnceIsAnsweredAtTheOpenersRepeat) {
+  for (const bool opener_new : {true, false}) {
+    auto p = Pair::Make();
+    ASSERT_TRUE(p);
+    p->A().SetControlResendForTest(opener_new);
+    p->b.lose_acks = 1;
+    auto id = p->A().OpenOutbound(kMedia, Media());
+    ASSERT_TRUE(static_cast<bool>(id));
+    EXPECT_EQ(p->b_took, 1);
+    EXPECT_EQ(p->A().State(*id), ChannelState::Opening) << "lost";
+    const auto took = p->UntilOpen(*id, 15'000);
+    if (opener_new) {
+      ASSERT_TRUE(took.has_value());
+      EXPECT_EQ(*took, 250);
+      EXPECT_EQ(p->a.Count(ChannelFrameType::Open, *id), 2U);
+      EXPECT_EQ(p->b.Count(ChannelFrameType::OpenAck, *id), 2U) << "the first and the answer";
+    } else {
+      EXPECT_FALSE(took.has_value());
+      EXPECT_EQ(p->a.Count(ChannelFrameType::Open, *id), 1U);
+      EXPECT_EQ(p->b.Count(ChannelFrameType::OpenAck, *id), 1U) << "no schedule at the receiver";
+    }
+    EXPECT_FALSE(p->B().NextTickDueMs(p->now).has_value());
+  }
 }
 
 // One OpenAck lost, and a receiver before v10.5 (it answers once, and a repeat of the same OPEN not at all): the
@@ -295,12 +302,12 @@ TEST(ControlResendTest, AnOpenNobodyAnswersGoesSixTimesAtMost) {
   EXPECT_FALSE(p->A().NextTickDueMs(p->now).has_value()) << "no timer left";
 }
 
-// At most 4 channels of a link in their resends at once, opener's and receiver's together: the others go once. Tried
-// at 0, 1, 4 and 255 opens toward a peer that answers nothing, and at the receiver of as many opens whose answers are
-// all lost.
-TEST(ControlResendTest, AtMostFourChannelsOfALinkAreSentAgain) {
+// Every lossy channel opening at an id of the opener's range is sent again, 5 times at most: n opening toward a peer
+// that answers nothing send n + 5n OPENs. Tried at 0, 1, 4 and 255 opens. A receiver whose answers are all lost sends
+// as many OpenAcks: the first, and one for each repeat.
+TEST(ControlResendTest, EachOpeningLossyChannelIsSentAgainFiveTimesAtMost) {
   for (const int opens : {0, 1, 4, 255}) {
-    const size_t resent = static_cast<size_t>(std::min(opens, 4)) * 5;
+    const auto all = static_cast<size_t>(opens) * 6;
     {
       auto p = Pair::Make();
       ASSERT_TRUE(p);
@@ -309,21 +316,42 @@ TEST(ControlResendTest, AtMostFourChannelsOfALinkAreSentAgain) {
         ASSERT_TRUE(static_cast<bool>(p->A().OpenOutbound(kMedia, Media())));
       }
       p->Advance(60'000);
-      EXPECT_EQ(p->a.Count(ChannelFrameType::Open), static_cast<size_t>(opens) + resent) << opens;
+      EXPECT_EQ(p->a.Count(ChannelFrameType::Open), all) << opens;
     }
     {
       auto p = Pair::Make();
       ASSERT_TRUE(p);
-      p->A().SetControlResendForTest(false);
       p->b.silent = true;
       for (int i = 0; i < opens; ++i) {
         ASSERT_TRUE(static_cast<bool>(p->A().OpenOutbound(kMedia, Media())));
       }
       p->Advance(60'000);
       EXPECT_EQ(p->b_took, opens);
-      EXPECT_EQ(p->b.Count(ChannelFrameType::OpenAck), static_cast<size_t>(opens) + resent) << opens;
+      EXPECT_EQ(p->b.Count(ChannelFrameType::OpenAck), all) << opens;
     }
   }
+}
+
+// Channels the opener only reads from take nothing at the receiver: with 4 of them open, a 5th whose OpenAck is lost
+// opens at the answer to its repeat, and the receiver's own open whose OPEN is lost opens at its resend.
+TEST(ControlResendTest, QuietChannelsLeaveEveryOtherOpenItsRecovery) {
+  auto p = Pair::Make();
+  ASSERT_TRUE(p);
+  for (int i = 0; i < 4; ++i) {
+    auto quiet = p->A().OpenOutbound(kMedia, Media());
+    ASSERT_TRUE(static_cast<bool>(quiet));
+    ASSERT_EQ(p->A().State(*quiet), ChannelState::Open);
+  }
+  p->b.lose_acks = 1;
+  auto fifth = p->A().OpenOutbound(kMedia, Media());
+  ASSERT_TRUE(static_cast<bool>(fifth));
+  EXPECT_EQ(p->UntilOpen(*fifth, 15'000), std::optional<int64_t>(250));
+  p->A().SetProtocolHandler(kMedia, [](uint32_t, const std::string&) {});
+  p->b.lose_opens = 1;
+  auto own = p->B().OpenOutbound(kMedia, Media());
+  ASSERT_TRUE(static_cast<bool>(own));
+  p->Advance(300);
+  EXPECT_EQ(p->B().State(*own), ChannelState::Open);
 }
 
 // A Reliable channel's OPEN and OpenAck go once here (the link's reliable path resends them), and so does an open at a
@@ -391,8 +419,9 @@ TEST(ControlResendTest, ALinkThatGoesSendsNoMoreOpensOrOpenAcks) {
   EXPECT_FALSE(p->B().NextTickDueMs(p->now).has_value());
 }
 
-// The receiver's OpenAck sent again comes after this end closed the channel (its CLOSE lost on the way): the channel
-// stays closing, a DATA after it is not read, and it is not counted open. So too for a channel the peer's frame opened.
+// An OpenAck behind the opener's close (the answer to a repeat, crossing the CLOSE; or the first, late) finds the
+// channel closing: it stays closing, a DATA after it is not read, and it is not counted open. So too for a channel the
+// peer's frame opened.
 TEST(ControlResendTest, AnOpenAckAfterACloseLeavesTheChannelClosing) {
   for (const bool by_frame : {false, true}) {
     auto p = Pair::Make();
@@ -409,10 +438,14 @@ TEST(ControlResendTest, AnOpenAckAfterACloseLeavesTheChannelClosing) {
       ASSERT_EQ(p->a_got, 1);
     }
     ASSERT_EQ(p->A().State(*id), ChannelState::Open) << by_frame;
-    p->a.silent = true; // A's CLOSE is lost: B goes on sending its OpenAck
+    p->a.silent = true; // A's CLOSE is lost
     ASSERT_TRUE(static_cast<bool>(p->A().CloseChannel(*id)));
-    p->Advance(300);
-    ASSERT_GE(p->b.Count(ChannelFrameType::OpenAck, *id), 2U) << by_frame;
+    ChannelFrame ack;
+    ack.header.frame_type = ChannelFrameType::OpenAck;
+    ack.header.channel_id = *id;
+    auto wire = ChannelWire::Encode(ack);
+    ASSERT_TRUE(static_cast<bool>(wire));
+    (void)p->A().OnFrameInbound(*wire);
     EXPECT_EQ(p->A().State(*id), ChannelState::Closing) << by_frame;
     ASSERT_TRUE(static_cast<bool>(p->B().SendData(*p->b_channel, std::vector<uint8_t>(20, 3))));
     EXPECT_EQ(p->a_got, by_frame ? 1 : 0) << by_frame << ": not read";
@@ -440,25 +473,26 @@ TEST(ControlResendTest, AChannelThatEndsWithinItsOpenAcksSendIsNotHandedOn) {
   EXPECT_EQ(p->b.Count(ChannelFrameType::OpenAck, *id), 1U);
 }
 
-// A receiver before v10.5 has no "ended here" guard: a repeat of an OPEN whose channel it ended (its RESET lost on the
-// way) is taken as a new open and answered, as an OPEN the network delivers late is. Both ends then hold the channel
-// open: the opener its first, the receiver a second one at the same id. A receiver of this release takes none.
+// A repeat of an OPEN whose channel the receiver ended (its RESET lost on the way): a receiver of this release gives it
+// no answer and takes no channel (the opener stays opening). One before v10.5 has no "ended here" guard: it takes the
+// repeat as a new open and answers it, as it takes an OPEN the network delivers late. Both ends then hold the channel
+// open: the opener its first, the receiver a second one at the same id.
 TEST(ControlResendTest, ARepeatOfAnOpenAfterItsChannelEndedAtAReceiverOfEachRelease) {
   for (const bool receiver_new : {true, false}) {
     auto p = Pair::Make();
     ASSERT_TRUE(p);
     p->B().SetControlResendForTest(receiver_new);
-    p->b.lose_acks = receiver_new ? 6 : 1; // every OpenAck of the first channel lost
+    p->b.lose_acks = 1;
     auto id = p->A().OpenOutbound(kMedia, Media());
     ASSERT_TRUE(static_cast<bool>(id));
     ASSERT_EQ(p->b_took, 1);
     p->b.silent = true; // B's RESET is lost
     ASSERT_TRUE(static_cast<bool>(p->B().ResetChannel(*id)));
     p->b.silent = false;
-    p->b.lose_acks = 0;
     p->Advance(10'000);
     if (receiver_new) {
       EXPECT_EQ(p->b_took, 1) << "not taken again";
+      EXPECT_EQ(p->b.Count(ChannelFrameType::OpenAck, *id), 1U) << "not answered";
       EXPECT_EQ(p->B().State(*id), ChannelState::Closed);
       EXPECT_EQ(p->A().State(*id), ChannelState::Opening);
     } else {
@@ -466,55 +500,6 @@ TEST(ControlResendTest, ARepeatOfAnOpenAfterItsChannelEndedAtAReceiverOfEachRele
       EXPECT_EQ(p->B().State(*id), ChannelState::Open);
       EXPECT_EQ(p->A().State(*id), ChannelState::Open);
     }
-  }
-}
-
-// An opener before v10.5 lets an OpenAck open a channel in any state. A receiver of this release sends its OpenAck
-// again, so one can come after that opener closed the channel with nothing sent on it (its CLOSE lost on the way): its
-// closing record is open again. The same record, and the same counts, as that opener holds today when its first
-// OpenAck comes late, after it closed a channel that was opening. Nothing more is sent on it at either end past the
-// receiver's resends, and the receiver's own end of the channel ends both records.
-TEST(ControlResendTest, AnOpenAckAgainAfterAnOldOpenerClosedOpensItThereAsALateOneDoes) {
-  for (const bool late_first : {false, true}) { // false: the receiver's resend; true: the first OpenAck, late
-    auto p = Pair::Make();
-    ASSERT_TRUE(p);
-    p->A().SetControlResendForTest(false);
-    ChannelPolicy policy = Media();
-    policy.keepalive = KeepaliveTier::Warm;
-    if (late_first) {
-      p->B().SetControlResendForTest(false);
-      p->b.lose_acks = 1; // held up on the way: it comes below, after the close
-    }
-    auto id = p->A().OpenOutbound(kMedia, policy);
-    ASSERT_TRUE(static_cast<bool>(id));
-    ASSERT_TRUE(p->b_channel.has_value());
-    ASSERT_EQ(p->A().State(*id), late_first ? ChannelState::Opening : ChannelState::Open);
-    p->a.silent = true; // A's CLOSE is lost
-    ASSERT_TRUE(static_cast<bool>(p->A().CloseChannel(*id)));
-    ASSERT_EQ(p->A().State(*id), ChannelState::Closing);
-    const size_t a_sent = p->a.sent.size();
-    if (late_first) {
-      ChannelFrame ack;
-      ack.header.frame_type = ChannelFrameType::OpenAck;
-      ack.header.channel_id = *id;
-      auto wire = ChannelWire::Encode(ack);
-      ASSERT_TRUE(static_cast<bool>(wire));
-      (void)p->A().OnFrameInbound(*wire);
-    }
-    p->Advance(30'000);
-    EXPECT_EQ(p->A().State(*id), ChannelState::Open) << late_first;
-    EXPECT_EQ(p->B().State(*id), ChannelState::Open) << late_first;
-    std::unordered_map<std::string, size_t> open;
-    p->A().CountOpenChannels(open);
-    EXPECT_EQ(open[kMedia], 1U) << late_first;
-    EXPECT_TRUE(p->A().HasOpenChannelsBesidesCapability()) << late_first;
-    EXPECT_EQ(p->A().ChannelsKeepaliveTier(), KeepaliveTier::Warm) << late_first;
-    EXPECT_EQ(p->a.sent.size(), a_sent) << late_first << ": nothing more from the opener";
-    EXPECT_EQ(p->b.Count(ChannelFrameType::OpenAck, *id), late_first ? 1U : 6U) << late_first;
-    EXPECT_FALSE(p->A().NextTickDueMs(p->now).has_value()) << late_first;
-    EXPECT_FALSE(p->B().NextTickDueMs(p->now).has_value()) << late_first;
-    ASSERT_TRUE(static_cast<bool>(p->B().CloseChannel(*id)));
-    EXPECT_EQ(p->A().State(*id), ChannelState::Closed) << late_first << ": the receiver's CLOSE ends it";
   }
 }
 
@@ -592,6 +577,112 @@ TEST(ControlResendTest, APeersDataOpensNoReliableChannelAndNoneAtAFixedId) {
     EXPECT_EQ(p->A().State(*id), ChannelState::Opening) << reliable;
     EXPECT_EQ(p->a_got, 0) << reliable;
   }
+}
+
+/** The OPEN of channel `id` as A sent it, handed to B again `times` times; the OpenAcks B sends for them. */
+size_t RepeatOpen(Pair& p, const uint32_t id, const int times) {
+  const ChannelFrame* open = nullptr;
+  for (const auto& f : p.a.sent) {
+    if (f.header.frame_type == ChannelFrameType::Open && f.header.channel_id == id) {
+      open = &f;
+    }
+  }
+  if (!open) {
+    return 0;
+  }
+  auto wire = ChannelWire::Encode(*open);
+  if (!wire) {
+    return 0;
+  }
+  const size_t before = p.b.Count(ChannelFrameType::OpenAck, id);
+  for (int i = 0; i < times; ++i) {
+    (void)p.B().OnFrameInbound(*wire);
+  }
+  return p.b.Count(ChannelFrameType::OpenAck, id) - before;
+}
+
+// The receiver answers a repeat of an OPEN whose lossy channel is open here with its OpenAck, at most 5 times a
+// channel; past that, nothing. The answers take nothing from the open budget: a new OPEN after them is taken, with no
+// budget and with room for one.
+TEST(ControlResendTest, ARepeatOfAnOpenIsAnsweredAtMostFiveTimesAChannel) {
+  for (const uint32_t budget : {0U, 2U}) {
+    for (const int repeats : {0, 5, 6, 255}) {
+      auto p = Pair::Make();
+      ASSERT_TRUE(p);
+      p->B().SetOpenBudget(OpenBudget{.per_window = budget, .window_ms = 60'000});
+      auto id = p->A().OpenOutbound(kMedia, Media());
+      ASSERT_TRUE(static_cast<bool>(id));
+      ASSERT_EQ(p->A().State(*id), ChannelState::Open);
+      EXPECT_EQ(RepeatOpen(*p, *id, repeats), static_cast<size_t>(std::min(repeats, 5))) << repeats;
+      auto next = p->A().OpenOutbound(kMedia, Media());
+      ASSERT_TRUE(static_cast<bool>(next));
+      EXPECT_EQ(p->A().State(*next), ChannelState::Open) << budget << " " << repeats << ": taken";
+      EXPECT_EQ(p->b_took, 2);
+    }
+  }
+}
+
+// A repeat meets the receiver's record: open, one OpenAck; closing (its CLOSE lost), none; ended here, none (the
+// guard); an OPEN of a Reliable channel or at a fixed id, none. An OPEN the receiver refused left no record: its repeat
+// is a new OPEN, refused again (a lost refusal is sent again), and under the open budget as any new OPEN.
+TEST(ControlResendTest, ARepeatOfAnOpenIsAnsweredOnlyWhileItsLossyChannelIsOpenHere) {
+  {
+    auto p = Pair::Make();
+    ASSERT_TRUE(p);
+    auto id = p->A().OpenOutbound(kMedia, Media());
+    ASSERT_TRUE(static_cast<bool>(id));
+    EXPECT_EQ(RepeatOpen(*p, *id, 1), 1U) << "open";
+    p->b.silent = true;
+    ASSERT_TRUE(static_cast<bool>(p->B().CloseChannel(*id)));
+    EXPECT_EQ(RepeatOpen(*p, *id, 1), 0U) << "closing";
+    ASSERT_TRUE(static_cast<bool>(p->B().ResetChannel(*id)));
+    EXPECT_EQ(RepeatOpen(*p, *id, 1), 0U) << "ended here";
+    EXPECT_EQ(p->b_took, 1);
+  }
+  {
+    auto p = Pair::Make();
+    ASSERT_TRUE(p);
+    auto reliable = p->A().OpenOutbound(kMedia, ControlJsonChannelPolicy());
+    auto fixed = p->A().OpenOutbound(kMedia, Media(), /*fixed_id=*/41);
+    ASSERT_TRUE(static_cast<bool>(reliable) && static_cast<bool>(fixed));
+    EXPECT_EQ(RepeatOpen(*p, *reliable, 1), 0U) << "Reliable";
+    EXPECT_EQ(RepeatOpen(*p, *fixed, 1), 1U) << "a fixed id open here is answered as any";
+  }
+  for (const uint32_t budget : {0U, 1U}) {
+    auto p = Pair::Make();
+    ASSERT_TRUE(p);
+    p->B().SetRefuseUnhandledOpens(true);
+    p->B().SetOpenBudget(OpenBudget{.per_window = budget, .window_ms = 60'000});
+    p->b.lose_acks = 1; // the refusal is lost
+    auto id = p->A().OpenOutbound("/test/nobody/1.0.0", Media());
+    ASSERT_TRUE(static_cast<bool>(id));
+    ASSERT_EQ(p->A().State(*id), ChannelState::Opening);
+    p->Advance(300);
+    EXPECT_EQ(p->A().State(*id), ChannelState::Closed) << budget << ": refused again";
+    EXPECT_EQ(p->b.sent.back().open_ack_result,
+              budget == 0 ? ChannelMux::kOpenAckNoHandler : ChannelMux::kOpenAckTooManyChannels)
+        << budget;
+  }
+}
+
+// A peer's OPEN at an id this end opened is not answered: only a channel the peer opened is.
+TEST(ControlResendTest, AnOpenAtAnIdOpenedHereIsNotAnswered) {
+  auto p = Pair::Make();
+  ASSERT_TRUE(p);
+  auto id = p->A().OpenOutbound(kMedia, Media());
+  ASSERT_TRUE(static_cast<bool>(id));
+  const ChannelFrame* open = nullptr;
+  for (const auto& f : p->a.sent) {
+    if (f.header.frame_type == ChannelFrameType::Open) {
+      open = &f;
+    }
+  }
+  ASSERT_NE(open, nullptr);
+  auto wire = ChannelWire::Encode(*open);
+  ASSERT_TRUE(static_cast<bool>(wire));
+  const size_t before = p->a.Count(ChannelFrameType::OpenAck);
+  (void)p->A().OnFrameInbound(*wire);
+  EXPECT_EQ(p->a.Count(ChannelFrameType::OpenAck), before);
 }
 
 } // namespace
