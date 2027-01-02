@@ -6217,6 +6217,53 @@ TEST(PeerLinkTest, ADialFedNewListsWhileItIsOutEndsAtItsMostAttemptsAndByOneFull
   }
 }
 
+// With the short budget off (dial_attempt_timeout 0), each candidate has the full budget: a list of two silent
+// addresses takes two full budgets. Lists of one new silent address each, fed while the dial is out, end it at its
+// most attempts and by that many full budgets.
+TEST(PeerLinkTest, WithTheShortBudgetOffEachCandidateHasTheFullBudgetAndADialEndsByThatManyFullBudgets) {
+  ASSERT_GE(sodium_init(), 0);
+  const auto silent = [](const int i) {
+    return "/ip4/203.0.113." + std::to_string(1 + i) + "/udp/59999/adp/2/p2p/QmBob";
+  };
+  for (const bool fed : {false, true}) {
+    auto fixture = PeerLinkFixture::Create();
+    ASSERT_TRUE(static_cast<bool>(fixture));
+    fixture->mgr_a->Book().Config().dial_attempt_timeout = std::chrono::milliseconds(0);
+    fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(300);
+    std::vector<LinkEvent> events;
+    fixture->mgr_a->AddLinkEventListener([&](const LinkEvent& event) { events.push_back(event); });
+    const std::vector<std::string> first =
+        fed ? std::vector<std::string>{silent(0)} : std::vector<std::string>{silent(0), silent(1)};
+    ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", first, AddressProof::Unproven)));
+    std::optional<bool> associated;
+    const int64_t started = fixture->clock->NowMs();
+    fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = result.isOk(); });
+    int lists = 1;
+    for (size_t i = 0; i < 20000 && !associated; ++i) {
+      fixture->PumpBoth();
+      fixture->clock->Advance(5);
+      if (fed && i % 10 == 9 && lists < 250) { // a new list every 50 ms, each naming one address not named before
+        ASSERT_TRUE(
+            static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {silent(lists)}, AddressProof::Unproven)));
+        ++lists;
+      }
+    }
+    ASSERT_TRUE(associated.has_value()) << fed;
+    EXPECT_FALSE(*associated) << fed;
+    fixture->PumpBoth();
+    size_t attempts = 0;
+    for (const LinkEvent& event : events) {
+      attempts += event.kind == LinkEvent::Kind::Dropped && !event.was_connected && event.remote ? 1 : 0;
+    }
+    const int64_t took = fixture->clock->NowMs() - started;
+    const size_t expected = fed ? PeerLinkManager::kMaxAttemptsPerDial : 2;
+    EXPECT_EQ(attempts, expected) << fed;
+    EXPECT_GE(took, 300 * static_cast<int64_t>(expected)) << fed << ": the full budget for each";
+    // Each attempt's end is seen within a tick, and its next attempt begins at the tick after (5 ms each).
+    EXPECT_LE(took, 300 * static_cast<int64_t>(expected) + 10 * static_cast<int64_t>(expected)) << fed;
+  }
+}
+
 // A dial to a silent address, then a list naming bob's own address first and the silent one behind it while it is out,
 // and bob slow to answer (his lane busy past the short budget): the attempt at bob's address has no untried candidate
 // after it (the silent one was tried), so it keeps the full budget, and the dial reaches him.

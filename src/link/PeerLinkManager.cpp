@@ -2419,26 +2419,34 @@ int64_t PeerLinkManager::HandshakeBudgetMsLocked(const PeerLink& link) const {
   // A nested handshake is not one of the record's address candidates: it keeps the full budget even when the
   // peer's record has untried addresses (its key is the peer's id, so book_.Find hits). On two long legs through
   // a relay the short budget ran out before the first answer (a US <-> China call).
-  if (link.IsCarrierBacked() || heard || dial_attempt_ms <= 0) {
+  if (link.IsCarrierBacked() || heard) {
     return budget;
   }
-  // A yielding dial gives up an address that has not answered at the short budget even as its last candidate: an
-  // address that does not answer would hold its slot (and the work waiting on it) for the whole dial_timeout, while
-  // the host's own dials keep it. One that answers is heard and keeps dial_timeout, as above.
   const auto facts = dial_facts_.find(link.PeerKey());
-  const bool dials_next = facts != dial_facts_.end() ? UntriedLeftLocked(link.PeerKey(), facts->second.tried)
-                                                     : HasCandidateAfterActiveLocked(link.PeerKey());
-  if (link.IsYielding() || dials_next) {
-    budget = std::min(budget, dial_attempt_ms);
+  if (dial_attempt_ms > 0) {
+    // A yielding dial gives up an address that has not answered at the short budget even as its last candidate: an
+    // address that does not answer would hold its slot (and the work waiting on it) for the whole dial_timeout, while
+    // the host's own dials keep it. One that answers is heard and keeps dial_timeout, as above.
+    const bool dials_next = facts != dial_facts_.end() ? UntriedLeftLocked(link.PeerKey(), facts->second.tried)
+                                                       : HasCandidateAfterActiveLocked(link.PeerKey());
+    if (link.IsYielding() || dials_next) {
+      budget = std::min(budget, dial_attempt_ms);
+    }
   }
   if (facts != dial_facts_.end()) {
-    // However many lists come while it is out, a dial's attempts that nobody answers end by the time one list of
-    // kMaxAttemptsPerDial silent addresses takes: the short budget for each but the last, the full one for that.
-    const int64_t ends_ms = facts->second.started_ms + book_.Config().dial_timeout.count() +
-                            static_cast<int64_t>(kMaxAttemptsPerDial - 1) * dial_attempt_ms;
-    budget = std::min(budget, std::max<int64_t>(0, ends_ms - link.HandshakeStartedMs()));
+    budget = std::min(budget, std::max<int64_t>(0, DialEndsMsLocked(facts->second) - link.HandshakeStartedMs()));
   }
   return budget;
+}
+
+int64_t PeerLinkManager::DialEndsMsLocked(const DialFacts& facts) const {
+  // However many lists come while it is out, a dial's attempts that nobody answers end by the time one list of the
+  // most candidates a key holds takes when none answers: the short budget for each but the last and the full one for
+  // that, or with the short budget off (0) the full one for each.
+  const int64_t full_ms = book_.Config().dial_timeout.count();
+  const int64_t short_ms = book_.Config().dial_attempt_timeout.count();
+  const auto most = static_cast<int64_t>(DialBook::kMaxCandidatesPerKey);
+  return facts.started_ms + (short_ms > 0 ? full_ms + (most - 1) * short_ms : most * full_ms);
 }
 
 bool PeerLinkManager::UntriedLeftLocked(const std::string& peer_key, const std::vector<std::string>& tried) const {

@@ -693,6 +693,8 @@ private:
   bool UntriedLeftLocked(const std::string& peer_key, const std::vector<std::string>& tried) const;
   /** No dial of `peer_key`'s is out (no facts): a candidate follows the active one. */
   bool HasCandidateAfterActiveLocked(const std::string& peer_key) const;
+  /** When the dial `facts` are of ends its attempts that nobody answers (Amp clock ms). */
+  int64_t DialEndsMsLocked(const DialFacts& facts) const;
   std::unordered_map<std::string, DialFacts> dial_facts_;
   /** `on_complete` waits for `peer_key`'s dial; the first waiter begins it, and its facts start then. */
   void JoinDialLocked(const std::string& peer_key, LinkCb on_complete);
