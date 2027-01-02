@@ -249,6 +249,8 @@ public:
    * before v10.5 (StartControlResend, AcceptFrame).
    */
   void SetControlResendForTest(bool on) { control_resend_ = on; }
+  /** Tests: a frame `lose` returns true for is not sent; the send reports it went (a loss on the way). */
+  void SetLoseForTest(std::function<bool(std::span<const uint8_t> wire)> lose) { lose_for_test_ = std::move(lose); }
 
   /**
    * Sweep expired FRAG partial-assembly state on every channel, reset channels
@@ -403,6 +405,7 @@ private:
   static constexpr int kControlResendsAtMost = 5;
   static constexpr size_t kControlResendChannelsAtMost = 4;
   bool control_resend_ = true;
+  std::function<bool(std::span<const uint8_t>)> lose_for_test_;
   std::map<uint32_t, ControlResend> open_resends_;
   std::map<uint32_t, ControlResend> ack_resends_;
   /** Forget the resends whose channel ended, opened (an OPEN's) or was spoken on by the opener (an OpenAck's). */

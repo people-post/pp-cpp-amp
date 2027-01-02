@@ -7,7 +7,9 @@
 #include "amp/link/AmpAdpCarrier.h"
 #include "crypto/MlDsa.h"
 #include "common/LogText.h"
+#include "amp/L3/AmpChannelLimits.h"
 #include "amp/L3/ChannelPolicy.h"
+#include "amp/L3/ChannelWire.h"
 #include "amp/link/AdpMultiaddr.h"
 #include "amp/link/AmpStack.h"
 #include "amp/link/DialBook.h"
@@ -31,6 +33,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -8001,6 +8004,136 @@ TEST(ProvedAnswerTest, ALinkLocalAddressDialedWithoutAScopeDoesNotMatchAReplyWit
   const auto failed = AnswerFrom(unscoped, adp::IpEndpoint::V6(fe80_7, 907, /*scope_id=*/2), false);
   ASSERT_TRUE(failed.has_value());
   EXPECT_FALSE(failed->proved_answer.has_value()) << "the stated limit: the reply carries its interface's scope";
+}
+
+// A lossy channel's open over a link (v10.5; docs/contracts/AMP-CHANNEL.md § A lossy channel's open): the OPEN, or the
+// OpenAck, lost once on the way, direct and relayed, with both ends of this release and with each end alone before it.
+constexpr const char* kLossyOpenProtocol = "/test/lossy-open/1";
+
+ChannelPolicy LossyOpenPolicy() {
+  ChannelPolicy policy;
+  policy.cls = ChannelClass::Realtime;
+  policy.max_message_bytes = AmpChannelLimits::kMaxCallMediaFrameBytes;
+  return policy;
+}
+
+/** Loses the first frame of `type` on a channel other than the capability channel; counts what it lost. */
+std::function<bool(std::span<const uint8_t>)> LoseFirst(const ChannelFrameType type, std::shared_ptr<int> lost) {
+  return [type, lost](std::span<const uint8_t> wire) {
+    if (*lost > 0) {
+      return false;
+    }
+    auto frame = ChannelWire::Decode(wire);
+    if (!frame || frame->header.frame_type != type || frame->header.channel_id == kCapabilityChannelId) {
+      return false;
+    }
+    ++*lost;
+    return true;
+  };
+}
+
+struct LossyOpen {
+  bool relayed = false;
+  ChannelFrameType lost = ChannelFrameType::Open;
+  /** The end before v10.5: 0 neither, 1 the opener, 2 the receiver. */
+  int released = 0;
+};
+
+struct LossyOpenResult {
+  int64_t took_ms = 0;
+  int lost = 0;
+};
+
+/** The time until A's channel opens (the budget when it does not); nullopt when the links do not come up. */
+std::optional<LossyOpenResult> OpenWithOneLoss(const LossyOpen& c, const int64_t budget_ms) {
+  auto fixture = PeerLinkFixture::Create();
+  if (!fixture) {
+    return std::nullopt;
+  }
+  PeerLinkFixture& f = *fixture;
+  PeerLink* a = nullptr;
+  PeerLink* b = nullptr;
+  if (c.relayed) {
+    auto nested = BringUpConnectedNested(f);
+    if (!nested) {
+      return std::nullopt;
+    }
+    a = FindNestedLink(f, nested->nested_key);
+    b = f.mgr_b->FindConnectedLinkByPeerId("QmAlice", TransportClass::Carrier);
+  } else {
+    auto bob_addr = FormatAdpMultiaddr(f.addr_b, "QmBob");
+    if (!bob_addr || !f.mgr_a->RegisterEndpoint("bob", *bob_addr)) {
+      return std::nullopt;
+    }
+    bool associated = false;
+    f.mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = static_cast<bool>(result); });
+    f.PumpUntil([&] { return associated && f.mgr_b->FindConnectedInboundLink() != nullptr; });
+    a = f.mgr_a->FindLink("bob");
+    b = f.mgr_b->FindConnectedLinkByPeerId("QmAlice", TransportClass::Adp);
+  }
+  if (!a || !b || !a->Mux() || !b->Mux()) {
+    return std::nullopt;
+  }
+  a->Mux()->SetControlResendForTest(c.released != 1);
+  b->Mux()->SetControlResendForTest(c.released != 2);
+  auto lost = std::make_shared<int>(0);
+  (c.lost == ChannelFrameType::Open ? a : b)->Mux()->SetLoseForTest(LoseFirst(c.lost, lost));
+  std::optional<LinkHandle> b_link;
+  std::optional<uint32_t> b_channel;
+  f.mgr_b->SetProtocolHandler(kLossyOpenProtocol, [&](LinkHandle link, const std::string&, uint32_t ch) {
+    b_link = link;
+    b_channel = ch;
+  });
+  bool opened = false;
+  const LinkHandle a_link = a->Handle();
+  f.mgr_a->OpenChannelOnLink(*a, kLossyOpenProtocol, LossyOpenPolicy(), [&](ChannelRoe ch) {
+    if (ch.isOk()) {
+      f.mgr_a->AwaitChannelOpenOnLink(a_link, ch.value(), std::chrono::seconds(15),
+                                      [&](const ChannelOpenRoe& open) { opened = open.isOk(); });
+    }
+  });
+  // The OpenAck lost and the receiver before v10.5: its first frame on the channel opens it (a call's media does).
+  const bool receiver_sends = c.released == 2 && c.lost == ChannelFrameType::OpenAck;
+  bool sent = false;
+  LossyOpenResult out;
+  out.took_ms = f.PumpTimed(
+      [&] {
+        if (receiver_sends && b_channel && !sent) {
+          sent = true;
+          f.mgr_b->WithLiveLink(
+              *b_link, [&](PeerLink& link) { (void)link.Mux()->SendData(*b_channel, std::vector<uint8_t>(20, 1)); });
+        }
+        return opened;
+      },
+      budget_ms);
+  out.lost = *lost;
+  return out;
+}
+
+TEST(PeerLinkTest, AMediaChannelWhoseOpenOrOpenAckIsLostOpens) {
+  ASSERT_GE(sodium_init(), 0);
+  constexpr int64_t kBudgetMs = 3000;
+  for (const bool relayed : {false, true}) {
+    for (const ChannelFrameType lost : {ChannelFrameType::Open, ChannelFrameType::OpenAck}) {
+      for (const int released : {0, 1, 2}) {
+        const std::string what = std::string(relayed ? "relayed" : "direct") + " lost " +
+                                 (lost == ChannelFrameType::Open ? "OPEN" : "OpenAck") + " released " +
+                                 std::to_string(released);
+        const auto result = OpenWithOneLoss({relayed, lost, released}, kBudgetMs);
+        ASSERT_TRUE(result.has_value()) << what;
+        EXPECT_EQ(result->lost, 1) << what;
+        if (lost == ChannelFrameType::Open && released == 1) {
+          // The limit: a lost OPEN is sent again only by an opener of this release.
+          EXPECT_EQ(result->took_ms, kBudgetMs) << what;
+        } else if (lost == ChannelFrameType::OpenAck && released == 2) {
+          EXPECT_LT(result->took_ms, 250) << what; // at the receiver's first frame
+        } else {
+          EXPECT_GE(result->took_ms, 250) << what; // at the first resend
+          EXPECT_LT(result->took_ms, 350) << what;
+        }
+      }
+    }
+  }
 }
 
 } // namespace

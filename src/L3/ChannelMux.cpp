@@ -248,6 +248,9 @@ Roe<void> ChannelMux::Transport(const adp::QosClass qos, const TrafficClass cls,
   }
   last_send_qos_ = qos;
   last_send_cls_ = cls;
+  if (lose_for_test_ && lose_for_test_(wire)) {
+    return Roe<void>();
+  }
   // The link seals at send time, not queue time: a rekey may happen while a frame waits.
   return transport_(qos, wire);
 }
