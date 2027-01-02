@@ -179,6 +179,7 @@ void RuntimeCore::Stop() {
   // posts as it goes is destroyed where it was posted. Taken out, then destroyed: a dropped task may also cancel a
   // timer or remove a tick, and those act on the emptied members.
   stopping_.store(true, std::memory_order_release);
+  links_.DropChannelOpenWaiters(); // no answer: what a wait's callback holds goes here, what it posts is refused
   {
     std::deque<IoTask> dropped_queue;
     std::deque<IoTask> dropped_deferred;

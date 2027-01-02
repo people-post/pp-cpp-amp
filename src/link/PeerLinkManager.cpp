@@ -1857,6 +1857,16 @@ size_t PeerLinkManager::CloseAllLinks() {
   return dropped;
 }
 
+void PeerLinkManager::DropChannelOpenWaiters() {
+  IoLaneMutex::SetupScope setup; // setup or teardown: may wait off the lane
+  std::vector<ChannelOpenWaiter> dropped;
+  {
+    std::lock_guard lock(strand_mu_);
+    dropped.swap(channel_open_waiters_);
+  }
+  // Destroyed here, the list already empty: a callback's captures may post or begin a wait as they go.
+}
+
 void PeerLinkManager::ClearDialBackoff(const std::string& peer_key) {
   std::lock_guard lock(strand_mu_);
   book_.ClearBackoff(peer_key);
