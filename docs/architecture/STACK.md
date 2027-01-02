@@ -415,7 +415,10 @@ Its entry points:
   many lists come while it is out. Its attempts that nobody answers end by what one list of 16
   silent addresses takes: `dial_timeout` + 15 × `dial_attempt_timeout` from its start, or with
   `dial_attempt_timeout` at 0 (no short budget: every candidate has `dial_timeout`) 16 ×
-  `dial_timeout` (v10.6).
+  `dial_timeout` (v10.6). Candidates that name a host share that time: a name's lookup ends at the
+  dial's end at the latest, and no candidate begins at or after it, so names whose lookups take
+  the time leave none to the candidates after them. A lookup whose answer finds the list replaced
+  goes on to the new list's candidate, and that attempt counts toward the 16 too.
 - **Multiaddrs may name a host.** Besides `/ip4|ip6/<ip>/udp/<port>/adp/<wire>/p2p/<id>`, a
   dial candidate may be `/dns4|dns6|dns/<host>/udp/<port>/adp/<wire>/p2p/<id>` (`dns4` asks for an
   IPv4 address, `dns6` IPv6, `dns` either; `/dnsaddr` is not supported). The name is resolved when

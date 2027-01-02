@@ -477,6 +477,8 @@ private:
   void TimeOutResolutionsLocked(int64_t now);
   /** A candidate failed before any link (its hostname did not resolve): next one, or fail waiters. Locked. */
   void FailCandidateLocked(const std::string& peer_key, const std::string& message);
+  /** `peer_key`'s dial ends with no candidate left to try: backoff armed, its waiters told `message`. */
+  void EndCandidatesMissedLocked(const std::string& peer_key, const std::string& message);
   /** Runs inside the nested link's establish_cb_ — `provisional_key` by value (caller's capture dies with the link). */
   void FinishNestedCarrier(std::string provisional_key, LinkHandle handle, LinkRoe result);
   void HandleInboundCarrierChannel(PeerLink& via_link, uint32_t channel_id);

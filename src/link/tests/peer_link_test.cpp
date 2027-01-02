@@ -6208,12 +6208,20 @@ TEST(PeerLinkTest, ADialFedNewListsWhileItIsOutEndsAtItsMostAttemptsAndByOneFull
         ++failed;
       }
     }
-    EXPECT_EQ(attempts.size(), PeerLinkManager::kMaxAttemptsPerDial) << every_ms << ": its most attempts";
     EXPECT_EQ(failed, 1) << every_ms;
     // No longer than one list of that many silent addresses: the short budget for each but the last, the full one for
-    // that (the sweep notices each end within a tick of the pump loop, 5 ms).
+    // that (the sweep notices each end within a tick of the pump loop, 5 ms). Whichever comes first ends it: its most
+    // attempts (lists every 10 ms: each attempt ends at the short budget), or that time (lists every 50 ms: an attempt
+    // at the last candidate waits for the next list, and no candidate begins at the dial's end).
     const int64_t one_full_list = 300 + static_cast<int64_t>(PeerLinkManager::kMaxAttemptsPerDial - 1) * 30;
-    EXPECT_LE(fixture->clock->NowMs() - started, one_full_list + 5 * static_cast<int64_t>(attempts.size())) << every_ms;
+    const int64_t took = fixture->clock->NowMs() - started;
+    EXPECT_LE(took, one_full_list + 5 * static_cast<int64_t>(attempts.size())) << every_ms;
+    EXPECT_LE(attempts.size(), PeerLinkManager::kMaxAttemptsPerDial) << every_ms;
+    if (every_ms == 10) {
+      EXPECT_EQ(attempts.size(), PeerLinkManager::kMaxAttemptsPerDial) << "its most attempts first";
+    } else {
+      EXPECT_GE(took, one_full_list) << "its end first, at " << attempts.size() << " attempts";
+    }
   }
 }
 
@@ -6299,6 +6307,63 @@ TEST(PeerLinkTest, APeerSlowToAnswerAtTheLastUntriedCandidateOfALaterListKeepsTh
 }
 
 // What a dial tried goes with it: after a full miss, the next dial goes to the first candidate again, then the next.
+// A dial whose list changes to one new name while each lookup is out goes to each name once and ends at its most
+// attempts, with no failure on the way: each answer finds the list changed and the dial goes on to its new name.
+TEST(PeerLinkTest, ADialFedANewNameWhileEachLookupIsOutEndsAtItsMostAttempts) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  const auto name = [](const size_t i) { return "/dns4/bob" + std::to_string(i) + ".test/udp/2000/adp/2/p2p/QmBob"; };
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {name(0)})));
+  std::optional<LinkRoe> outcome;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { outcome = std::move(result); });
+  std::vector<std::string> asked;
+  for (size_t i = 1; i <= 3 * PeerLinkManager::kMaxAttemptsPerDial && !outcome; ++i) {
+    ASSERT_EQ(resolver.requests.size(), 1u) << "one lookup out at a time";
+    asked.push_back(resolver.requests.front().host);
+    ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {name(i)})));
+    resolver.answer(adp::IpEndpoint::V4(203, 0, 113, static_cast<uint8_t>(i % 250 + 1), 2000));
+    fixture->PumpBoth();
+  }
+  fixture->PumpUntil([&] { return outcome.has_value(); }, 20);
+  ASSERT_TRUE(outcome.has_value()) << "the dial did not end; names looked up: " << asked.size();
+  EXPECT_FALSE(outcome->isOk());
+  ASSERT_EQ(asked.size(), PeerLinkManager::kMaxAttemptsPerDial);
+  for (size_t i = 0; i < asked.size(); ++i) {
+    EXPECT_EQ(asked[i], "bob" + std::to_string(i) + ".test") << "each name once, in the order the lists came";
+  }
+  EXPECT_TRUE(resolver.requests.empty()) << "no lookup after the dial's end";
+}
+
+// Names whose lookups are never answered share the dial's time: a lookup ends at the dial's end at the latest, and no
+// candidate after it begins then, so the dial ends by one full list's time (names or addresses alike).
+TEST(PeerLinkTest, ADialOverNamesWhoseLookupsAreNeverAnsweredEndsByOneFullListsTime) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  fixture->mgr_a->Book().Config().dial_attempt_timeout = std::chrono::milliseconds(30);
+  fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(300);
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  const auto name = [](const int i) { return "/dns4/bob" + std::to_string(i) + ".test/udp/2000/adp/2/p2p/QmBob"; };
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {name(0), name(1), name(2)})));
+  const int64_t started = fixture->clock->NowMs();
+  std::optional<LinkRoe> outcome;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { outcome = std::move(result); });
+  for (int i = 0; i < 200 && !outcome; ++i) {
+    fixture->clock->Advance(10);
+    fixture->PumpBoth();
+  }
+  ASSERT_TRUE(outcome.has_value());
+  EXPECT_FALSE(outcome->isOk());
+  const int64_t took = fixture->clock->NowMs() - started;
+  const int64_t ends = 300 + static_cast<int64_t>(DialBook::kMaxCandidatesPerKey - 1) * 30;
+  EXPECT_LE(took, ends + 20) << "one list's time: " << ends << " ms";
+  EXPECT_GE(took, ends) << "each lookup had the time the dial had left";
+}
+
 TEST(PeerLinkTest, AfterAFullMissTheNextDialTriesTheFirstCandidateAgain) {
   ASSERT_GE(sodium_init(), 0);
   auto fixture = PeerLinkFixture::Create();

@@ -12,9 +12,14 @@
 
 #include <algorithm>
 #include <iterator>
+#include <limits>
 #include <utility>
 
 namespace pp::amp {
+
+namespace {
+constexpr const char* kAtMostAttempts = "amp link: the dial is at its most attempts";
+} // namespace
 
 LinkFailure PeerLinkManager::WrapPeerLinkFailure(const PeerLink::Failure& child) {
   switch (child.GetCode()) {
@@ -1207,6 +1212,12 @@ void PeerLinkManager::BeginOutboundDialLocked(const std::string& peer_key) {
     const std::string& address = ep_it->second.multiaddr;
     if (std::none_of(tried.begin(), tried.end(),
                      [&](const std::string& t) { return DialBook::SameAddress(t, address); })) {
+      if (tried.size() >= kMaxAttemptsPerDial) {
+        // A begin that follows no failure (a lookup's answer found the list changed): the dial is at its most.
+        SetLastErrorLocked(peer_key, LinkFailure::Of(LinkErr::TransportFailed, kAtMostAttempts));
+        EndCandidatesMissedLocked(peer_key, kAtMostAttempts);
+        return;
+      }
       tried.push_back(address);
     }
   }
@@ -1284,8 +1295,11 @@ void PeerLinkManager::StartResolutionLocked(const std::string& peer_key) {
   }
   // A dial in flight from here: it counts against the caps as the link it becomes will (FinishDial gives it back).
   const uint64_t token = ++last_resolution_token_;
-  resolving_[peer_key] =
-      Resolving{token, endpoint_.GetClock().NowMs() + static_cast<int64_t>(book_.Config().dial_timeout.count())};
+  int64_t deadline_ms = endpoint_.GetClock().NowMs() + static_cast<int64_t>(book_.Config().dial_timeout.count());
+  if (const auto facts = dial_facts_.find(peer_key); facts != dial_facts_.end()) {
+    deadline_ms = std::min(deadline_ms, DialEndsMsLocked(facts->second)); // a lookup shares its dial's time
+  }
+  resolving_[peer_key] = Resolving{token, deadline_ms};
   book_.IncConcurrentDials();
   if (yielding_keys_.contains(peer_key)) {
     yielding_counted_.insert(peer_key);
@@ -1354,6 +1368,10 @@ void PeerLinkManager::FailCandidateLocked(const std::string& peer_key, const std
     BeginOutboundDialLocked(peer_key);
     return;
   }
+  EndCandidatesMissedLocked(peer_key, message);
+}
+
+void PeerLinkManager::EndCandidatesMissedLocked(const std::string& peer_key, const std::string& message) {
   book_.ResetDialIndex(peer_key);
   book_.ArmBackoff(peer_key, yielding_keys_.erase(peer_key) > 0 ? LinkWork::Yielding : LinkWork::Own);
   auto waiters = EndDialLocked(peer_key);
@@ -1524,7 +1542,10 @@ bool PeerLinkManager::AdvanceDialLocked(const std::string& peer_key) {
     return false; // no dial of this key's is out
   }
   const auto& tried = facts->second.tried;
-  return tried.size() < kMaxAttemptsPerDial && book_.AdvanceDialCandidate(peer_key, tried);
+  if (tried.size() >= kMaxAttemptsPerDial || endpoint_.GetClock().NowMs() >= DialEndsMsLocked(facts->second)) {
+    return false; // at its most attempts, or at its end: no candidate begins
+  }
+  return book_.AdvanceDialCandidate(peer_key, tried);
 }
 
 std::string PeerLinkManager::DialledAddressLocked(const std::string& peer_key, const LinkHandle handle) const {
@@ -2443,10 +2464,16 @@ int64_t PeerLinkManager::DialEndsMsLocked(const DialFacts& facts) const {
   // However many lists come while it is out, a dial's attempts that nobody answers end by the time one list of the
   // most candidates a key holds takes when none answers: the short budget for each but the last and the full one for
   // that, or with the short budget off (0) the full one for each.
-  const int64_t full_ms = book_.Config().dial_timeout.count();
-  const int64_t short_ms = book_.Config().dial_attempt_timeout.count();
+  static_assert(DialBook::kMaxCandidatesPerKey == 16,
+                "Types.h (dial_attempt_timeout) and docs/architecture/STACK.md write this end with 16 and 15");
+  constexpr int64_t kLatest = std::numeric_limits<int64_t>::max();
+  const auto times = [](const int64_t n, const int64_t ms) { return ms > kLatest / n ? kLatest : n * ms; };
+  const auto plus = [](const int64_t a, const int64_t b) { return b > kLatest - a ? kLatest : a + b; };
+  const int64_t full_ms = std::max<int64_t>(0, book_.Config().dial_timeout.count());
+  const int64_t short_ms = std::max<int64_t>(0, book_.Config().dial_attempt_timeout.count());
   const auto most = static_cast<int64_t>(DialBook::kMaxCandidatesPerKey);
-  return facts.started_ms + (short_ms > 0 ? full_ms + (most - 1) * short_ms : most * full_ms);
+  const int64_t takes = short_ms > 0 ? plus(full_ms, times(most - 1, short_ms)) : times(most, full_ms);
+  return plus(facts.started_ms, takes);
 }
 
 bool PeerLinkManager::UntriedLeftLocked(const std::string& peer_key, const std::vector<std::string>& tried) const {
