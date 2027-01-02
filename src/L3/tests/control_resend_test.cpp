@@ -518,5 +518,81 @@ TEST(ControlResendTest, AnOpenAckAgainAfterAnOldOpenerClosedOpensItThereAsALateO
   }
 }
 
+// The OpenAck lost, the receiver sends a DATA and then its CLOSE, and the CLOSE arrives first: it waits (a CLOSE opens
+// nothing). The DATA then opens the channel and is read, before the CLOSE that came behind it in the receiver's order.
+TEST(ControlResendTest, AReceiversCloseAheadOfItsOpeningDataLetsTheDataBeReadFirst) {
+  std::optional<std::string> ended;
+  auto p = Pair::Make();
+  ASSERT_TRUE(p);
+  p->b.lose_acks = 1;
+  auto id = p->A().OpenOutbound(kMedia, Media());
+  ASSERT_TRUE(static_cast<bool>(id));
+  ASSERT_TRUE(p->b_channel.has_value());
+  p->A().SetDataHandler(*id, [&p](uint32_t, std::vector<uint8_t>) { ++p->a_got; });
+  p->A().SetTerminalHandler(*id, [&ended](uint32_t, const std::string& why) { ended = why; });
+  p->b.silent = true; // taken here, and handed over below in the other order
+  const size_t before = p->b.sent.size();
+  ASSERT_TRUE(static_cast<bool>(p->B().SendData(*p->b_channel, std::vector<uint8_t>(20, 2))));
+  ASSERT_TRUE(static_cast<bool>(p->B().CloseChannel(*p->b_channel)));
+  ASSERT_EQ(p->b.sent.size(), before + 2);
+  const ChannelFrame data = p->b.sent[before];
+  const ChannelFrame close = p->b.sent[before + 1];
+  ASSERT_EQ(data.header.frame_type, ChannelFrameType::Data);
+  ASSERT_EQ(close.header.frame_type, ChannelFrameType::Close);
+  for (const ChannelFrame* frame : {&close, &data}) {
+    auto wire = ChannelWire::Encode(*frame);
+    ASSERT_TRUE(static_cast<bool>(wire));
+    (void)p->A().OnFrameInbound(*wire);
+    if (frame == &close) {
+      EXPECT_EQ(p->A().State(*id), ChannelState::Opening);
+      EXPECT_FALSE(ended.has_value());
+    }
+  }
+  EXPECT_EQ(p->a_got, 1) << "the DATA read";
+  EXPECT_EQ(p->A().State(*id), ChannelState::Closed) << "then the CLOSE";
+  EXPECT_EQ(ended.value_or(""), "peer_close");
+}
+
+// The mux asks for a tick when each resend is due: 250 ms after the OPEN, then at each doubled wait; after the last,
+// nothing.
+TEST(ControlResendTest, EachResendIsDueAtItsTime) {
+  auto p = Pair::Make();
+  ASSERT_TRUE(p);
+  p->a.silent = true;
+  const int64_t opened = p->now;
+  auto id = p->A().OpenOutbound(kMedia, Media());
+  ASSERT_TRUE(static_cast<bool>(id));
+  for (const int64_t at : {250, 750, 1750, 3750, 7750}) {
+    const auto due = p->A().NextTickDueMs(p->now);
+    ASSERT_TRUE(due.has_value()) << at;
+    EXPECT_EQ(*due, opened + at);
+    const size_t sent = p->a.Count(ChannelFrameType::Open, *id);
+    p->now = *due;
+    p->A().Tick(p->now);
+    EXPECT_EQ(p->a.Count(ChannelFrameType::Open, *id), sent + 1) << at;
+  }
+  EXPECT_FALSE(p->A().NextTickDueMs(p->now).has_value());
+}
+
+// The peer's DATA ahead of a lost OpenAck opens neither a Reliable channel nor one opened at a fixed id: each waits for
+// its OpenAck, the DATA held.
+TEST(ControlResendTest, APeersDataOpensNoReliableChannelAndNoneAtAFixedId) {
+  for (const bool reliable : {true, false}) {
+    auto p = Pair::Make();
+    ASSERT_TRUE(p);
+    p->B().SetControlResendForTest(false);
+    p->b.lose_acks = 1;
+    ChannelPolicy policy = reliable ? ControlJsonChannelPolicy() : Media();
+    policy.read_once = false;
+    auto id = reliable ? p->A().OpenOutbound(kMedia, policy) : p->A().OpenOutbound(kMedia, policy, /*fixed_id=*/41);
+    ASSERT_TRUE(static_cast<bool>(id));
+    ASSERT_TRUE(p->b_channel.has_value()) << reliable;
+    p->A().SetDataHandler(*id, [&p](uint32_t, std::vector<uint8_t>) { ++p->a_got; });
+    ASSERT_TRUE(static_cast<bool>(p->B().SendData(*p->b_channel, std::vector<uint8_t>(20, 2))));
+    EXPECT_EQ(p->A().State(*id), ChannelState::Opening) << reliable;
+    EXPECT_EQ(p->a_got, 0) << reliable;
+  }
+}
+
 } // namespace
 } // namespace pp::amp
