@@ -1202,6 +1202,14 @@ void PeerLinkManager::BeginOutboundDialLocked(const std::string& peer_key) {
     return;
   }
 
+  if (const auto facts = dial_facts_.find(peer_key); facts != dial_facts_.end()) {
+    auto& tried = facts->second.tried; // an attempt at the active candidate begins (its name resolved first, if one)
+    const std::string& address = ep_it->second.multiaddr;
+    if (std::none_of(tried.begin(), tried.end(),
+                     [&](const std::string& t) { return DialBook::SameAddress(t, address); })) {
+      tried.push_back(address);
+    }
+  }
   if (book_.NeedsResolution(peer_key)) {
     StartResolutionLocked(peer_key);
     return;
@@ -1342,8 +1350,7 @@ void PeerLinkManager::OnHostResolved(const std::string& peer_key, const std::str
 
 void PeerLinkManager::FailCandidateLocked(const std::string& peer_key, const std::string& message) {
   SetLastErrorLocked(peer_key, LinkFailure::Of(LinkErr::TransportFailed, message));
-  const auto* rec = book_.Find(peer_key);
-  if (rec && book_.AdvanceDialCandidate(peer_key, rec->multiaddr)) { // the active candidate is the one that failed
+  if (AdvanceDialLocked(peer_key)) { // the active candidate, the one that failed, is among those tried
     BeginOutboundDialLocked(peer_key);
     return;
   }
@@ -1496,7 +1503,7 @@ void PeerLinkManager::ApplyProtocolHandlers(PeerLink& link) {
 void PeerLinkManager::JoinDialLocked(const std::string& peer_key, LinkCb on_complete) {
   auto& waiting = inflight_associations_[peer_key];
   if (waiting.empty()) {
-    dial_facts_[peer_key] = DialFacts{endpoint_.GetClock().NowMs(), {}, {}, {}, {}}; // the first waiter: it begins
+    dial_facts_[peer_key] = DialFacts{endpoint_.GetClock().NowMs(), {}, {}, {}, {}, {}}; // the first waiter: it begins
   }
   waiting.push_back(std::move(on_complete));
 }
@@ -1509,6 +1516,15 @@ std::vector<LinkCb> PeerLinkManager::EndDialLocked(const std::string& peer_key) 
   }
   dial_facts_.erase(peer_key);
   return waiters;
+}
+
+bool PeerLinkManager::AdvanceDialLocked(const std::string& peer_key) {
+  const auto facts = dial_facts_.find(peer_key);
+  if (facts == dial_facts_.end()) {
+    return false; // no dial of this key's is out
+  }
+  const auto& tried = facts->second.tried;
+  return tried.size() < kMaxAttemptsPerDial && book_.AdvanceDialCandidate(peer_key, tried);
 }
 
 std::string PeerLinkManager::DialledAddressLocked(const std::string& peer_key, const LinkHandle handle) const {
@@ -1588,7 +1604,7 @@ void PeerLinkManager::FinishDial(const std::string& peer_key, const LinkHandle h
       book_.ForgetResolution(peer_key); // a hostname's address may be stale: resolve it again
       // Try the next DialBook candidate before arming long backoff / failing waiters.
       // Defer DropLink + redial to Tick — destroying the PeerLink inside its handshake cb segfaults.
-      if (!suppress_backoff && book_.AdvanceDialCandidate(peer_key, failed)) {
+      if (!suppress_backoff && AdvanceDialLocked(peer_key)) {
         ScheduleDropLink(handle, reason);
         pending_candidate_retry_.push_back(peer_key);
       } else {

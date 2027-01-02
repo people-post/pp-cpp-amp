@@ -675,7 +675,20 @@ private:
     std::vector<adp::IpEndpoint::Family> families;
     /** LinkEvent::proved_answer: the last failed attempt at a proved address that ended on the peer's word. */
     std::optional<DialAnswer> proved_answer;
+    /**
+     * Every address this dial's attempts went to, each once, as each attempt began: a failed attempt goes on to the
+     * first candidate none of them names (DialBook::AdvanceDialCandidate). It goes with the facts, at the dial's end.
+     */
+    std::vector<std::string> tried;
   };
+  /**
+   * The most attempts one dial makes, however many lists are registered while it is out: a list holds at most
+   * DialBook::kMaxCandidatesPerKey addresses, and a dial goes to each at most once, so a dial over one list never
+   * meets this bound; lists registered again and again with new addresses end at it, as a full miss.
+   */
+  static constexpr size_t kMaxAttemptsPerDial = DialBook::kMaxCandidatesPerKey;
+  /** Make `peer_key`'s next untried candidate the active one; false when none is left or the dial is at its most. */
+  bool AdvanceDialLocked(const std::string& peer_key);
   std::unordered_map<std::string, DialFacts> dial_facts_;
   /** `on_complete` waits for `peer_key`'s dial; the first waiter begins it, and its facts start then. */
   void JoinDialLocked(const std::string& peer_key, LinkCb on_complete);
