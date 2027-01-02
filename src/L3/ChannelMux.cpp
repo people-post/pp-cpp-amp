@@ -681,7 +681,7 @@ Roe<void> ChannelMux::HandleOpenAck(ChannelFrame frame) {
     channels_.erase(frame.header.channel_id);
     return Error("amp mux: open rejected");
   }
-  if (channel->state != ChannelState::Opening) {
+  if (control_resend_ && channel->state != ChannelState::Opening) {
     return Roe<void>(); // one sent again, or behind the peer's first frame: the channel opened, or this end closed it
   }
   channel->state = ChannelState::Open;

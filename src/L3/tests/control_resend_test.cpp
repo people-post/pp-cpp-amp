@@ -469,5 +469,54 @@ TEST(ControlResendTest, ARepeatOfAnOpenAfterItsChannelEndedAtAReceiverOfEachRele
   }
 }
 
+// An opener before v10.5 lets an OpenAck open a channel in any state. A receiver of this release sends its OpenAck
+// again, so one can come after that opener closed the channel with nothing sent on it (its CLOSE lost on the way): its
+// closing record is open again. The same record, and the same counts, as that opener holds today when its first
+// OpenAck comes late, after it closed a channel that was opening. Nothing more is sent on it at either end past the
+// receiver's resends, and the receiver's own end of the channel ends both records.
+TEST(ControlResendTest, AnOpenAckAgainAfterAnOldOpenerClosedOpensItThereAsALateOneDoes) {
+  for (const bool late_first : {false, true}) { // false: the receiver's resend; true: the first OpenAck, late
+    auto p = Pair::Make();
+    ASSERT_TRUE(p);
+    p->A().SetControlResendForTest(false);
+    ChannelPolicy policy = Media();
+    policy.keepalive = KeepaliveTier::Warm;
+    if (late_first) {
+      p->B().SetControlResendForTest(false);
+      p->b.lose_acks = 1; // held up on the way: it comes below, after the close
+    }
+    auto id = p->A().OpenOutbound(kMedia, policy);
+    ASSERT_TRUE(static_cast<bool>(id));
+    ASSERT_TRUE(p->b_channel.has_value());
+    ASSERT_EQ(p->A().State(*id), late_first ? ChannelState::Opening : ChannelState::Open);
+    p->a.silent = true; // A's CLOSE is lost
+    ASSERT_TRUE(static_cast<bool>(p->A().CloseChannel(*id)));
+    ASSERT_EQ(p->A().State(*id), ChannelState::Closing);
+    const size_t a_sent = p->a.sent.size();
+    if (late_first) {
+      ChannelFrame ack;
+      ack.header.frame_type = ChannelFrameType::OpenAck;
+      ack.header.channel_id = *id;
+      auto wire = ChannelWire::Encode(ack);
+      ASSERT_TRUE(static_cast<bool>(wire));
+      (void)p->A().OnFrameInbound(*wire);
+    }
+    p->Advance(30'000);
+    EXPECT_EQ(p->A().State(*id), ChannelState::Open) << late_first;
+    EXPECT_EQ(p->B().State(*id), ChannelState::Open) << late_first;
+    std::unordered_map<std::string, size_t> open;
+    p->A().CountOpenChannels(open);
+    EXPECT_EQ(open[kMedia], 1U) << late_first;
+    EXPECT_TRUE(p->A().HasOpenChannelsBesidesCapability()) << late_first;
+    EXPECT_EQ(p->A().ChannelsKeepaliveTier(), KeepaliveTier::Warm) << late_first;
+    EXPECT_EQ(p->a.sent.size(), a_sent) << late_first << ": nothing more from the opener";
+    EXPECT_EQ(p->b.Count(ChannelFrameType::OpenAck, *id), late_first ? 1U : 6U) << late_first;
+    EXPECT_FALSE(p->A().NextTickDueMs(p->now).has_value()) << late_first;
+    EXPECT_FALSE(p->B().NextTickDueMs(p->now).has_value()) << late_first;
+    ASSERT_TRUE(static_cast<bool>(p->B().CloseChannel(*id)));
+    EXPECT_EQ(p->A().State(*id), ChannelState::Closed) << late_first << ": the receiver's CLOSE ends it";
+  }
+}
+
 } // namespace
 } // namespace pp::amp
