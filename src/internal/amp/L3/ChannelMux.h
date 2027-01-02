@@ -244,6 +244,11 @@ public:
 
   /** Test hook — send an encoded frame on the mux transport as if `channel_id` sent it. */
   Roe<void> InjectFrameForTest(uint32_t channel_id, std::vector<uint8_t> frame);
+  /**
+   * Tests: off, this mux sends no OPEN or OpenAck again and opens none of its channels on the peer's frame, as an end
+   * before v10.5 (StartControlResend, AcceptFrame).
+   */
+  void SetControlResendForTest(bool on) { control_resend_ = on; }
 
   /**
    * Sweep expired FRAG partial-assembly state on every channel, reset channels
@@ -286,6 +291,8 @@ private:
     MessageReassembly reassembly;
     /** Tick time the read_timeout clock last (re)started; -1 = restart on the next Tick. */
     int64_t read_clock_ms = -1;
+    /** Opened here at an id of our own range (OpenOutbound without a fixed id): such an id is never used again. */
+    bool dynamic = false;
   };
 
   ChannelRecord* ChannelById(uint32_t channel_id);
@@ -379,6 +386,32 @@ private:
   std::deque<uint32_t> ended_recently_;
   static constexpr size_t kEndedKept = 256;
   void NoteEnded(uint32_t channel_id);
+  bool EndedRecently(uint32_t channel_id) const;
+
+  /**
+   * A channel of a class that is not Reliable sends its OPEN, and answers with its OpenAck, as a lossy frame: each is
+   * sent again while no word has come back (docs/contracts/AMP-CHANNEL.md § A lossy channel's open). The OPEN until the
+   * channel opens or ends; the OpenAck until the opener sends anything on the channel, or it ends. 250 ms after the
+   * first send, then twice the last wait, at most 5 times; at most 4 channels of a link at once (past that, once).
+   */
+  struct ControlResend {
+    int64_t next_ms = 0;
+    int64_t wait_ms = 0;
+    int sent = 0;
+  };
+  static constexpr int64_t kControlResendFirstMs = 250;
+  static constexpr int kControlResendsAtMost = 5;
+  static constexpr size_t kControlResendChannelsAtMost = 4;
+  bool control_resend_ = true;
+  std::map<uint32_t, ControlResend> open_resends_;
+  std::map<uint32_t, ControlResend> ack_resends_;
+  /** Forget the resends whose channel ended, opened (an OPEN's) or was spoken on by the opener (an OpenAck's). */
+  void PruneControlResends();
+  /** Start a channel's resend when its class is lossy and fewer than kControlResendChannelsAtMost are running. */
+  void StartControlResend(std::map<uint32_t, ControlResend>& resends, const ChannelRecord& channel);
+  void TickControlResends(int64_t now_ms);
+  Roe<void> SendOpen(ChannelRecord& channel);
+  Roe<void> SendOpenAck(ChannelRecord& channel);
   std::unordered_map<std::string, InboundOpenHandler> protocol_handlers_;
   // Dual-open: initiator uses odd ids, responder even (see ChannelMux ctor).
   uint32_t next_dynamic_id_ = 1;

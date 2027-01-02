@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <iterator>
 #include <mutex>
 #include <string_view>
 #include <unordered_map>
@@ -447,6 +448,7 @@ Roe<uint32_t> ChannelMux::OpenOutbound(const std::string& protocol_id, ChannelPo
   rec.protocol_id = protocol_id;
   rec.policy = std::move(policy);
   rec.state = ChannelState::Opening;
+  rec.dynamic = !fixed_id.has_value();
   rec.reassembly = ReassemblyFor(rec.policy);
   if (!channels_.emplace(id, std::move(rec)).second) {
     return Error("amp mux: channel id already recorded");
@@ -460,22 +462,16 @@ Roe<uint32_t> ChannelMux::OpenOutbound(const std::string& protocol_id, ChannelPo
     pending_terminal_handlers_.erase(it);
   }
 
-  ChannelFrame frame;
-  frame.header.frame_type = ChannelFrameType::Open;
-  frame.header.channel_id = id;
-  frame.header.channel_seq = 0;
-  frame.open.protocol_id = protocol_id;
-  frame.open.channel_class = channels_.at(id).policy.cls;
-  const size_t max_bytes = channels_.at(id).policy.max_message_bytes;
-  frame.open.max_message_bytes = max_bytes > 0xFFFFFFFFu ? 0xFFFFFFFFu : static_cast<uint32_t>(max_bytes);
-
   auto* channel = ChannelById(id);
   if (!channel) {
     return Error("amp mux: channel missing after insert");
   }
-  auto sent = SendFrame(frame, *channel);
+  auto sent = SendOpen(*channel);
   if (!sent) {
     return sent.error();
+  }
+  if (channel->dynamic) {
+    StartControlResend(open_resends_, *channel);
   }
   return id;
 }
@@ -540,6 +536,8 @@ std::vector<std::function<void()>> ChannelMux::DetachAllChannels() {
   }
   held_.clear();
   held_total_ = 0;
+  open_resends_.clear(); // nothing more goes on a link that went
+  ack_resends_.clear();
   for (auto& [id, channel] : channels_) {
     channel.state = ChannelState::Closed;
     channel.on_data = nullptr;
@@ -588,7 +586,10 @@ Roe<void> ChannelMux::RefuseOpen(const ChannelFrame& frame, const uint8_t result
 
 Roe<void> ChannelMux::HandleOpen(ChannelFrame frame) {
   if (channels_.contains(frame.header.channel_id)) {
-    return Error("amp mux: duplicate open");
+    return Error("amp mux: duplicate open"); // a repeat: our OpenAck goes again on its own schedule
+  }
+  if (frame.header.channel_id != kCapabilityChannelId && EndedRecently(frame.header.channel_id)) {
+    return Error("amp mux: open for a channel that ended here"); // a repeat that came late: not a new channel
   }
   if (frame.header.channel_id != kCapabilityChannelId) {
     // Dual-open scheme (ctor): the local side's own opens use odd ids if we are the session
@@ -636,14 +637,13 @@ Roe<void> ChannelMux::HandleOpen(ChannelFrame frame) {
     pending_terminal_handlers_.erase(it);
   }
 
-  ChannelFrame ack;
-  ack.header.frame_type = ChannelFrameType::OpenAck;
-  ack.header.channel_id = frame.header.channel_id;
-  ack.header.channel_seq = 0;
-  ack.open_ack_result = 0;
-  auto sent = SendFrame(ack, channels_.at(frame.header.channel_id));
+  ChannelRecord& taken = channels_.at(frame.header.channel_id);
+  auto sent = SendOpenAck(taken);
   if (!sent) {
     return sent;
+  }
+  if (taken.id != kCapabilityChannelId) {
+    StartControlResend(ack_resends_, taken);
   }
   if (const auto it = protocol_handlers_.find(frame.open.protocol_id); it != protocol_handlers_.end()) {
     if (it->second) {
@@ -654,6 +654,7 @@ Roe<void> ChannelMux::HandleOpen(ChannelFrame frame) {
 }
 
 Roe<void> ChannelMux::HandleOpenAck(ChannelFrame frame) {
+  open_resends_.erase(frame.header.channel_id);
   auto* channel = ChannelById(frame.header.channel_id);
   if (!channel) {
     return Error("amp mux: open ack for unknown channel");
@@ -775,6 +776,9 @@ Roe<void> ChannelMux::OnFrameInbound(const std::span<const uint8_t> wire) {
 Roe<void> ChannelMux::AcceptFrame(ChannelFrame frame) {
   const uint32_t id = frame.header.channel_id;
   const ChannelFrameType type = frame.header.frame_type;
+  if (!ack_resends_.empty() && type != ChannelFrameType::Open) {
+    ack_resends_.erase(id); // the opener spoke on it: it has our OpenAck, or its channel opened without it
+  }
   const bool sequenced =
       type == ChannelFrameType::Data || type == ChannelFrameType::Frag || type == ChannelFrameType::Close;
   if (!sequenced) {
@@ -792,8 +796,20 @@ Roe<void> ChannelMux::AcceptFrame(ChannelFrame frame) {
     return handled;
   }
   auto* channel = ChannelById(id);
+  if (control_resend_ && channel && channel->state == ChannelState::Opening && channel->dynamic &&
+      QosForClass(channel->policy.cls) != adp::QosClass::Reliable &&
+      (type == ChannelFrameType::Data || type == ChannelFrameType::Frag)) {
+    // A lossy channel we are opening, and the peer sends on it: only the end that took our OPEN can (a refusal is an
+    // OpenAck with its result, never data), and our id is never used again. It opens as with the OpenAck, which
+    // may have been lost; one that comes later finds it open.
+    open_resends_.erase(id);
+    channel->state = ChannelState::Open;
+    FlushPendingOpenData(id);
+    DrainHeld(id);
+    channel = ChannelById(id);
+  }
   if (!channel || channel->state == ChannelState::Opening) {
-    if (!channel && std::find(ended_recently_.begin(), ended_recently_.end(), id) != ended_recently_.end()) {
+    if (!channel && EndedRecently(id)) {
       return Error("amp mux: frame for a channel that ended"); // late: nothing to hold it for
     }
     return HoldFrame(std::move(frame)); // its OPEN (or our OPEN's ack) is still on the way
@@ -881,6 +897,84 @@ void ChannelMux::DropHeld(const uint32_t channel_id) {
   }
   held_total_ -= it->second.by_seq.size();
   held_.erase(it);
+}
+
+bool ChannelMux::EndedRecently(const uint32_t channel_id) const {
+  return std::find(ended_recently_.begin(), ended_recently_.end(), channel_id) != ended_recently_.end();
+}
+
+Roe<void> ChannelMux::SendOpen(ChannelRecord& channel) {
+  ChannelFrame frame;
+  frame.header.frame_type = ChannelFrameType::Open;
+  frame.header.channel_id = channel.id;
+  frame.header.channel_seq = 0;
+  frame.open.protocol_id = channel.protocol_id;
+  frame.open.channel_class = channel.policy.cls;
+  const size_t max_bytes = channel.policy.max_message_bytes;
+  frame.open.max_message_bytes = max_bytes > 0xFFFFFFFFu ? 0xFFFFFFFFu : static_cast<uint32_t>(max_bytes);
+  return SendFrame(frame, channel);
+}
+
+Roe<void> ChannelMux::SendOpenAck(ChannelRecord& channel) {
+  ChannelFrame ack;
+  ack.header.frame_type = ChannelFrameType::OpenAck;
+  ack.header.channel_id = channel.id;
+  ack.header.channel_seq = 0;
+  ack.open_ack_result = 0;
+  return SendFrame(ack, channel);
+}
+
+void ChannelMux::PruneControlResends() {
+  std::erase_if(open_resends_, [this](const auto& entry) {
+    const auto* channel = ChannelById(entry.first);
+    return !channel || channel->state != ChannelState::Opening;
+  });
+  std::erase_if(ack_resends_, [this](const auto& entry) {
+    const auto* channel = ChannelById(entry.first);
+    return !channel || channel->state != ChannelState::Open;
+  });
+}
+
+void ChannelMux::StartControlResend(std::map<uint32_t, ControlResend>& resends, const ChannelRecord& channel) {
+  if (!control_resend_ || QosForClass(channel.policy.cls) == adp::QosClass::Reliable) {
+    return; // a Reliable channel's OPEN and OpenAck go on the link's reliable path
+  }
+  PruneControlResends();
+  if (open_resends_.size() + ack_resends_.size() >= kControlResendChannelsAtMost) {
+    return; // sent once, as a lossy frame
+  }
+  resends[channel.id] = ControlResend{NowMs() + kControlResendFirstMs, kControlResendFirstMs, 0};
+}
+
+void ChannelMux::TickControlResends(const int64_t now_ms) {
+  PruneControlResends();
+  // The due ids first, then the sends: a send can come back at once (its answer erases the entry).
+  const auto tick = [this, now_ms](std::map<uint32_t, ControlResend>& resends, const bool open) {
+    std::vector<uint32_t> due;
+    for (auto& [id, resend] : resends) {
+      if (now_ms >= resend.next_ms) {
+        due.push_back(id);
+        ++resend.sent;
+        resend.wait_ms *= 2;
+        resend.next_ms = now_ms + resend.wait_ms;
+      }
+    }
+    for (const uint32_t id : due) {
+      auto it = resends.find(id);
+      if (it == resends.end()) {
+        continue;
+      }
+      if (it->second.sent >= kControlResendsAtMost) {
+        resends.erase(it);
+      }
+      auto* channel = ChannelById(id);
+      if (channel && channel->state == (open ? ChannelState::Opening : ChannelState::Open)) {
+        (void)(open ? SendOpen(*channel) : SendOpenAck(*channel));
+      }
+    }
+  };
+  tick(open_resends_, true);
+  tick(ack_resends_, false);
 }
 
 void ChannelMux::NoteEnded(const uint32_t channel_id) {
@@ -1229,6 +1323,11 @@ std::optional<int64_t> ChannelMux::NextTickDueMs(const int64_t now_ms) const {
       note(held.since_ms + tuning_.frag_assembly_timeout_ms + 1); // ExpireHeld
     }
   }
+  for (const auto* resends : {&open_resends_, &ack_resends_}) {
+    for (const auto& [_, resend] : *resends) {
+      note(resend.next_ms); // TickControlResends
+    }
+  }
   if (scheduler_.Frames() > 0 && !UplinkLimited()) {
     note(now_ms); // with a limited uplink its pacer says when (UplinkPacer::NextDueMs)
   }
@@ -1251,6 +1350,7 @@ void ChannelMux::Tick(const int64_t now_ms) {
         now_ms, channel.reassembly.Lossy() ? kLossyFragAssemblyTimeoutMs : tuning_.frag_assembly_timeout_ms);
   }
   ExpireIdleReaders(now_ms);
+  TickControlResends(now_ms);
   ExpireHeld(now_ms);
   FlushQueued();
   scheduler_.Sweep(now_ms);
