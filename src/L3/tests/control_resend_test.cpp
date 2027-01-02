@@ -166,7 +166,7 @@ TEST(ControlResendTest, AnOpenAckLostOnceIsSentAgainAndTheChannelOpens) {
 // One OpenAck lost, and a receiver before v10.5 (it answers once, and a repeat of the same OPEN not at all): the
 // receiver's first frame on the channel opens it, at once, and what it sent is read. With nothing from the receiver,
 // the channel stays opening (the opener's resends, 5 at most, go unanswered), as before v10.5.
-TEST(ControlResendTest, ThePeersFirstFrameOpensAChannelWhoseOpenAckWasLost) {
+TEST(ControlResendTest, ThePeersFirstFrameOpensAChannelWhoseOpenAckIsLost) {
   for (const bool receiver_sends : {true, false}) {
     auto p = Pair::Make();
     ASSERT_TRUE(p);
@@ -193,7 +193,7 @@ TEST(ControlResendTest, ThePeersFirstFrameOpensAChannelWhoseOpenAckWasLost) {
 }
 
 // A message of the receiver's in fragments opens it the same, and is read whole.
-TEST(ControlResendTest, APeersFragmentOpensAChannelWhoseOpenAckWasLost) {
+TEST(ControlResendTest, APeersFragmentOpensAChannelWhoseOpenAckIsLost) {
   auto p = Pair::Make();
   ASSERT_TRUE(p);
   p->B().SetControlResendForTest(false);
