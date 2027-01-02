@@ -299,8 +299,8 @@ public:
    */
   size_t CloseAllLinks();
   /**
-   * Ends every channel-open wait (AwaitChannelOpen, WhenChannelOpen) with no answer: their callbacks are destroyed
-   * before it returns, outside the strand. AmpRuntime::Stop calls it while it drops its queues, so what a callback
+   * Ends every channel-open wait (AwaitChannelOpen, WhenChannelOpen) with no answer: the list is emptied, then their
+   * callbacks are destroyed before it returns. AmpRuntime::Stop calls it while it drops its queues, so what a callback
    * posts as it goes is dropped too.
    */
   void DropChannelOpenWaiters();

@@ -1864,7 +1864,7 @@ void PeerLinkManager::DropChannelOpenWaiters() {
     std::lock_guard lock(strand_mu_);
     dropped.swap(channel_open_waiters_);
   }
-  // Destroyed here, outside the strand: a callback's captures may post or take locks as they go.
+  // Destroyed here, the list already empty: a callback's captures may post or begin a wait as they go.
 }
 
 void PeerLinkManager::ClearDialBackoff(const std::string& peer_key) {
