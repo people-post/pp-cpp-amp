@@ -591,7 +591,7 @@ Roe<void> ChannelMux::HandleOpen(ChannelFrame frame) {
   if (channels_.contains(frame.header.channel_id)) {
     return Error("amp mux: duplicate open"); // a repeat: our OpenAck goes again on its own schedule
   }
-  if (frame.header.channel_id != kCapabilityChannelId && EndedRecently(frame.header.channel_id)) {
+  if (control_resend_ && frame.header.channel_id != kCapabilityChannelId && EndedRecently(frame.header.channel_id)) {
     return Error("amp mux: open for a channel that ended here"); // a repeat that came late: not a new channel
   }
   if (frame.header.channel_id != kCapabilityChannelId) {
@@ -646,7 +646,11 @@ Roe<void> ChannelMux::HandleOpen(ChannelFrame frame) {
     return sent;
   }
   // Found again: the opener's answer can come within the send (a RESET ends the record).
-  if (const auto* taken = ChannelById(taken_id); taken && taken_id != kCapabilityChannelId) {
+  const auto* taken = ChannelById(taken_id);
+  if (!taken) {
+    return Roe<void>(); // it ended within the send: nobody is told of it
+  }
+  if (taken_id != kCapabilityChannelId) {
     StartControlResend(ack_resends_, *taken);
   }
   if (const auto it = protocol_handlers_.find(frame.open.protocol_id); it != protocol_handlers_.end()) {
@@ -676,6 +680,9 @@ Roe<void> ChannelMux::HandleOpenAck(ChannelFrame frame) {
     NoteEnded(frame.header.channel_id);
     channels_.erase(frame.header.channel_id);
     return Error("amp mux: open rejected");
+  }
+  if (channel->state != ChannelState::Opening) {
+    return Roe<void>(); // one sent again, or behind the peer's first frame: the channel opened, or this end closed it
   }
   channel->state = ChannelState::Open;
   FlushPendingOpenData(frame.header.channel_id);

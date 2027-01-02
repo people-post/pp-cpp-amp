@@ -274,23 +274,6 @@ TEST(ControlResendTest, NothingIsHeldForAChannelThePeersFrameOpened) {
   EXPECT_FALSE(ended.has_value());
 }
 
-// A receiver takes a repeat of an OPEN whose channel it has ended as nothing new: no second channel, no answer.
-TEST(ControlResendTest, ARepeatOfAnOpenWhoseChannelEndedOpensNothing) {
-  auto p = Pair::Make();
-  ASSERT_TRUE(p);
-  p->B().SetControlResendForTest(false); // its OpenAck goes once: the opener's resend is what comes
-  p->b.lose_acks = 1;
-  auto id = p->A().OpenOutbound(kMedia, Media());
-  ASSERT_TRUE(static_cast<bool>(id));
-  ASSERT_EQ(p->b_took, 1);
-  p->b.silent = true; // the RESET stays with B: A keeps opening and sends its OPEN again
-  ASSERT_TRUE(static_cast<bool>(p->B().ResetChannel(*p->b_channel)));
-  p->Advance(10'000);
-  EXPECT_GT(p->a.Count(ChannelFrameType::Open, *id), 1U);
-  EXPECT_EQ(p->b_took, 1) << "not taken again";
-  EXPECT_EQ(p->B().State(*id), ChannelState::Closed);
-}
-
 // A peer that answers nothing: the OPEN goes 6 times (250, 500, 1000, 2000 and 4000 ms apart), then never again, and
 // nothing is due.
 TEST(ControlResendTest, AnOpenNobodyAnswersGoesSixTimesAtMost) {

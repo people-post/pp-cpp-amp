@@ -245,8 +245,9 @@ public:
   /** Test hook — send an encoded frame on the mux transport as if `channel_id` sent it. */
   Roe<void> InjectFrameForTest(uint32_t channel_id, std::vector<uint8_t> frame);
   /**
-   * Tests: off, this mux sends no OPEN or OpenAck again and opens none of its channels on the peer's frame, as an end
-   * before v10.5 (StartControlResend, AcceptFrame).
+   * Tests: off, this mux sends no OPEN or OpenAck again, opens none of its channels on the peer's frame, and takes a
+   * repeat of an OPEN whose channel ended here as a new open, as an end before v10.5 (StartControlResend, AcceptFrame,
+   * HandleOpen).
    */
   void SetControlResendForTest(bool on) { control_resend_ = on; }
   /** Tests: a frame `lose` returns true for is not sent; the send reports it went (a loss on the way). */

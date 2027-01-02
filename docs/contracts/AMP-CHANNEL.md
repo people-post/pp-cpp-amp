@@ -121,6 +121,9 @@ lost on the way. The ends send them again; nothing changes on the wire.
 - **The peer's first DATA or FRAG** on a channel the opener holds as opening opens it, and is read at once: the peer
   took the OPEN, and its OPEN_ACK is lost on the way. A CLOSE first does not open it; a RESET ends it; a refusing
   OPEN_ACK after it opened ends it.
+- **An OPEN_ACK** that is not a refusal opens only a channel that is opening: one sent again, or behind the peer's first
+  frame, finds the channel open or closing here and changes nothing. A refusing one ends the channel in any state it has
+  here.
 - **At most 4 channels of a link** are in these resends at once, the opener's and the receiver's together; past that,
   the frame goes once.
 - Only a channel opened at an id of the opener's own range is resent. A Reliable class's OPEN and OPEN_ACK go once here,
@@ -130,7 +133,10 @@ lost on the way. The ends send them again; nothing changes on the wire.
 Bounds, toward a peer that answers nothing: one channel's OPEN goes 6 times in 7.75 s, and no more than 4 channels of a
 link send theirs again at once (at most 20 frames sent again for those 4). A channel opened and ended in a loop sends
 none: its resends end with it. An end before v10.5 sends each frame once: a lost OPEN from such an opener is not
-recovered, and a lost OPEN_ACK to such a receiver opens the channel at the receiver's first frame on it.
+recovered, and a lost OPEN_ACK to such a receiver opens the channel at the receiver's first frame on it. Such a receiver
+also takes a repeat of an OPEN whose channel it ended (its CLOSE or RESET lost on the way) as a new open, as it takes an
+OPEN the network delivers late: it answers, and both ends hold the channel open, the receiver's a new one at the same
+id.
 
 ### Failure propagation
 
