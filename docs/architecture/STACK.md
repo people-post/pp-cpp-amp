@@ -412,8 +412,10 @@ Its entry points:
   attempt fails, the dial goes on to the new list's first candidate that none of its attempts went
   to, wherever the list places the addresses tried. A dial goes to each address once, and ends as a
   full miss when no untried candidate is left or after 16 attempts (the most a list holds), however
-  many lists come while it is out. Its attempts that nobody answers end by `dial_timeout` +
-  15 × `dial_attempt_timeout` from its start: what one list of 16 silent addresses takes (v10.5.2).
+  many lists come while it is out. Its attempts that nobody answers end by what one list of 16
+  silent addresses takes: `dial_timeout` + 15 × `dial_attempt_timeout` from its start, or with
+  `dial_attempt_timeout` at 0 (no short budget: every candidate has `dial_timeout`) 16 ×
+  `dial_timeout` (v10.6).
 - **Multiaddrs may name a host.** Besides `/ip4|ip6/<ip>/udp/<port>/adp/<wire>/p2p/<id>`, a
   dial candidate may be `/dns4|dns6|dns/<host>/udp/<port>/adp/<wire>/p2p/<id>` (`dns4` asks for an
   IPv4 address, `dns6` IPv6, `dns` either; `/dnsaddr` is not supported). The name is resolved when
