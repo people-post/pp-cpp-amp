@@ -400,7 +400,7 @@ Its entry points:
   newcomer at once (`Err::TransportFailed`, "refused by the peer"); a full
   handshake backlog drops the hello silently and the dialer resends it on a doubling interval; a
   failed dial backs off from 1 s, doubling to 30 s, jittered ([TUNING.md](../ops/TUNING.md)).
-- **A key's candidates are tried in turn.** With another candidate still to try, one that has
+- **A key's candidates are tried in turn.** With a candidate the dial has not tried still left, one that has
   not answered within `dial_attempt_timeout` gives way to the next; one that answered is the peer,
   only slow, and keeps the whole `dial_timeout` (a distant node, a post-quantum handshake). A
   nested handshake over a carrier is not a candidate: it always keeps the whole `dial_timeout`, even
@@ -408,9 +408,12 @@ Its entry points:
   short budget). A yielding dial gives up a silent address at `dial_attempt_timeout` even as the
   last candidate ([YIELDING.md](YIELDING.md)). A list names each address once, in the first form
   given (an IPv4 address and its IPv4-mapped form, or a host name in two letter cases, are one
-  address). Candidates registered while a dial is under way replace the list it walks: when the
-  attempt fails, the dial goes on after the failed address where the new list names it, and at the
-  new list's first candidate where it does not (v9.30).
+  address). Candidates registered while a dial is under way replace the list it walks: when an
+  attempt fails, the dial goes on to the new list's first candidate that none of its attempts went
+  to, wherever the list places the addresses tried. A dial goes to each address once, and ends as a
+  full miss when no untried candidate is left or after 16 attempts (the most a list holds), however
+  many lists come while it is out. Its attempts that nobody answers end by `dial_timeout` +
+  15 × `dial_attempt_timeout` from its start: what one list of 16 silent addresses takes (v10.5.2).
 - **Multiaddrs may name a host.** Besides `/ip4|ip6/<ip>/udp/<port>/adp/<wire>/p2p/<id>`, a
   dial candidate may be `/dns4|dns6|dns/<host>/udp/<port>/adp/<wire>/p2p/<id>` (`dns4` asks for an
   IPv4 address, `dns6` IPv6, `dns` either; `/dnsaddr` is not supported). The name is resolved when
