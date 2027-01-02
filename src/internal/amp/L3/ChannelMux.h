@@ -407,7 +407,7 @@ private:
   };
   static constexpr int64_t kOpenResendFirstMs = 250;
   static constexpr int kOpenResendsAtMost = 5;
-  /** The OpenAcks a lossy channel the peer opened gets for repeats of its OPEN: what an opener of this release sends. */
+  /** OpenAcks a lossy channel the peer opened gets for repeats of its OPEN: what an opener of this release sends. */
   static constexpr int kOpenAcksAgainAtMost = kOpenResendsAtMost;
   bool control_resend_ = true;
   std::function<bool(std::span<const uint8_t>)> lose_for_test_;
