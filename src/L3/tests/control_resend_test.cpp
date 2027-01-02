@@ -1,5 +1,6 @@
-// A lossy channel's OPEN and OpenAck, each sent again while no word comes back (v10.5; docs/contracts/AMP-CHANNEL.md
-// § A lossy channel's open). Two muxes on one link, the frames between them decoded, counted and lost on purpose.
+// A lossy channel's OPEN, sent again while no word comes back, and the OpenAck that answers each repeat (v10.5;
+// docs/contracts/AMP-CHANNEL.md § A lossy channel's open). Two muxes on one link, the frames between them decoded,
+// counted and lost on purpose.
 
 #include "amp/L3/AmpChannelLimits.h"
 #include "amp/L3/ChannelPolicy.h"
@@ -623,8 +624,9 @@ TEST(ControlResendTest, ARepeatOfAnOpenIsAnsweredAtMostFiveTimesAChannel) {
 }
 
 // A repeat meets the receiver's record: open, one OpenAck; closing (its CLOSE lost), none; ended here, none (the
-// guard); an OPEN of a Reliable channel or at a fixed id, none. An OPEN the receiver refused left no record: its repeat
-// is a new OPEN, refused again (a lost refusal is sent again), and under the open budget as any new OPEN.
+// guard); an OPEN of a Reliable channel, none; a lossy one at a fixed id, one, as any (its opener sends it once). An
+// OPEN the receiver refused left no record: its repeat is a new OPEN, refused again (a lost refusal is sent again), and
+// under the open budget as any new OPEN.
 TEST(ControlResendTest, ARepeatOfAnOpenIsAnsweredOnlyWhileItsLossyChannelIsOpenHere) {
   {
     auto p = Pair::Make();
