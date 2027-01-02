@@ -117,6 +117,8 @@ public:
    * (in any letter case), family and port.
    */
   bool IsProvedAddress(const DialKey& peer_key, const std::string& multiaddr) const;
+  /** `a` and `b` name the same address, in whichever form (the compare IsProvedAddress makes). */
+  static bool SameAddress(const std::string& a, const std::string& b);
   /** Forget `peer_key`'s endpoints, backoff and resolved address: the whole key (a full book's choice, its stop). */
   void UnregisterEndpoint(const DialKey& peer_key);
   /**
@@ -147,11 +149,12 @@ public:
   const std::unordered_map<DialKey, EndpointRecord>& Endpoints() const { return endpoints_; }
 
   /**
-   * A dial to `failed` did not complete: make the candidate after the one naming its address (in whichever form) the
-   * active one. When the candidates no longer name `failed` (they were replaced while it was dialled), their first one
-   * is the active one: nothing of the new list was tried. Returns false when no candidate is left.
+   * A dial's attempt did not complete, and `tried` names every address its attempts went to (that one among them): make
+   * the first candidate `tried` does not name (in whichever form) the active one. Returns false when every candidate
+   * was tried. A list registered while the dial was out is walked from its first untried candidate, wherever it
+   * places the addresses tried.
    */
-  bool AdvanceDialCandidate(const DialKey& peer_key, const std::string& failed);
+  bool AdvanceDialCandidate(const DialKey& peer_key, const std::vector<std::string>& tried);
   /** Reset dial_index to 0 and sync multiaddr/endpoint (after success or full miss). */
   void ResetDialIndex(const DialKey& peer_key);
   /** Promote the winning multiaddr to front after a successful dial; a dial completed there proves it. */

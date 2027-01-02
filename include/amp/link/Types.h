@@ -305,14 +305,20 @@ struct PeerLinkConfig {
    */
   size_t dial_book_room = 1024;
   /**
-   * A dial's handshake budget. A host name's resolution has the same: a name not resolved in it fails its candidate,
-   * and the answer, when it comes, is kept for the next dial. More than 0 and at most 1 hour (ValidatePeerLinkConfig).
+   * A dial's handshake budget. A host name's resolution has the same, within the dial's end (dial_attempt_timeout): a
+   * name not resolved in it fails its candidate, and the answer, when it comes, is kept for the next dial. More than 0
+   * and at most 1 hour (ValidatePeerLinkConfig).
    */
   std::chrono::milliseconds dial_timeout{8000};
   /**
-   * Per-candidate handshake budget when DialBook has further fallbacks, while the candidate
-   * has not answered; one that answers keeps dial_timeout. A yielding dial (LinkWork::Yielding) has it at its last
-   * candidate too.
+   * Per-candidate handshake budget while a candidate the dial has not tried is left, as long as this one has not
+   * answered; one that answers keeps dial_timeout. A yielding dial (LinkWork::Yielding) has it at its last candidate
+   * too. However many candidate lists are registered while a dial is out, its attempts that nobody answers end by
+   * what one list of the most candidates a key holds (16) takes when none answers: dial_timeout + 15 x
+   * dial_attempt_timeout from its start, or at 0 (no short budget, every candidate has dial_timeout) 16 x dial_timeout
+   * (docs/architecture/STACK.md). Candidates that name a host share that time: a lookup ends at the dial's end at the
+   * latest, and no candidate begins at or after it, so names whose lookups take the time leave none to the candidates
+   * after them.
    */
   std::chrono::milliseconds dial_attempt_timeout{800};
   /**

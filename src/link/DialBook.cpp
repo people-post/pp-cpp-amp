@@ -527,24 +527,23 @@ DialBook::EndpointRecord* DialBook::FindMutable(const DialKey& peer_key) {
   return it == endpoints_.end() ? nullptr : &it->second;
 }
 
-bool DialBook::AdvanceDialCandidate(const DialKey& peer_key, const std::string& failed) {
+bool DialBook::SameAddress(const std::string& a, const std::string& b) {
+  return pp::amp::SameAddress(a, b);
+}
+
+bool DialBook::AdvanceDialCandidate(const DialKey& peer_key, const std::vector<std::string>& tried) {
   auto* rec = FindMutable(peer_key);
   if (!rec || rec->candidates.empty()) {
     return false;
   }
   const auto& candidates = rec->candidates;
-  const auto same = [&](const std::string& candidate) { return SameAddress(candidate, failed); };
-  const auto at = std::find_if(candidates.begin(), candidates.end(), same);
-  if (at == candidates.end()) {
-    rec->dial_index = 0; // a list registered during the dial: none of it was tried
-    SyncActiveNotingChange(*rec);
-    return true;
-  }
-  const auto next = std::next(at); // the list names each address once: the walk only rises while it stands
-  if (next == candidates.end()) {
+  const auto untried = std::find_if(candidates.begin(), candidates.end(), [&](const std::string& candidate) {
+    return std::none_of(tried.begin(), tried.end(), [&](const std::string& t) { return SameAddress(candidate, t); });
+  });
+  if (untried == candidates.end()) {
     return false;
   }
-  rec->dial_index = static_cast<size_t>(next - candidates.begin());
+  rec->dial_index = static_cast<size_t>(untried - candidates.begin());
   SyncActiveNotingChange(*rec);
   return true;
 }

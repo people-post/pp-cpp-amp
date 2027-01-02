@@ -1579,7 +1579,7 @@ TEST(DialBookTest, TheGenerationRisesWithEachChangeAViewShows) {
   EXPECT_TRUE(rose()) << "every backoff ended";
   ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {ma1, ma2})));
   EXPECT_FALSE(rose()) << "a candidate added behind the active address";
-  EXPECT_TRUE(book.AdvanceDialCandidate("k", ma1));
+  EXPECT_TRUE(book.AdvanceDialCandidate("k", {ma1}));
   EXPECT_TRUE(rose()) << "the active address moved";
   book.ResetDialIndex("k");
   EXPECT_TRUE(rose()) << "back to the first";
@@ -1595,8 +1595,8 @@ TEST(DialBookTest, TheGenerationRisesWithEachChangeAViewShows) {
   ASSERT_TRUE(book.RemoveEndpoint("k", ma3));
   EXPECT_FALSE(rose()) << "an appended address taken back, not dialled next";
   ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint("k", ma3)));
-  ASSERT_TRUE(book.AdvanceDialCandidate("k", ma1));
-  ASSERT_TRUE(book.AdvanceDialCandidate("k", ma2));
+  ASSERT_TRUE(book.AdvanceDialCandidate("k", {ma1}));
+  ASSERT_TRUE(book.AdvanceDialCandidate("k", {ma1, ma2}));
   ASSERT_EQ(book.Find("k")->multiaddr, ma3);
   (void)rose();
   ASSERT_TRUE(book.RemoveEndpoint("k", ma3));
@@ -4858,9 +4858,9 @@ TEST(DialBookTest, RegisterEndpointsKeepsOrderedCandidates) {
   ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {bad, good})));
   ASSERT_EQ(book.Find("k")->candidates.size(), 2u);
   EXPECT_EQ(book.Find("k")->multiaddr, bad);
-  EXPECT_TRUE(book.AdvanceDialCandidate("k", bad));
+  EXPECT_TRUE(book.AdvanceDialCandidate("k", {bad}));
   EXPECT_EQ(book.Find("k")->multiaddr, good);
-  EXPECT_FALSE(book.AdvanceDialCandidate("k", good));
+  EXPECT_FALSE(book.AdvanceDialCandidate("k", {bad, good}));
   book.PromoteDialWinner("k", good);
   EXPECT_EQ(book.Find("k")->multiaddr, good);
   EXPECT_EQ(book.Find("k")->candidates.front(), good);
@@ -4875,28 +4875,33 @@ TEST(DialBookTest, AFailureAfterAReplacedListGoesToItsFirstCandidate) {
   const std::string second = "/ip4/10.0.0.2/udp/3/adp/2/p2p/" + peer;
   ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {old_address})));
   ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {first, second})));
-  EXPECT_TRUE(book.AdvanceDialCandidate("k", old_address));
+  EXPECT_TRUE(book.AdvanceDialCandidate("k", {old_address}));
   EXPECT_EQ(book.Find("k")->multiaddr, first);
-  EXPECT_TRUE(book.AdvanceDialCandidate("k", first));
+  EXPECT_TRUE(book.AdvanceDialCandidate("k", {old_address, first}));
   EXPECT_EQ(book.Find("k")->multiaddr, second);
-  EXPECT_FALSE(book.AdvanceDialCandidate("k", second));
+  EXPECT_FALSE(book.AdvanceDialCandidate("k", {old_address, first, second}));
 }
 
-// The replacing list names the failed address: the dial goes on after it, wherever it now stands.
-TEST(DialBookTest, AFailureGoesOnAfterTheFailedAddressInTheList) {
+// A list registered while a dial is out: the dial goes on to its first candidate not yet tried, wherever the list
+// places the addresses tried. Every candidate tried ends the walk.
+TEST(DialBookTest, AFailureGoesOnToTheFirstCandidateNotYetTried) {
   DialBook book({});
   const std::string peer = "QmCand";
   const std::string a = "/ip4/10.0.0.1/udp/1/adp/2/p2p/" + peer;
   const std::string b = "/ip4/10.0.0.2/udp/2/adp/2/p2p/" + peer;
   const std::string c = "/ip4/10.0.0.3/udp/3/adp/2/p2p/" + peer;
+  const std::string d = "/ip4/10.0.0.4/udp/4/adp/2/p2p/" + peer;
   ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {a, b, c})));
-  ASSERT_TRUE(book.AdvanceDialCandidate("k", a));
+  ASSERT_TRUE(book.AdvanceDialCandidate("k", {a}));
   ASSERT_EQ(book.Find("k")->multiaddr, b);
   ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {a, b, c}))); // the same list again, while b is dialled
-  EXPECT_TRUE(book.AdvanceDialCandidate("k", b));
+  EXPECT_TRUE(book.AdvanceDialCandidate("k", {a, b}));
   EXPECT_EQ(book.Find("k")->multiaddr, c) << "b is not dialled twice, a not again";
-  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {c, a}))); // the failed address last
-  EXPECT_FALSE(book.AdvanceDialCandidate("k", a));
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {d, c}))); // the one dialled last, a new one first
+  EXPECT_TRUE(book.AdvanceDialCandidate("k", {a, b, c}));
+  EXPECT_EQ(book.Find("k")->multiaddr, d) << "the new first, not tried";
+  ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {c, a}))); // every one tried
+  EXPECT_FALSE(book.AdvanceDialCandidate("k", {a, b, c, d}));
 }
 
 // A failed address the list names in another form: the dial goes on after it.
@@ -4921,14 +4926,14 @@ TEST(DialBookTest, AnAppendedAddressGoesBehindAndChangesNothingElse) {
   EXPECT_EQ(book.Find("k")->used, used) << "not counted as a use";
   EXPECT_FALSE(book.IsProved("k", c)) << "unproven";
   // A dial under way goes on where it was, then to the appended address last.
-  ASSERT_TRUE(book.AdvanceDialCandidate("k", a));
+  ASSERT_TRUE(book.AdvanceDialCandidate("k", {a}));
   ASSERT_EQ(book.Find("k")->multiaddr, b);
   const std::string d = "/ip4/10.0.0.4/udp/4/adp/2/p2p/" + peer;
   ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint("k", d)));
   EXPECT_EQ(book.Find("k")->multiaddr, b) << "the dial under way stays";
-  EXPECT_TRUE(book.AdvanceDialCandidate("k", b));
+  EXPECT_TRUE(book.AdvanceDialCandidate("k", {a, b}));
   EXPECT_EQ(book.Find("k")->multiaddr, c);
-  EXPECT_TRUE(book.AdvanceDialCandidate("k", c));
+  EXPECT_TRUE(book.AdvanceDialCandidate("k", {a, b, c}));
   EXPECT_EQ(book.Find("k")->multiaddr, d);
 }
 
@@ -5046,7 +5051,7 @@ TEST(DialBookTest, ARemovedActiveAddressGivesTheFirstBackAndTheOnlyOneTakesItsKe
   const std::string c = "/ip4/10.0.0.3/udp/3/adp/2/p2p/" + peer;
   ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("k", a, AddressProof::Unproven)));
   ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint("k", c)));
-  ASSERT_TRUE(book.AdvanceDialCandidate("k", a));
+  ASSERT_TRUE(book.AdvanceDialCandidate("k", {a}));
   ASSERT_EQ(book.Find("k")->multiaddr, c);
   EXPECT_TRUE(book.RemoveEndpoint("k", c));
   EXPECT_EQ(book.Find("k")->candidates, (std::vector<std::string>{a}));
@@ -5083,8 +5088,8 @@ TEST(DialBookTest, ARemovedAddressLeavesTheOneDialledNextOrGivesTheFirstBack) {
   ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("k", a, AddressProof::Unproven)));
   ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint("k", b)));
   ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint("k", c)));
-  ASSERT_TRUE(book.AdvanceDialCandidate("k", a));
-  ASSERT_TRUE(book.AdvanceDialCandidate("k", b));
+  ASSERT_TRUE(book.AdvanceDialCandidate("k", {a}));
+  ASSERT_TRUE(book.AdvanceDialCandidate("k", {a, b}));
   ASSERT_EQ(book.Find("k")->multiaddr, c);
   EXPECT_TRUE(book.RemoveEndpoint("k", b));
   EXPECT_EQ(book.Find("k")->multiaddr, c) << "the one dialled next stays";
@@ -5108,9 +5113,9 @@ TEST(DialBookTest, TheHeldAddressPassesOverAnAppendedOne) {
   ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {a, b}, AddressProof::Unproven)));
   ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint("k", c)));
   EXPECT_EQ(DialBook::HeldAddress(*book.Find("k")), a);
-  ASSERT_TRUE(book.AdvanceDialCandidate("k", a));
+  ASSERT_TRUE(book.AdvanceDialCandidate("k", {a}));
   EXPECT_EQ(DialBook::HeldAddress(*book.Find("k")), b) << "the active one, the key's own";
-  ASSERT_TRUE(book.AdvanceDialCandidate("k", b));
+  ASSERT_TRUE(book.AdvanceDialCandidate("k", {a, b}));
   ASSERT_EQ(book.Find("k")->multiaddr, c);
   EXPECT_EQ(DialBook::HeldAddress(*book.Find("k")), a) << "a dial at an appended one: the first of the key's own";
 
@@ -5129,7 +5134,7 @@ TEST(DialBookTest, AKeptAddressIsTheKeysOwnWhereItStands) {
   const std::string c = "/ip4/10.0.0.3/udp/3/adp/2/p2p/" + peer;
   ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoint("k", a, AddressProof::Unproven)));
   ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint("k", c)));
-  ASSERT_TRUE(book.AdvanceDialCandidate("k", a));
+  ASSERT_TRUE(book.AdvanceDialCandidate("k", {a}));
   ASSERT_EQ(book.Find("k")->multiaddr, c);
   book.ArmBackoff("k");
   EXPECT_FALSE(book.KeepEndpoint("k", a)) << "registered, not appended";
@@ -5184,7 +5189,7 @@ TEST(DialBookTest, AForgetOfTheKeysOwnKeepsItsAppendedAddresses) {
     if (two) {
       ASSERT_TRUE(static_cast<bool>(book.AppendEndpoint(peer, d)));
     }
-    ASSERT_TRUE(book.AdvanceDialCandidate(peer, a));
+    ASSERT_TRUE(book.AdvanceDialCandidate(peer, {a}));
     book.ArmBackoff(peer);
     const auto used = book.Find(peer)->used;
     const uint64_t generation = book.Generation();
@@ -5737,9 +5742,9 @@ TEST(DialBookTest, AFailureGoesOnAfterItsAddressInAnotherForm) {
   const std::string mapped = "/ip6/::ffff:10.0.0.1/udp/1/adp/2/p2p/" + peer;
   const std::string other = "/ip4/10.0.0.2/udp/2/adp/2/p2p/" + peer;
   ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", {mapped, other})));
-  EXPECT_TRUE(book.AdvanceDialCandidate("k", v4)) << "the list names v4 as its mapped form";
+  EXPECT_TRUE(book.AdvanceDialCandidate("k", {v4})) << "the list names v4 as its mapped form";
   EXPECT_EQ(book.Find("k")->multiaddr, other);
-  EXPECT_FALSE(book.AdvanceDialCandidate("k", other));
+  EXPECT_FALSE(book.AdvanceDialCandidate("k", {v4, other}));
 }
 
 // A list names each address once, in the first form given; a promoted form takes the place of the others.
@@ -5770,7 +5775,9 @@ TEST(DialBookTest, AWalkEndsWhenAListNamesOneAddressTwice) {
        {std::vector<std::string>{v4, other, mapped}, std::vector<std::string>{host, other, host_upper}}) {
     ASSERT_TRUE(static_cast<bool>(book.RegisterEndpoints("k", list)));
     int steps = 0;
-    while (steps < 4 && book.AdvanceDialCandidate("k", book.Find("k")->multiaddr)) {
+    std::vector<std::string> tried{book.Find("k")->multiaddr};
+    while (steps < 4 && book.AdvanceDialCandidate("k", tried)) {
+      tried.push_back(book.Find("k")->multiaddr);
       ++steps;
     }
     EXPECT_EQ(steps, 1) << list.front() << ": the walk goes on past the list";
@@ -6118,6 +6125,426 @@ TEST(PeerLinkTest, EnsureAssociationDialsTheAddressRegisteredDuringItsDial) {
   ASSERT_TRUE(associated.has_value());
   EXPECT_TRUE(*associated) << assoc_error;
   EXPECT_TRUE(fixture->mgr_a->IsConnected("bob"));
+}
+
+// A list registered while a dial to bob's silent address is out keeps that address but puts bob's own first: when the
+// silent attempt ends, the dial goes on to bob's own address, untried in this dial, and reaches him. No DialFailed: the
+// dial did not miss every candidate.
+TEST(PeerLinkTest, AListRegisteredDuringADialThatKeepsItsAddressBehindIsWalkedFromItsFirstUntriedCandidate) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  auto good = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
+  ASSERT_TRUE(static_cast<bool>(good));
+  const std::string silent = "/ip4/203.0.113.1/udp/59999/adp/2/p2p/QmBob";
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {silent}, AddressProof::Unproven)));
+  fixture->mgr_a->Book().Config().dial_attempt_timeout = std::chrono::milliseconds(30);
+  fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(300);
+  std::vector<LinkEvent> events;
+  fixture->mgr_a->AddLinkEventListener([&](const LinkEvent& event) { events.push_back(event); });
+  std::optional<bool> associated;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = result.isOk(); });
+  for (int i = 0; i < 2; ++i) {
+    fixture->PumpBoth();
+    fixture->clock->Advance(5);
+  }
+  ASSERT_FALSE(associated.has_value()) << "the dial to the silent address is out";
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {*good, silent}, AddressProof::Unproven)));
+  for (size_t i = 0; i < 2000 && !associated; ++i) {
+    fixture->PumpBoth();
+    fixture->clock->Advance(5);
+  }
+  ASSERT_TRUE(associated.has_value());
+  EXPECT_TRUE(*associated);
+  EXPECT_EQ(fixture->mgr_a->Book().Find("bob")->multiaddr, *good);
+  fixture->PumpBoth();
+  for (const LinkEvent& event : events) {
+    EXPECT_NE(event.kind, LinkEvent::Kind::DialFailed) << "the dial reached bob";
+  }
+}
+
+// Lists of one new silent address each, registered again and again while a dial to bob is out: the dial goes to each
+// address once and ends, as a full miss, at its most attempts (PeerLinkManager::kMaxAttemptsPerDial), with one
+// DialFailed, however many more lists come; and by the time one list of that many silent addresses takes. Fed fast,
+// each attempt has an untried address after it (the short budget) and the count ends the dial; fed slower than the
+// short budget, each attempt is the last of its list when it starts (the full budget) and the time ends it.
+TEST(PeerLinkTest, ADialFedNewListsWhileItIsOutEndsAtItsMostAttemptsAndByOneFullListsTime) {
+  ASSERT_GE(sodium_init(), 0);
+  for (const int every_ms : {10, 50}) {
+    auto fixture = PeerLinkFixture::Create();
+    ASSERT_TRUE(static_cast<bool>(fixture));
+    fixture->mgr_a->Book().Config().dial_attempt_timeout = std::chrono::milliseconds(30);
+    fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(300);
+    std::vector<LinkEvent> events;
+    fixture->mgr_a->AddLinkEventListener([&](const LinkEvent& event) { events.push_back(event); });
+    const auto silent = [](const int i) {
+      return "/ip4/203.0.113." + std::to_string(1 + i) + "/udp/59999/adp/2/p2p/QmBob";
+    };
+    ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {silent(0)}, AddressProof::Unproven)));
+    std::optional<bool> associated;
+    const int64_t started = fixture->clock->NowMs();
+    fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = result.isOk(); });
+    int lists = 1;
+    const int ticks = every_ms / 5;
+    for (size_t i = 0; i < 20000 && !associated; ++i) {
+      fixture->PumpBoth();
+      fixture->clock->Advance(5);
+      if (static_cast<int>(i % ticks) == ticks - 1 && lists < 250) { // each list names one address not named before
+        ASSERT_TRUE(
+            static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {silent(lists)}, AddressProof::Unproven)));
+        ++lists;
+      }
+    }
+    ASSERT_TRUE(associated.has_value()) << every_ms;
+    EXPECT_FALSE(*associated) << every_ms;
+    fixture->PumpBoth();
+    std::vector<adp::IpEndpoint> attempts;
+    int failed = 0;
+    for (const LinkEvent& event : events) {
+      if (event.kind == LinkEvent::Kind::Dropped && !event.was_connected && event.remote) {
+        EXPECT_EQ(std::count(attempts.begin(), attempts.end(), *event.remote), 0) << every_ms << ": each address once";
+        attempts.push_back(*event.remote);
+      } else if (event.kind == LinkEvent::Kind::DialFailed) {
+        ++failed;
+      }
+    }
+    EXPECT_EQ(failed, 1) << every_ms;
+    // No longer than one list of that many silent addresses: the short budget for each but the last, the full one for
+    // that (the sweep notices each end within a tick of the pump loop, 5 ms). Whichever comes first ends it: its most
+    // attempts (lists every 10 ms: each attempt ends at the short budget), or that time (lists every 50 ms: an attempt
+    // at the last candidate waits for the next list, and no candidate begins at the dial's end).
+    const int64_t one_full_list = 300 + static_cast<int64_t>(PeerLinkManager::kMaxAttemptsPerDial - 1) * 30;
+    const int64_t took = fixture->clock->NowMs() - started;
+    EXPECT_LE(took, one_full_list + 5 * static_cast<int64_t>(attempts.size())) << every_ms;
+    EXPECT_LE(attempts.size(), PeerLinkManager::kMaxAttemptsPerDial) << every_ms;
+    if (every_ms == 10) {
+      EXPECT_EQ(attempts.size(), PeerLinkManager::kMaxAttemptsPerDial) << "its most attempts first";
+    } else {
+      EXPECT_GE(took, one_full_list) << "its end first, at " << attempts.size() << " attempts";
+    }
+  }
+}
+
+// With the short budget off (dial_attempt_timeout 0), each candidate has the full budget: a list of two silent
+// addresses takes two full budgets. Lists of one new silent address each, fed while the dial is out, end it at its
+// most attempts and by that many full budgets.
+TEST(PeerLinkTest, WithTheShortBudgetOffEachCandidateHasTheFullBudgetAndADialEndsByThatManyFullBudgets) {
+  ASSERT_GE(sodium_init(), 0);
+  const auto silent = [](const int i) {
+    return "/ip4/203.0.113." + std::to_string(1 + i) + "/udp/59999/adp/2/p2p/QmBob";
+  };
+  for (const bool fed : {false, true}) {
+    auto fixture = PeerLinkFixture::Create();
+    ASSERT_TRUE(static_cast<bool>(fixture));
+    fixture->mgr_a->Book().Config().dial_attempt_timeout = std::chrono::milliseconds(0);
+    fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(300);
+    std::vector<LinkEvent> events;
+    fixture->mgr_a->AddLinkEventListener([&](const LinkEvent& event) { events.push_back(event); });
+    const std::vector<std::string> first =
+        fed ? std::vector<std::string>{silent(0)} : std::vector<std::string>{silent(0), silent(1)};
+    ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", first, AddressProof::Unproven)));
+    std::optional<bool> associated;
+    const int64_t started = fixture->clock->NowMs();
+    fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = result.isOk(); });
+    int lists = 1;
+    for (size_t i = 0; i < 20000 && !associated; ++i) {
+      fixture->PumpBoth();
+      fixture->clock->Advance(5);
+      if (fed && i % 10 == 9 && lists < 250) { // a new list every 50 ms, each naming one address not named before
+        ASSERT_TRUE(
+            static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {silent(lists)}, AddressProof::Unproven)));
+        ++lists;
+      }
+    }
+    ASSERT_TRUE(associated.has_value()) << fed;
+    EXPECT_FALSE(*associated) << fed;
+    fixture->PumpBoth();
+    size_t attempts = 0;
+    for (const LinkEvent& event : events) {
+      attempts += event.kind == LinkEvent::Kind::Dropped && !event.was_connected && event.remote ? 1 : 0;
+    }
+    const int64_t took = fixture->clock->NowMs() - started;
+    const size_t expected = fed ? PeerLinkManager::kMaxAttemptsPerDial : 2;
+    EXPECT_EQ(attempts, expected) << fed;
+    EXPECT_GE(took, 300 * static_cast<int64_t>(expected)) << fed << ": the full budget for each";
+    // Each attempt's end is seen within a tick, and its next attempt begins at the tick after (5 ms each).
+    EXPECT_LE(took, 300 * static_cast<int64_t>(expected) + 10 * static_cast<int64_t>(expected)) << fed;
+  }
+}
+
+// A dial to a silent address, then a list naming bob's own address first and the silent one behind it while it is out,
+// and bob slow to answer (his lane busy past the short budget): the attempt at bob's address has no untried candidate
+// after it (the silent one was tried), so it keeps the full budget, and the dial reaches him.
+TEST(PeerLinkTest, APeerSlowToAnswerAtTheLastUntriedCandidateOfALaterListKeepsTheFullBudget) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  auto good = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
+  ASSERT_TRUE(static_cast<bool>(good));
+  const std::string silent = "/ip4/203.0.113.1/udp/59999/adp/2/p2p/QmBob";
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {silent}, AddressProof::Unproven)));
+  fixture->mgr_a->Book().Config().dial_attempt_timeout = std::chrono::milliseconds(30);
+  fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(300);
+  std::optional<bool> associated;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = result.isOk(); });
+  for (int i = 0; i < 2; ++i) {
+    fixture->PumpBoth();
+    fixture->clock->Advance(5);
+  }
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {*good, silent}, AddressProof::Unproven)));
+  for (int i = 0; i < 24 && !associated; ++i) { // bob reads nothing for 120 ms: past the short budget, within the full
+    fixture->pump_a->Pump();
+    fixture->pump_a->Tick();
+    fixture->clock->Advance(5);
+  }
+  for (size_t i = 0; i < 2000 && !associated; ++i) {
+    fixture->PumpBoth();
+    fixture->clock->Advance(5);
+  }
+  ASSERT_TRUE(associated.has_value());
+  EXPECT_TRUE(*associated);
+  EXPECT_EQ(fixture->mgr_a->Book().Find("bob")->multiaddr, *good);
+}
+
+// What a dial tried goes with it: after a full miss, the next dial goes to the first candidate again, then the next.
+// A dial whose list changes to one new name while each lookup is out goes to each name once and ends at its most
+// attempts, with no failure on the way: each answer finds the list changed and the dial goes on to its new name.
+TEST(PeerLinkTest, ADialFedANewNameWhileEachLookupIsOutEndsAtItsMostAttempts) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  const auto name = [](const size_t i) { return "/dns4/bob" + std::to_string(i) + ".test/udp/2000/adp/2/p2p/QmBob"; };
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {name(0)})));
+  std::optional<LinkRoe> outcome;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { outcome = std::move(result); });
+  std::vector<std::string> asked;
+  for (size_t i = 1; i <= 3 * PeerLinkManager::kMaxAttemptsPerDial && !outcome; ++i) {
+    ASSERT_EQ(resolver.requests.size(), 1u) << "one lookup out at a time";
+    asked.push_back(resolver.requests.front().host);
+    ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {name(i)})));
+    resolver.answer(adp::IpEndpoint::V4(203, 0, 113, static_cast<uint8_t>(i % 250 + 1), 2000));
+    fixture->PumpBoth();
+  }
+  fixture->PumpUntil([&] { return outcome.has_value(); }, 20);
+  ASSERT_TRUE(outcome.has_value()) << "the dial did not end; names looked up: " << asked.size();
+  EXPECT_FALSE(outcome->isOk());
+  ASSERT_EQ(asked.size(), PeerLinkManager::kMaxAttemptsPerDial);
+  for (size_t i = 0; i < asked.size(); ++i) {
+    EXPECT_EQ(asked[i], "bob" + std::to_string(i) + ".test") << "each name once, in the order the lists came";
+  }
+  EXPECT_TRUE(resolver.requests.empty()) << "no lookup after the dial's end";
+}
+
+// Names whose lookups are never answered share the dial's time: a lookup ends at the dial's end at the latest, and no
+// candidate after it begins then, so the dial ends by one full list's time (names or addresses alike).
+TEST(PeerLinkTest, ADialOverNamesWhoseLookupsAreNeverAnsweredEndsByOneFullListsTime) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  fixture->mgr_a->Book().Config().dial_attempt_timeout = std::chrono::milliseconds(30);
+  fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(300);
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  const auto name = [](const int i) { return "/dns4/bob" + std::to_string(i) + ".test/udp/2000/adp/2/p2p/QmBob"; };
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {name(0), name(1), name(2), name(3)})));
+  const int64_t started = fixture->clock->NowMs();
+  std::optional<LinkRoe> outcome;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { outcome = std::move(result); });
+  for (int i = 0; i < 200 && !outcome; ++i) {
+    fixture->clock->Advance(10);
+    fixture->PumpBoth();
+  }
+  ASSERT_TRUE(outcome.has_value());
+  EXPECT_FALSE(outcome->isOk());
+  const int64_t took = fixture->clock->NowMs() - started;
+  const int64_t ends = 300 + static_cast<int64_t>(DialBook::kMaxCandidatesPerKey - 1) * 30;
+  EXPECT_LE(took, ends + 20) << "one list's time: " << ends << " ms";
+  EXPECT_GE(took, ends) << "each lookup had the time the dial had left";
+  EXPECT_EQ(resolver.requests.size(), 3u) << "the fourth name is not looked up: its turn comes at the dial's end";
+}
+
+// Lists of new addresses where no route goes, fed as fast as the attempts end, with the dial's end far off: each
+// attempt fails at once with untried candidates left, and the dial ends on its last attempt's failure at its most
+// attempts, with its DialFailed.
+TEST(PeerLinkTest, ADialFedNewListsOfAddressesWithNoRouteEndsAtItsMostAttemptsWithItsDialFailed) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  fixture->mgr_a->Book().Config().dial_attempt_timeout = std::chrono::milliseconds(30);
+  fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(5000);
+  std::vector<LinkEvent> events;
+  fixture->mgr_a->AddLinkEventListener([&](const LinkEvent& event) { events.push_back(event); });
+  // Each list names the most a key holds, none named before.
+  const auto no_route = [&](const int list) {
+    std::vector<std::string> addresses;
+    for (int i = 0; i < static_cast<int>(DialBook::kMaxCandidatesPerKey); ++i) {
+      const auto at =
+          adp::IpEndpoint::V4(203, 0, 113, static_cast<uint8_t>(1 + i), static_cast<uint16_t>(20000 + list));
+      fixture->io_a->SetUnreachable(at, true);
+      addresses.push_back(*FormatAdpMultiaddr(at, "QmBob"));
+    }
+    return addresses;
+  };
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", no_route(0), AddressProof::Unproven)));
+  std::optional<bool> associated;
+  const int64_t started = fixture->clock->NowMs();
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = result.isOk(); });
+  for (int lists = 1; lists < 250 && !associated; ++lists) {
+    ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", no_route(lists), AddressProof::Unproven)));
+    fixture->PumpBoth();
+    fixture->clock->Advance(5);
+  }
+  ASSERT_TRUE(associated.has_value());
+  EXPECT_FALSE(*associated);
+  fixture->PumpBoth();
+  EXPECT_LT(fixture->clock->NowMs() - started, 5000) << "its most attempts, not its end";
+  size_t attempts = 0;
+  int failed = 0;
+  for (const LinkEvent& event : events) {
+    attempts += event.kind == LinkEvent::Kind::Dropped && !event.was_connected && event.remote ? 1 : 0;
+    failed += event.kind == LinkEvent::Kind::DialFailed ? 1 : 0;
+  }
+  EXPECT_EQ(attempts, PeerLinkManager::kMaxAttemptsPerDial);
+  EXPECT_EQ(failed, 1) << "the dial's end is its DialFailed";
+}
+
+// A list naming only a name the dial tried, registered while a later name's lookup is out: the answer finds the list
+// changed, and with no untried candidate left the dial ends there, not at that name's address again.
+TEST(PeerLinkTest, AListOfATriedNameRegisteredDuringALookupEndsTheDial) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  const auto name = [](const size_t i) { return "/dns4/bob" + std::to_string(i) + ".test/udp/2000/adp/2/p2p/QmBob"; };
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {name(0)})));
+  std::optional<LinkRoe> outcome;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { outcome = std::move(result); });
+  ASSERT_EQ(resolver.requests.size(), 1u);
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {name(1)})));
+  resolver.answer(adp::IpEndpoint::V4(203, 0, 113, 9, 2000)); // bob0: the list changed, the dial goes on to bob1
+  fixture->PumpBoth();
+  ASSERT_EQ(resolver.requests.size(), 1u);
+  EXPECT_EQ(resolver.requests.front().host, "bob1.test");
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {name(0)}))); // tried already
+  resolver.answer(adp::IpEndpoint::V4(203, 0, 113, 10, 2000)); // bob1: the list changed, to one tried name
+  for (int i = 0; i < 20 && !outcome; ++i) {
+    fixture->PumpBoth(); // no time passes: nothing untried is left
+  }
+  ASSERT_TRUE(outcome.has_value()) << "the dial went to an address it had tried";
+  EXPECT_FALSE(outcome->isOk());
+  EXPECT_TRUE(resolver.requests.empty());
+}
+
+// An attempt fails before the dial's end with an untried candidate left; its next attempt is due at the next round,
+// which comes after the end: no attempt begins, and the dial ends on that failure, with its DialFailed.
+TEST(PeerLinkTest, ANextAttemptDueAfterTheDialsEndDoesNotBeginAndTheDialFailsOnce) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  fixture->mgr_a->Book().Config().dial_attempt_timeout = std::chrono::milliseconds(30);
+  fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(300);
+  std::vector<LinkEvent> events;
+  fixture->mgr_a->AddLinkEventListener([&](const LinkEvent& event) { events.push_back(event); });
+  std::vector<std::string> no_route;
+  for (int i = 0; i < 2; ++i) {
+    const auto at = adp::IpEndpoint::V4(203, 0, 113, static_cast<uint8_t>(1 + i), 59999);
+    fixture->io_a->SetUnreachable(at, true);
+    no_route.push_back(*FormatAdpMultiaddr(at, "QmBob"));
+  }
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", no_route, AddressProof::Unproven)));
+  std::optional<LinkRoe> outcome;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { outcome = std::move(result); });
+  const auto attempts = [&] {
+    return std::count_if(events.begin(), events.end(), [](const LinkEvent& event) {
+      return event.kind == LinkEvent::Kind::Dropped && !event.was_connected && event.remote;
+    });
+  };
+  // The first attempt's hello finds no route as it is sent: it fails at once, and its next is due at the next round.
+  ASSERT_EQ(fixture->mgr_a->Book().ConcurrentDials(), 0u);
+  ASSERT_FALSE(outcome.has_value());
+  fixture->clock->Advance(300 + 15 * 30); // the next round comes at the dial's end
+  for (int i = 0; i < 10 && !outcome; ++i) {
+    fixture->pump_a->Pump();
+    fixture->pump_a->Tick();
+  }
+  fixture->PumpBoth();
+  ASSERT_TRUE(outcome.has_value());
+  EXPECT_FALSE(outcome->isOk());
+  EXPECT_EQ(attempts(), 1) << "no attempt at or after the dial's end";
+  EXPECT_EQ(std::count_if(events.begin(), events.end(),
+                          [](const LinkEvent& event) { return event.kind == LinkEvent::Kind::DialFailed; }),
+            1);
+}
+
+// An address fails, the dial goes on to a name, and while its lookup is out a list naming only the tried address
+// comes: the dial ends at the lookup's answer, as one that ends at a name's lookup does, with no DialFailed: the
+// address's failure is not its last attempt's.
+TEST(PeerLinkTest, ADialEndedWhileANamesLookupIsOutFiresNoDialFailedForAnEarlierAttempt) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  ManualResolver resolver;
+  fixture->mgr_a->SetHostResolver(resolver.fn());
+  std::vector<LinkEvent> events;
+  fixture->mgr_a->AddLinkEventListener([&](const LinkEvent& event) { events.push_back(event); });
+  const auto at = adp::IpEndpoint::V4(203, 0, 113, 1, 59999);
+  fixture->io_a->SetUnreachable(at, true);
+  const std::string no_route = *FormatAdpMultiaddr(at, "QmBob");
+  const std::string name = "/dns4/bob.test/udp/2000/adp/2/p2p/QmBob";
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {no_route, name}, AddressProof::Unproven)));
+  std::optional<LinkRoe> outcome;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { outcome = std::move(result); });
+  for (int i = 0; i < 10 && resolver.requests.empty(); ++i) { // the address fails at once; the name is next
+    fixture->PumpBoth();
+  }
+  ASSERT_EQ(resolver.requests.size(), 1u);
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {no_route}, AddressProof::Unproven)));
+  resolver.answer(adp::IpEndpoint::V4(203, 0, 113, 9, 2000)); // the list changed, to the tried address alone
+  fixture->PumpBoth();
+  ASSERT_TRUE(outcome.has_value());
+  EXPECT_FALSE(outcome->isOk());
+  EXPECT_EQ(std::count_if(events.begin(), events.end(),
+                          [](const LinkEvent& event) { return event.kind == LinkEvent::Kind::DialFailed; }),
+            0);
+}
+
+TEST(PeerLinkTest, AfterAFullMissTheNextDialTriesTheFirstCandidateAgain) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  fixture->mgr_a->Book().Config().dial_attempt_timeout = std::chrono::milliseconds(30);
+  fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(300);
+  std::vector<LinkEvent> events;
+  fixture->mgr_a->AddLinkEventListener([&](const LinkEvent& event) { events.push_back(event); });
+  const auto first = adp::IpEndpoint::V4(203, 0, 113, 1, 901);
+  const auto second = adp::IpEndpoint::V4(203, 0, 113, 2, 902);
+  const auto a = FormatAdpMultiaddr(first, "QmBob");
+  const auto b = FormatAdpMultiaddr(second, "QmBob");
+  ASSERT_TRUE(a && b);
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {*a, *b}, AddressProof::Unproven)));
+  for (int dial = 0; dial < 2; ++dial) {
+    events.clear();
+    fixture->mgr_a->Book().ClearBackoff("bob");
+    std::optional<bool> associated;
+    fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = result.isOk(); });
+    for (size_t i = 0; i < 2000 && !associated; ++i) {
+      fixture->PumpBoth();
+      fixture->clock->Advance(5);
+    }
+    ASSERT_TRUE(associated.has_value()) << dial;
+    EXPECT_FALSE(*associated) << dial;
+    fixture->PumpBoth();
+    std::vector<adp::IpEndpoint> attempts;
+    for (const LinkEvent& event : events) {
+      if (event.kind == LinkEvent::Kind::Dropped && !event.was_connected && event.remote) {
+        attempts.push_back(*event.remote);
+      }
+    }
+    EXPECT_EQ(attempts, (std::vector<adp::IpEndpoint>{first, second})) << dial << ": each, the first first";
+  }
 }
 
 // A relay listed with its public address first and a dead container address second.
@@ -7393,8 +7820,10 @@ TEST(DialFailedFactsTest, AnAttemptCountsWhereItWentNotAnAddressRegisteredWhileI
     fixture->mgr_a->EnsureAssociation(key, [&](LinkRoe result) { dial_ok = result.isOk(); });
     fixture->clock->Advance(10);
     fixture->PumpBoth();
-    // While the attempt at `dead` runs, a proved address of another family becomes the front candidate.
+    // While the attempt at `dead` runs, a proved address of another family becomes the front candidate, then a list
+    // without it is registered: no attempt of the dial goes there (an untried candidate left would be dialled next).
     ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoint(key, *later)));
+    ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints(key, {*dead}, proof)));
     fixture->ep_a->NoteHeardOutside(adp::IpEndpoint::Family::V4, fixture->clock->NowMs());
     for (int i = 0; i < 1000 && !dial_ok; ++i) {
       fixture->clock->Advance(10);
