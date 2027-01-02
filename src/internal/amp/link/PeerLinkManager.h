@@ -43,6 +43,12 @@ namespace pp::amp {
  */
 class PeerLinkManager {
 public:
+  /**
+   * The most attempts one dial makes, however many lists are registered while it is out: a list holds at most
+   * DialBook::kMaxCandidatesPerKey addresses, and a dial goes to each at most once, so a dial over one list never
+   * meets this bound; lists registered again and again with new addresses end at it, as a full miss.
+   */
+  static constexpr size_t kMaxAttemptsPerDial = DialBook::kMaxCandidatesPerKey;
   /** An inbound link silent this long, with no open channel and not warm, may be evicted for a newcomer. */
   static constexpr int64_t kMinIdleForEvictionMs = 1000;
 
@@ -681,14 +687,12 @@ private:
      */
     std::vector<std::string> tried;
   };
-  /**
-   * The most attempts one dial makes, however many lists are registered while it is out: a list holds at most
-   * DialBook::kMaxCandidatesPerKey addresses, and a dial goes to each at most once, so a dial over one list never
-   * meets this bound; lists registered again and again with new addresses end at it, as a full miss.
-   */
-  static constexpr size_t kMaxAttemptsPerDial = DialBook::kMaxCandidatesPerKey;
   /** Make `peer_key`'s next untried candidate the active one; false when none is left or the dial is at its most. */
   bool AdvanceDialLocked(const std::string& peer_key);
+  /** A candidate of `peer_key`'s that `tried` does not name is left, and the dial is not at its most attempts. */
+  bool UntriedLeftLocked(const std::string& peer_key, const std::vector<std::string>& tried) const;
+  /** No dial of `peer_key`'s is out (no facts): a candidate follows the active one. */
+  bool HasCandidateAfterActiveLocked(const std::string& peer_key) const;
   std::unordered_map<std::string, DialFacts> dial_facts_;
   /** `on_complete` waits for `peer_key`'s dial; the first waiter begins it, and its facts start then. */
   void JoinDialLocked(const std::string& peer_key, LinkCb on_complete);

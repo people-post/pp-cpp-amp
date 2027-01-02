@@ -2425,11 +2425,36 @@ int64_t PeerLinkManager::HandshakeBudgetMsLocked(const PeerLink& link) const {
   // A yielding dial gives up an address that has not answered at the short budget even as its last candidate: an
   // address that does not answer would hold its slot (and the work waiting on it) for the whole dial_timeout, while
   // the host's own dials keep it. One that answers is heard and keeps dial_timeout, as above.
-  const auto* rec = book_.Find(link.PeerKey());
-  if (link.IsYielding() || (rec && rec->dial_index + 1 < rec->candidates.size())) {
+  const auto facts = dial_facts_.find(link.PeerKey());
+  const bool dials_next = facts != dial_facts_.end() ? UntriedLeftLocked(link.PeerKey(), facts->second.tried)
+                                                     : HasCandidateAfterActiveLocked(link.PeerKey());
+  if (link.IsYielding() || dials_next) {
     budget = std::min(budget, dial_attempt_ms);
   }
+  if (facts != dial_facts_.end()) {
+    // However many lists come while it is out, a dial's attempts that nobody answers end by the time one list of
+    // kMaxAttemptsPerDial silent addresses takes: the short budget for each but the last, the full one for that.
+    const int64_t ends_ms = facts->second.started_ms + book_.Config().dial_timeout.count() +
+                            static_cast<int64_t>(kMaxAttemptsPerDial - 1) * dial_attempt_ms;
+    budget = std::min(budget, std::max<int64_t>(0, ends_ms - link.HandshakeStartedMs()));
+  }
   return budget;
+}
+
+bool PeerLinkManager::UntriedLeftLocked(const std::string& peer_key, const std::vector<std::string>& tried) const {
+  const auto* rec = book_.Find(peer_key);
+  if (!rec || tried.size() >= kMaxAttemptsPerDial) {
+    return false;
+  }
+  return std::any_of(rec->candidates.begin(), rec->candidates.end(), [&](const std::string& candidate) {
+    return std::none_of(tried.begin(), tried.end(),
+                        [&](const std::string& t) { return DialBook::SameAddress(candidate, t); });
+  });
+}
+
+bool PeerLinkManager::HasCandidateAfterActiveLocked(const std::string& peer_key) const {
+  const auto* rec = book_.Find(peer_key);
+  return rec && rec->dial_index + 1 < rec->candidates.size();
 }
 
 void PeerLinkManager::SweepLinksLocked(const int64_t now) {

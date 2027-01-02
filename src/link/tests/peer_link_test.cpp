@@ -6163,6 +6163,127 @@ TEST(PeerLinkTest, AListRegisteredDuringADialThatKeepsItsAddressBehindIsWalkedFr
   }
 }
 
+// Lists of one new silent address each, registered again and again while a dial to bob is out: the dial goes to each
+// address once and ends, as a full miss, at its most attempts (PeerLinkManager::kMaxAttemptsPerDial), with one
+// DialFailed, however many more lists come.
+TEST(PeerLinkTest, ADialFedNewListsWhileItIsOutEndsAtItsMostAttempts) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  fixture->mgr_a->Book().Config().dial_attempt_timeout = std::chrono::milliseconds(30);
+  fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(300);
+  std::vector<LinkEvent> events;
+  fixture->mgr_a->AddLinkEventListener([&](const LinkEvent& event) { events.push_back(event); });
+  const auto silent = [](const int i) {
+    return "/ip4/203.0.113." + std::to_string(1 + i) + "/udp/59999/adp/2/p2p/QmBob";
+  };
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {silent(0)}, AddressProof::Unproven)));
+  std::optional<bool> associated;
+  const int64_t started = fixture->clock->NowMs();
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = result.isOk(); });
+  int lists = 1;
+  for (size_t i = 0; i < 20000 && !associated; ++i) {
+    fixture->PumpBoth();
+    fixture->clock->Advance(5);
+    if (i % 10 == 9 && lists < 200) { // a new list every 50 ms, each naming one address not named before
+      ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {silent(lists)}, AddressProof::Unproven)));
+      ++lists;
+    }
+  }
+  ASSERT_TRUE(associated.has_value());
+  EXPECT_FALSE(*associated);
+  fixture->PumpBoth();
+  std::vector<adp::IpEndpoint> attempts;
+  int failed = 0;
+  for (const LinkEvent& event : events) {
+    if (event.kind == LinkEvent::Kind::Dropped && !event.was_connected && event.remote) {
+      EXPECT_EQ(std::count(attempts.begin(), attempts.end(), *event.remote), 0) << "each address once";
+      attempts.push_back(*event.remote);
+    } else if (event.kind == LinkEvent::Kind::DialFailed) {
+      ++failed;
+    }
+  }
+  EXPECT_EQ(attempts.size(), PeerLinkManager::kMaxAttemptsPerDial) << "its most attempts";
+  EXPECT_EQ(failed, 1);
+  // No longer than one list of that many silent addresses: the short budget for each but the last, the full for that
+  // (the sweep notices each end within a tick of the pump loop, 5 ms).
+  const int64_t one_full_list = 300 + static_cast<int64_t>(PeerLinkManager::kMaxAttemptsPerDial - 1) * 30;
+  EXPECT_LE(fixture->clock->NowMs() - started, one_full_list + 5 * static_cast<int64_t>(attempts.size()));
+  std::fprintf(stderr, "dial took %lld ms on the virtual clock, %d lists\n",
+               static_cast<long long>(fixture->clock->NowMs() - started), lists);
+}
+
+// A dial to a silent address, then a list naming bob's own address first and the silent one behind it while it is out,
+// and bob slow to answer (his lane busy past the short budget): the attempt at bob's address has no untried candidate
+// after it (the silent one was tried), so it keeps the full budget, and the dial reaches him.
+TEST(PeerLinkTest, APeerSlowToAnswerAtTheLastUntriedCandidateOfALaterListKeepsTheFullBudget) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  auto good = FormatAdpMultiaddr(fixture->addr_b, "QmBob");
+  ASSERT_TRUE(static_cast<bool>(good));
+  const std::string silent = "/ip4/203.0.113.1/udp/59999/adp/2/p2p/QmBob";
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {silent}, AddressProof::Unproven)));
+  fixture->mgr_a->Book().Config().dial_attempt_timeout = std::chrono::milliseconds(30);
+  fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(300);
+  std::optional<bool> associated;
+  fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = result.isOk(); });
+  for (int i = 0; i < 2; ++i) {
+    fixture->PumpBoth();
+    fixture->clock->Advance(5);
+  }
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {*good, silent}, AddressProof::Unproven)));
+  for (int i = 0; i < 24 && !associated; ++i) { // bob reads nothing for 120 ms: past the short budget, within the full
+    fixture->pump_a->Pump();
+    fixture->pump_a->Tick();
+    fixture->clock->Advance(5);
+  }
+  for (size_t i = 0; i < 2000 && !associated; ++i) {
+    fixture->PumpBoth();
+    fixture->clock->Advance(5);
+  }
+  ASSERT_TRUE(associated.has_value());
+  EXPECT_TRUE(*associated);
+  EXPECT_EQ(fixture->mgr_a->Book().Find("bob")->multiaddr, *good);
+}
+
+// What a dial tried goes with it: after a full miss, the next dial goes to the first candidate again, then the next.
+TEST(PeerLinkTest, AfterAFullMissTheNextDialTriesTheFirstCandidateAgain) {
+  ASSERT_GE(sodium_init(), 0);
+  auto fixture = PeerLinkFixture::Create();
+  ASSERT_TRUE(static_cast<bool>(fixture));
+  fixture->mgr_a->Book().Config().dial_attempt_timeout = std::chrono::milliseconds(30);
+  fixture->mgr_a->Book().Config().dial_timeout = std::chrono::milliseconds(300);
+  std::vector<LinkEvent> events;
+  fixture->mgr_a->AddLinkEventListener([&](const LinkEvent& event) { events.push_back(event); });
+  const auto first = adp::IpEndpoint::V4(203, 0, 113, 1, 901);
+  const auto second = adp::IpEndpoint::V4(203, 0, 113, 2, 902);
+  const auto a = FormatAdpMultiaddr(first, "QmBob");
+  const auto b = FormatAdpMultiaddr(second, "QmBob");
+  ASSERT_TRUE(a && b);
+  ASSERT_TRUE(static_cast<bool>(fixture->mgr_a->RegisterEndpoints("bob", {*a, *b}, AddressProof::Unproven)));
+  for (int dial = 0; dial < 2; ++dial) {
+    events.clear();
+    fixture->mgr_a->Book().ClearBackoff("bob");
+    std::optional<bool> associated;
+    fixture->mgr_a->EnsureAssociation("bob", [&](LinkRoe result) { associated = result.isOk(); });
+    for (size_t i = 0; i < 2000 && !associated; ++i) {
+      fixture->PumpBoth();
+      fixture->clock->Advance(5);
+    }
+    ASSERT_TRUE(associated.has_value()) << dial;
+    EXPECT_FALSE(*associated) << dial;
+    fixture->PumpBoth();
+    std::vector<adp::IpEndpoint> attempts;
+    for (const LinkEvent& event : events) {
+      if (event.kind == LinkEvent::Kind::Dropped && !event.was_connected && event.remote) {
+        attempts.push_back(*event.remote);
+      }
+    }
+    EXPECT_EQ(attempts, (std::vector<adp::IpEndpoint>{first, second})) << dial << ": each, the first first";
+  }
+}
+
 // A relay listed with its public address first and a dead container address second.
 // The public address answers but its handshake is slow (a distant node, a VPN): it keeps the full dial
 // budget instead of giving way to the fallback at the short per-candidate budget.
