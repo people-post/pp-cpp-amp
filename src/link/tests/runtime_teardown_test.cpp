@@ -144,43 +144,85 @@ TEST(RuntimeTeardownTest, AStopDropsWhatItsDroppedTasksPostAsTheyGo) {
   EXPECT_TRUE(posted_after) << "after the stop, posts are taken again";
 }
 
-// An open awaited at a stop, by key, by link or for a key with no link, gets no answer: the stop ends it, and what its
-// callback held goes by the time Stop returns (what that posts as it goes is dropped too). None answers after a restart.
-TEST(RuntimeTeardownTest, AnOpenAwaitedAtAStopGetsNoAnswerAndWhatItsCallbackHeldGoesWithTheStop) {
+/**
+ * A runtime with a link to "b", and four waits under way on it, each callback holding a PostsCountedWhenDestroyed and
+ * counting its answer: opens awaited by key, by link and for a key with no link, and a dial nobody answers.
+ */
+struct WaitsAtAStop {
+  std::unique_ptr<AmpTestHarness> h;
+  std::shared_ptr<int> gone = std::make_shared<int>(0);
+  std::shared_ptr<int> ran = std::make_shared<int>(0);
+  std::shared_ptr<int> ticks = std::make_shared<int>(0);
+  std::shared_ptr<int> answered = std::make_shared<int>(0);
+  static constexpr int kWaits = 4;
+
+  static std::unique_ptr<WaitsAtAStop> Make() {
+    auto created = AmpTestHarness::Create();
+    if (!created.isOk()) {
+      return nullptr;
+    }
+    auto w = std::make_unique<WaitsAtAStop>();
+    w->h = std::move(created.value());
+    AmpTestHarness& h = *w->h;
+    AmpRuntime& rt = *h.runtime_a;
+    if (!h.mgr_a().RegisterEndpoint("b", h.ma_b)) {
+      return nullptr;
+    }
+    bool associated = false;
+    h.mgr_a().EnsureAssociation("b", [&](pp::amp::LinkRoe result) { associated = static_cast<bool>(result); });
+    h.PumpUntil([&] { return associated; });
+    const auto link = rt.ConnectedLinkFor("b");
+    if (!link) {
+      return nullptr;
+    }
+    pp::adp::IpEndpoint silent = h.addr_b;
+    silent.port = static_cast<uint16_t>(silent.port + 1); // nobody listens there
+    const auto silent_ma = pp::amp::FormatAdpMultiaddr(silent, "QmNobody");
+    if (!silent_ma || !h.mgr_a().RegisterEndpoint("c", *silent_ma)) {
+      return nullptr;
+    }
+    WaitsAtAStop* raw = w.get();
+    const auto holder = [raw, &rt] {
+      return std::make_shared<PostsCountedWhenDestroyed>(rt, raw->gone, raw->ran, raw->ticks);
+    };
+    const auto open_cb = [&]() -> pp::amp::ChannelOpenCb {
+      return [held = holder(), answered = raw->answered](pp::amp::ChannelOpenRoe) { ++*answered; };
+    };
+    rt.AwaitChannelOpen("b", 7, hours{1}, open_cb());
+    rt.AwaitChannelOpen(*link, 9, hours{1}, open_cb());
+    rt.AwaitChannelOpen("nobody", 11, hours{1}, open_cb());
+    rt.EnsureAssociation("c", [held = holder(), answered = raw->answered](pp::amp::LinkRoe) { ++*answered; });
+    return w;
+  }
+};
+
+// The contract's first half: a wait under way at a stop (an open awaited, a dial) gets no callback, then or after a
+// restart, however long the restarted runtime runs.
+TEST(RuntimeTeardownTest, AWaitUnderWayAtAStopIsNotAnsweredThenOrAfterARestart) {
   ASSERT_GE(sodium_init(), 0);
-  auto created = AmpTestHarness::Create();
-  ASSERT_TRUE(created.isOk());
-  auto h = std::move(created.value());
-  AmpRuntime& rt = *h->runtime_a;
-  ASSERT_TRUE(static_cast<bool>(h->mgr_a().RegisterEndpoint("b", h->ma_b)));
-  bool associated = false;
-  h->mgr_a().EnsureAssociation("b", [&](pp::amp::LinkRoe result) { associated = static_cast<bool>(result); });
-  h->PumpUntil([&] { return associated; });
-  const auto link = rt.ConnectedLinkFor("b");
-  ASSERT_TRUE(link.has_value());
-
-  const auto gone = std::make_shared<int>(0);
-  const auto ran = std::make_shared<int>(0);
-  const auto ticks = std::make_shared<int>(0);
-  const auto answered = std::make_shared<int>(0);
-  const auto holding = [&]() -> pp::amp::ChannelOpenCb {
-    auto held = std::make_shared<PostsCountedWhenDestroyed>(rt, gone, ran, ticks);
-    return [held, answered](pp::amp::ChannelOpenRoe) { ++*answered; };
-  };
-  rt.AwaitChannelOpen("b", 7, hours{1}, holding());
-  rt.AwaitChannelOpen(*link, 9, hours{1}, holding());
-  rt.AwaitChannelOpen("nobody", 11, hours{1}, holding());
+  auto w = WaitsAtAStop::Make();
+  ASSERT_NE(w, nullptr);
+  AmpRuntime& rt = *w->h->runtime_a;
   rt.Stop();
-  EXPECT_EQ(*gone, 3 * 7) << "each callback went with the stop, and what it posted as it went was dropped";
-  EXPECT_EQ(*answered, 0);
-
+  EXPECT_EQ(*w->answered, 0);
   rt.Start();
   for (int i = 0; i < 3; ++i) {
-    h->clock->Advance(2 * 3600 * 1000); // past every wait's hour
+    w->h->clock->Advance(2 * 3600 * 1000); // past every wait's hour
     (void)rt.Drive();
   }
-  EXPECT_EQ(*answered, 0) << "nothing answers after a restart";
-  EXPECT_EQ(*ran, 0);
+  EXPECT_EQ(*w->answered, 0) << "nothing answers after a restart";
+  EXPECT_EQ(*w->ran, 0);
+}
+
+// The contract's second half: what a wait's callback captured is released by the time Stop returns, and what it posts
+// as it goes is dropped with the stop's queues.
+TEST(RuntimeTeardownTest, WhatAWaitsCallbackCapturedIsReleasedWhenStopReturns) {
+  ASSERT_GE(sodium_init(), 0);
+  auto w = WaitsAtAStop::Make();
+  ASSERT_NE(w, nullptr);
+  w->h->runtime_a->Stop();
+  EXPECT_EQ(*w->gone, WaitsAtAStop::kWaits * 7) << "each callback went with the stop, and each of its posts too";
+  EXPECT_EQ(*w->ran, 0);
 }
 
 /** When destroyed, cancels a timer and removes a tick of `rt`, named after it was made. */
