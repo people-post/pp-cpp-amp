@@ -119,8 +119,9 @@ lost on the way. The opener's schedule is the only clock; nothing changes on the
 - **The receiver** keeps no schedule. It answers a repeat of an OPEN whose lossy channel the peer opened and which is
   open here with its OPEN_ACK, one for each repeat, at most 5 times a channel; past that, and while the channel is
   closing, nothing. A repeat takes nothing from the open budget and is never refused. A repeat of an OPEN whose channel
-  ended here opens nothing and is not answered. An OPEN refused here leaves no record: its repeat is a new OPEN, refused
-  again, under the open budget as any.
+  is among the last 256 that ended here on the link opens nothing and is not answered; one that ended before those is
+  a new OPEN. An OPEN refused here leaves no record: its repeat is a new OPEN, refused again, under the open budget as
+  any.
 - **The peer's first DATA or FRAG** on a channel the opener holds as opening opens it: the peer took the OPEN, and its
   OPEN_ACK is lost on the way. It is read with what the peer sent ahead of it, in the peer's order (a CLOSE sent after
   it comes after it). A CLOSE first does not open it; a RESET ends it; a refusing OPEN_ACK after it opened ends it.
